@@ -504,3 +504,124 @@ async fn a_queued_job_keeps_the_model_it_was_queued_with() {
     assert_eq!(g.finished(id).await["status"], "done");
     assert_eq!(g.fake.loads(), [FIRST, BIG]);
 }
+
+/// The start model, a big one, and two configs.
+async fn configs() -> (Gen, [FakeFile; 4]) {
+    let all = [
+        FakeFile::new(SMALL, "Small-7B", 4096),
+        FakeFile::new(BIG, "big", 16384),
+        FakeFile::new("other.kcpps", "Other-13B", 8192),
+        FakeFile::new("third.kcpps", "Third-3B", 2048),
+    ];
+    let fake = FakeKobold::start_admin(&["Hi."], Duration::from_millis(1), &all, 1).await;
+    let url = fake.url();
+    (setup_at(fake, &url, json!({})).await, all)
+}
+
+#[tokio::test]
+async fn a_failed_config_is_an_error_also_after_a_switch_outside() {
+    let (g, all) = configs().await;
+    let id = g.new_reply("op-gen-cfg01").await;
+    g.finished(id).await;
+    g.fake.load_outside(&all[3]);
+    let id = g.new_reply("op-gen-cfg02").await;
+    g.finished(id).await;
+    let c = g.connections().await.remove(0);
+    let pick = json!({"model": "other.kcpps"});
+    let (s, j) = g.update("op-pick-cfg1", &c, pick).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(50));
+    for op in ["op-gen-cfg03", "op-gen-cfg04"] {
+        let id = g.new_reply(op).await;
+        let error = g.error_of(id).await;
+        assert!(error.contains("other.kcpps"), "{error}");
+    }
+    assert_eq!(g.fake.requests().len(), 2, "{:?}", g.fake.log());
+}
+
+#[tokio::test]
+async fn a_config_that_was_loaded_outside_can_be_picked() {
+    let (g, all) = configs().await;
+    g.fake.load_outside(&all[2]);
+    g.pick("op-pick-cfg2", "other.kcpps").await;
+    for op in ["op-gen-cfg05", "op-gen-cfg06"] {
+        let id = g.new_reply(op).await;
+        let done = g.finished(id).await;
+        assert_eq!(done["status"], "done", "{done}");
+    }
+    let want = ["reply Other-13B", "end Other-13B"];
+    let log = g.fake.log();
+    assert_eq!(log[log.len() - 4..], [want, want].concat(), "{log:?}");
+}
+
+#[tokio::test]
+async fn a_new_address_during_a_load_moves_the_reply_to_its_queue() {
+    let (g, all) = configs().await;
+    let b = FakeKobold::start_admin(&["B."], Duration::from_millis(1), &all[3..], 1).await;
+    let approve = json!({"op_id": "op-approve-two", "url": b.url(), "all_users": true});
+    send(&g.h.app, post_local("/api/endpoints/approve", approve)).await;
+    g.pick("op-pick-cfg3", BIG).await;
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    let id = g.new_reply("op-gen-cfg07").await;
+    g.loading(id).await;
+    let c = g.first().await;
+    let (s, j) = g.update("op-move-0001", &c, json!({"url": b.url()})).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    g.fake.come_back();
+    // It was queued for a model that the new server does not have.
+    let error = g.error_of(id).await;
+    assert!(error.contains(BIG) && error.contains(&b.url()), "{error}");
+    assert!(g.fake.requests().is_empty() && b.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_load_over_the_limit_is_used_once_it_is_done() {
+    let g = admin(&["Hi."], 1, 1).await;
+    g.h.state.engine.set_load_limit(Duration::from_millis(300));
+    g.pick("op-pick-cfg4", BIG).await;
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    let id = g.new_reply("op-gen-cfg08").await;
+    assert!(g.error_of(id).await.contains("did not come back"));
+    g.fake.come_back();
+    let id = g.new_reply("op-gen-cfg09").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.fake.loads(), [BIG]);
+}
+
+#[tokio::test]
+async fn a_picked_file_that_is_loaded_already_is_not_loaded_again() {
+    let g = admin(&["Hi."], 1, 1).await;
+    g.fake.load_outside(&files()[1]);
+    g.pick("op-pick-cfg5", BIG).await;
+    let id = g.new_reply("op-gen-cfg10").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert!(g.fake.loads().is_empty());
+}
+
+#[tokio::test]
+async fn background_work_that_makes_room_says_no_longer_that_it_loads() {
+    let g = admin(&["a"; 10], 5, 1).await;
+    let small = g.add("op-conn-cfg1", "Tiny", FIRST).await;
+    let big = g.add("op-conn-cfg2", "Zbig", BIG).await;
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    let background = g.text(big, true).await;
+    g.loading(background).await;
+    let asked = g.text(small, false).await;
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    g.fake.come_back();
+    g.loading(asked).await;
+    let last = g.h.store.read(move |c| {
+        let last: String = c.query_row(
+            "SELECT payload FROM events WHERE json_extract(payload, '$.generation.id') = ?1
+             ORDER BY rowid DESC LIMIT 1",
+            [background],
+            |r| r.get(0),
+        )?;
+        Ok(last)
+    });
+    let last: Value = serde_json::from_str(&last.await.unwrap()).unwrap();
+    assert_eq!(last["generation"]["progress"], Value::Null, "{last}");
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(20));
+    g.fake.come_back();
+    assert_eq!(g.finished(background).await["status"], "done");
+}
