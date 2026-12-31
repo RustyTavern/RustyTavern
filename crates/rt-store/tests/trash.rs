@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use rt_store::chats::{self, AuthorKind, ChatKind, NewChat, NewMessage, Part, PartKind};
-use rt_store::connections::{self, NewConnection};
+use rt_store::connections::{self, NewConnection, With};
 use rt_store::library::{self, NewVersion};
 use rt_store::rusqlite::{Connection, params};
 use rt_store::trash::{self, Kind};
@@ -403,7 +403,12 @@ fn used_everywhere(tx: &Connection, w: (i64, i64, i64, i64)) -> rt_store::Result
         base_url: "http://127.0.0.1:5001",
         caps: &serde_json::json!({}),
     };
-    let connection = connections::create_with_key(tx, user, &kobold, Some("secret"))?.id;
+    let with = With {
+        key: Some("secret"),
+        admin_password: Some("open"),
+        ..With::default()
+    };
+    let connection = connections::create_with(tx, user, &kobold, &with)?.id;
     tx.execute(
         "INSERT INTO generations (user_id, chat_id, message_id, connection_id, kind, status,
                                   position, request, summary_to, created_at)
@@ -491,12 +496,13 @@ async fn records_that_were_used_expire_too() {
                 "connections",
                 "api_servers",
                 "api_server_keys",
+                "api_server_passwords",
             ]
             .map(|t| count(tx, &format!("SELECT count(*) FROM {t}"))))
         })
         .await
         .unwrap();
-    assert_eq!(left, [0; 13]);
+    assert_eq!(left, [0; 14]);
 }
 
 #[tokio::test]
@@ -510,6 +516,7 @@ async fn a_used_connection_is_kept_without_its_key() {
             assert!(!trash::purge(tx, ids.0, Kind::Connection, id)?);
             assert_eq!(count(tx, "SELECT count(*) FROM connections"), 1);
             assert_eq!(count(tx, "SELECT count(*) FROM api_server_keys"), 0);
+            assert_eq!(count(tx, "SELECT count(*) FROM api_server_passwords"), 0);
             Ok(())
         })
         .await

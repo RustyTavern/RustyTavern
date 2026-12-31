@@ -3,7 +3,8 @@
 //! Connections that share a server (#1196): what they share, what they keep
 //! to themselves, and what happens to the key when one goes.
 
-use rt_store::connections::{self as conns, Change, ConnectionView, NewConnection, Probe};
+use rt_store::connections::{self as conns, Change, ConnectionView, NewConnection, Probe, With};
+use rt_store::model_loads::{self as loads, INITIAL};
 use rt_store::rusqlite::Connection;
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
@@ -287,6 +288,154 @@ async fn deleting_one_forever_keeps_the_key_of_the_others() {
             (count(c, "api_servers"), count(c, "api_server_keys")),
             (1, 0)
         );
+    })
+    .await;
+}
+
+const KOBOLD: &str = "http://127.0.0.1:5001/";
+
+fn loaded(model: &str, context: u32) -> Value {
+    json!({"kind": "koboldcpp", "model": model, "context_length": context, "parallel": 1,
+           "models": ["a.gguf", "b.kcpps", INITIAL], "admin": "on"})
+}
+
+fn add_kobold(c: &Connection, user: i64, name: &str, with: &With<'_>) -> ConnectionView {
+    let new = NewConnection {
+        name,
+        kind: "koboldcpp",
+        base_url: KOBOLD,
+        caps: &loaded("Start", 4096),
+    };
+    conns::create_with(c, user, &new, with).unwrap()
+}
+
+#[tokio::test]
+async fn an_admin_password_is_shared_and_stays_with_its_address() {
+    with(|c, me| {
+        let password = With {
+            admin_password: Some("open"),
+            load_model: Some("a.gguf"),
+            ..With::default()
+        };
+        let a = add_kobold(c, me, "a", &password);
+        let b = add_kobold(c, me, "b", &With::default());
+        assert!(a.has_admin_password && b.has_admin_password);
+        assert_eq!(
+            (a.load_model.as_deref(), b.load_model),
+            (Some("a.gguf"), None)
+        );
+
+        let found = loaded("Other", 2048);
+        let moved = Change {
+            probe: Some(Probe {
+                kind: "koboldcpp",
+                base_url: "http://127.0.0.1:5002/",
+                caps: &found,
+                seen: None,
+                others: &[],
+            }),
+            ..Change::default()
+        };
+        let a = conns::update(c, me, a.id, &moved).unwrap();
+        assert!(!a.has_admin_password, "another program must not get it");
+        assert_eq!(a.load_model, None, "it has other files");
+        assert_eq!(count(c, "api_server_passwords"), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_key_that_joins_two_servers_keeps_an_admin_password() {
+    with(|c, me| {
+        let keyed = With {
+            key: Some("k1"),
+            ..With::default()
+        };
+        let a = add_kobold(c, me, "a", &keyed);
+        let password = With {
+            admin_password: Some("open"),
+            ..With::default()
+        };
+        let b = add_kobold(c, me, "b", &password);
+        assert_ne!(a.server_id, b.server_id);
+        let change = Change {
+            key: Some("k1"),
+            ..Change::default()
+        };
+        let b = conns::update(c, me, b.id, &change).unwrap();
+        assert_eq!(b.server_id, a.server_id);
+        let password = conns::admin_password(c, me, a.id).unwrap();
+        assert_eq!(password.as_deref(), Some("open"));
+        assert_eq!(count(c, "api_server_passwords"), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_picked_model_keeps_its_own_facts_while_another_one_is_loaded() {
+    with(|c, me| {
+        let pick = With {
+            load_model: Some("a.gguf"),
+            ..With::default()
+        };
+        let a = add_kobold(c, me, "a", &pick);
+        loads::begin(c, KOBOLD, "a.gguf").unwrap();
+        assert!(loads::settle(c, KOBOLD, "a.gguf", &loaded("a", 16384)).unwrap());
+        conns::found(c, me, &a, &loaded("a", 16384)).unwrap();
+        let a = conns::get(c, me, a.id).unwrap();
+        assert_eq!(a.caps["context_length"], 16384);
+        // The start model is back, and a check finds it.
+        conns::found(c, me, &a, &loaded("Start", 4096)).unwrap();
+        let after = conns::get(c, me, a.id).unwrap();
+        assert_eq!((after.rev, after.caps), (a.rev, a.caps), "nothing is new");
+        // Another connection that picks the file knows its size at once.
+        let b = add_kobold(c, me, "b", &pick);
+        assert_eq!(b.caps["context_length"], 16384);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_is_loaded_is_known_by_address() {
+    with(|c, _| {
+        let is = |model| loads::loaded(c, "http://localhost:5001/", &loaded(model, 1)).unwrap();
+        assert_eq!(loads::notice(c, KOBOLD, &loaded("Start", 1)).unwrap(), None);
+        // A failed load brings the start model back.
+        for file in ["a.gguf", "b.kcpps"] {
+            loads::begin(c, KOBOLD, file).unwrap();
+            assert!(loads::pending(c, "http://[::1]:5001/").unwrap().is_some());
+            assert!(!loads::settle(c, KOBOLD, file, &loaded("Start", 1)).unwrap());
+            assert_eq!(
+                (is("Start"), loads::pending(c, KOBOLD).unwrap()),
+                (None, None)
+            );
+        }
+        loads::begin(c, KOBOLD, "b.kcpps").unwrap();
+        assert_eq!(is("B 7"), None, "not before it is over");
+        assert!(loads::settle(c, KOBOLD, "b.kcpps", &loaded("B 7", 1)).unwrap());
+        assert_eq!(is("B 7").as_deref(), Some("b.kcpps"));
+        assert_eq!(is("Start"), None);
+        assert_eq!(
+            loads::loaded(c, "http://127.0.0.1:5002/", &loaded("B 7", 1)).unwrap(),
+            None
+        );
+        // Somebody loads another one.
+        assert_eq!(loads::notice(c, KOBOLD, &loaded("C", 1)).unwrap(), None);
+        assert_eq!(is("B 7"), None);
+    })
+    .await;
+}
+
+/// RustyTavern stopped during a load. A model file is told by its name.
+#[tokio::test]
+async fn a_load_that_was_cut_short_is_told_by_the_name_of_the_file() {
+    with(|c, _| {
+        loads::begin(c, KOBOLD, "sub/A-7b.Q4.gguf").unwrap();
+        let file = loads::notice(c, KOBOLD, &loaded("A-7b.Q4", 1)).unwrap();
+        assert_eq!(file.as_deref(), Some("sub/A-7b.Q4.gguf"));
+        loads::begin(c, KOBOLD, "b.kcpps").unwrap();
+        assert_eq!(loads::notice(c, KOBOLD, &loaded("B 7", 1)).unwrap(), None);
+        assert_eq!(loads::pending(c, KOBOLD).unwrap(), None);
     })
     .await;
 }

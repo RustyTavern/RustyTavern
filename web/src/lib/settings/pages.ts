@@ -71,6 +71,8 @@ export const PAGES: Record<PageId, Page> = {
       { id: 'connections.address', name: () => t('settings.connections.address'), help: () => t('settings.connections.intro', { example: 'http://127.0.0.1:5001' }) },
       { id: 'connections.key', name: () => t('settings.connections.apiKey'), help: () => t('settings.connections.keysStored') },
       { id: 'connection', name: () => t('settings.connections.useForReplies') },
+      { id: 'connections.model', name: () => t('settings.connections.found.model'), help: () => t('settings.connections.found.modelAbout') },
+      { id: 'connections.password', name: () => t('settings.connections.password'), help: () => t('settings.connections.found.passwordAbout') },
       { id: 'connections.style', name: () => t('settings.connections.chatCompletions'), help: () => t('settings.connections.found.chatStyle') },
     ],
   },

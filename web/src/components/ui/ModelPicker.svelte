@@ -4,7 +4,7 @@
 <script lang="ts">
   import { t } from '../../lib/i18n/index.svelte';
   interface Props {
-    models: string[];
+    models: { value: string; label: string }[];
     value: string;
     label: string;
     onpick: (m: string) => void;
@@ -19,8 +19,10 @@
 
   const matches = $derived.by(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return models.filter((m) => words.every((w) => m.toLowerCase().includes(w)));
+    return models.filter((m) => words.every((w) => m.label.toLowerCase().includes(w)));
   });
+
+  const current = $derived(models.find((m) => m.value === value)?.label ?? value);
 
   function pick(m: string) {
     open = false;
@@ -37,7 +39,7 @@
       active = Math.max(active - 1, 0);
       e.preventDefault();
     } else if (e.key === 'Enter' && open && matches[active]) {
-      pick(matches[active]!);
+      pick(matches[active]!.value);
       e.preventDefault();
     } else if (e.key === 'Escape' && open) {
       // Close the list only, not the dialog around it.
@@ -54,7 +56,7 @@
     aria-label={label}
     aria-expanded={open}
     aria-controls={listId}
-    placeholder={value || t('shell.picker.searchModels')}
+    placeholder={current || t('shell.picker.searchModels')}
     bind:value={q}
     onfocus={() => (open = true)}
     oninput={() => {
@@ -64,12 +66,12 @@
     onkeydown={key}
     onblur={() => setTimeout(() => (open = false), 150)}
   />
-  {#if value}<div class="current small" title={value}>{value}</div>{/if}
+  {#if current}<div class="current small" title={current}>{current}</div>{/if}
   {#if open}
     <ul role="listbox" id={listId}>
-      {#each matches.slice(0, SHOWN) as m, i (m)}
+      {#each matches.slice(0, SHOWN) as { value: m, label: name }, i (m)}
         <li role="option" aria-selected={m === value} class={{ active: i === active, chosen: m === value }}>
-          <button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => pick(m)}>{m}</button>
+          <button type="button" onmousedown={(e) => e.preventDefault()} onclick={() => pick(m)}>{name}</button>
         </li>
       {:else}
         <li class="muted small">{t('shell.picker.noModel', { query: q })}</li>

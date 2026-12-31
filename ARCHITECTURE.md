@@ -173,7 +173,8 @@ ST today (confirmed in the source): the browser posts to `/api/backends/*/genera
 
 **Queue.** A local GPU usually serves one request at a time (KoboldCpp does), and you queue chats while you read others. So the queue is a first-class feature:
 
-- One queue per connection, with a concurrency limit per connection (default 1 for KoboldCpp and Ollama, higher for cloud APIs).
+- One queue per connection, with a concurrency limit per connection (default 1 for KoboldCpp and Ollama, higher for cloud APIs). A KoboldCpp has one model at a time, so all connections and users with its address share one queue and its limit.
+- A KoboldCpp connection can pick a file of the admin folder (#1197). The job keeps the file it was queued with and stays `queued` while that model loads, so a restart runs it again. It loads only when nothing else runs on that address, and nothing else starts there until the model answers. The model name, context size and vision are then read again, before the prompt is built. A load that fails ends the job with an error; no other model writes the reply. KoboldCpp gives the name of the loaded model and not its file, so `model_loads` and `loaded_models` keep which file was asked for and which name came back. A `.gguf` has to come back under its own name. A config that comes back as the model KoboldCpp was started with counts as failed, because a failed load looks the same.
 - You can send in several chats in a row; each shows "queued, position 2" and starts on its own.
 - A queue panel lists jobs across all chats: reorder, cancel, bump to the top.
 - A notification (in-app, desktop and optional web push) when a reply finishes in a chat you are not looking at, with an unread marker on its tab.
@@ -462,6 +463,7 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 
 - When a profile and the preset it picks both set a value, the profile wins. A preset picked closer to the chat still wins over the profile.
 - A profile can turn a tool off, never on.
+- The password of KoboldCpp's admin calls is stored like a key, in `api_server_passwords`, and is sent with those calls only. It stays with the address: a server that moves loses it and its picked files.
 
 First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server. Mistral, DeepSeek, xAI, Groq, vLLM and TabbyAPI go through the OpenAI-compatible clients with a rule set each (`rt-gen/src/service.rs`: accepted settings, where the thinking is); NovelAI and the AI Horde have their own clients. The Horde cannot stream, so its client polls and cancels the job there when the reply is stopped.
 

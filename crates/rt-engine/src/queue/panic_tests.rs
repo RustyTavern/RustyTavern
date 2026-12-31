@@ -35,7 +35,8 @@ pub(super) enum When {
 /// A server that panics once.
 pub(super) struct Breaks {
     when: When,
-    /// How many jobs got as far as their connection.
+    targets: AtomicUsize,
+    /// How many times a prompt was built.
     pub(super) prepared: AtomicUsize,
     notified: AtomicUsize,
 }
@@ -44,6 +45,7 @@ impl Breaks {
     pub(super) fn new(when: When) -> Arc<Breaks> {
         Arc::new(Breaks {
             when,
+            targets: AtomicUsize::new(0),
             prepared: AtomicUsize::new(0),
             notified: AtomicUsize::new(0),
         })
@@ -52,7 +54,7 @@ impl Breaks {
 
 impl Host for Breaks {
     fn target<'a>(&'a self, _: &'a User, c: &'a ConnectionView) -> BoxFuture<'a, Result<Target>> {
-        let first = self.prepared.fetch_add(1, SeqCst) == 0;
+        let first = self.targets.fetch_add(1, SeqCst) == 0;
         Box::pin(async move {
             assert!(!(first && self.when == When::Preparing), "it broke");
             let url = c.base_url.parse().unwrap();
@@ -66,6 +68,7 @@ impl Host for Breaks {
         assert!(!(n == 1 && self.when == When::Writing), "it broke");
     }
     fn before_prompt(&self, _: PromptAsk) -> BoxFuture<'_, Vec<ExtensionText>> {
+        self.prepared.fetch_add(1, SeqCst);
         Box::pin(async { Vec::new() })
     }
     fn replied(&self) {}

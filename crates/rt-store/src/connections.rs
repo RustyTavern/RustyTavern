@@ -345,7 +345,7 @@ fn facts_of_pick(
     if model_loads::loaded(conn, base_url, &found)?.as_deref() == Some(file) {
         return Ok(found);
     }
-    let known = model_loads::known(conn, base_url, file)?;
+    let known = model_loads::known(conn, base_url, file)?.map(|k| split(&k).0);
     Ok(known.or(before).unwrap_or(found))
 }
 

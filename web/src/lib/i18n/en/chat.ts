@@ -271,6 +271,7 @@ export const chat = {
     noVisionHint: 'Load a vision model (for KoboldCpp, start it with a vision projector, mmproj), then press {checkAgain} for it under Connections.',
   },
   progress: {
+    loading: 'Loading model {name}…',
     ahead: {
       one: '{count} request is ahead of this one at the service.',
       other: '{count} requests are ahead of this one at the service.',
