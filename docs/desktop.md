@@ -27,7 +27,7 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 
 | What you use | What has to be installed |
 |---|---|
-| The server: `--headless`, the command line | The `ca-certificates` package, which nearly every system has |
+| The server: `--headless`, the command line | Nothing more. For https addresses (card sites, online models, extension downloads) the `ca-certificates` package, which nearly every system has. Without it those requests fail with a message that names it, and work once it is installed |
 | The Servo window (default) | fontconfig and EGL (Mesa or your graphics driver); on X11 also libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
 | The system webview: `--webview=system`, or when Servo cannot start | WebKitGTK 4.1, which brings GTK 3 |
 

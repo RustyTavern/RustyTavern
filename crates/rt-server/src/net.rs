@@ -317,15 +317,10 @@ impl std::fmt::Display for FileError {
 pub async fn get_file(g: &Guarded, max: usize) -> Result<Vec<u8>, FileError> {
     use futures_util::StreamExt;
     let failed = |e: reqwest::Error| {
-        // The innermost cause is the part that helps ("connection refused").
-        let mut cause: &dyn std::error::Error = &e;
-        while let Some(next) = cause.source() {
-            cause = next;
-        }
         FileError::Failed(if e.is_timeout() {
             "it took too long".into()
         } else {
-            cause.to_string()
+            rt_http::reason(&e)
         })
     };
     let request = g.client.get(g.url.clone()).timeout(FILE_TIMEOUT);
