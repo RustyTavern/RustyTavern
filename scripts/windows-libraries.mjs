@@ -22,17 +22,24 @@ import { fileURLToPath } from 'node:url';
 const WINDOWS = new Set(
   `advapi32 bcrypt bcryptprimitives combase comctl32 crypt32 d3d11 dbghelp dwmapi gdi32 imm32
    iphlpapi kernel32 msimg32 ntdll ole32 oleaut32 opengl32 shell32 shlwapi user32 userenv uxtheme
-   ws2_32`
+   ws2_32 api-ms-win-core-synch-l1-2-0 api-ms-win-core-winrt-error-l1-1-0`
     .split(/\s+/)
     .map((name) => `${name}.dll`),
 );
-// Names that Windows itself resolves, the C runtime (UCRT) among them.
-const fromWindows = (name) => WINDOWS.has(name) || /^(api|ext)-ms-win-/.test(name);
+// The C runtime (UCRT) is part of Windows. Other api-ms-win names are listed
+// one by one above, because some exist only in newer versions of Windows.
+const fromWindows = (name) => WINDOWS.has(name) || /^api-ms-win-crt-[a-z]+-l1-1-0\.dll$/.test(name);
+
+/** Where the header of a program or library starts. */
+function header(bytes) {
+  const pe = bytes.length > 0x40 && bytes.toString('latin1', 0, 2) === 'MZ' ? bytes.readUInt32LE(0x3c) : -1;
+  if (pe < 0 || bytes.toString('latin1', pe, pe + 4) !== 'PE\0\0') throw new Error('not a Windows program');
+  return pe;
+}
 
 /** The libraries that a program or library loads, in lower case. */
 export function loads(bytes) {
-  const pe = bytes.length > 0x40 && bytes.toString('latin1', 0, 2) === 'MZ' ? bytes.readUInt32LE(0x3c) : -1;
-  if (pe < 0 || bytes.toString('latin1', pe, pe + 4) !== 'PE\0\0') throw new Error('not a Windows program');
+  const pe = header(bytes);
   const sections = bytes.readUInt16LE(pe + 6);
   const optional = pe + 24;
   if (bytes.readUInt16LE(optional) !== 0x20b) throw new Error('not a 64-bit Windows program');
@@ -108,6 +115,20 @@ export function check(folder) {
   });
 }
 
+/**
+ * The programs that were linked by a newer Visual C++ than `version`, such as
+ * 14.52.37025. Microsoft only supports a runtime that is at least as new. The
+ * release workflow on main builds and packs on different machines.
+ */
+export function newerThan(folder, version) {
+  const [major, minor] = version.split('.').map(Number);
+  return programs(folder).filter((program) => {
+    const bytes = readFileSync(program);
+    const linker = header(bytes) + 26;
+    return bytes[linker] > major || (bytes[linker] === major && bytes[linker + 1] > minor);
+  });
+}
+
 /** Copies what is missing from `runtime` next to each program. */
 export function add(folder, runtime) {
   const from = finder(runtime);
@@ -123,17 +144,18 @@ export function add(folder, runtime) {
   return added;
 }
 
-/** Visual Studio's folder with the runtime of the compiler that it builds with. */
-function runtimeFolder() {
+/** Visual Studio's newest runtime: its version and its folder. */
+function newestRuntime() {
   const vswhere = join(process.env['ProgramFiles(x86)'], 'Microsoft Visual Studio/Installer/vswhere.exe');
   const args = ['-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'];
   const studio = execFileSync(vswhere, [...args, '-property', 'installationPath'], { encoding: 'utf8' }).trim();
   if (!studio) throw new Error('found no Visual Studio with the C++ tools');
-  const version = readFileSync(join(studio, 'VC/Auxiliary/Build/Microsoft.VCRedistVersion.default.txt'), 'utf8');
-  const redist = join(studio, 'VC/Redist/MSVC', version.trim(), 'x64');
+  const file = join(studio, 'VC/Auxiliary/Build/Microsoft.VCRedistVersion.default.txt');
+  const version = readFileSync(file, 'utf8').trim();
+  const redist = join(studio, 'VC/Redist/MSVC', version, 'x64');
   const name = existsSync(redist) && readdirSync(redist).find((entry) => /^Microsoft\.VC\d+\.CRT$/.test(entry));
   if (!name) throw new Error(`the Visual C++ runtime is not in ${redist}`);
-  return join(redist, name);
+  return { version, runtime: join(redist, name) };
 }
 
 function main([command, folder]) {
@@ -142,8 +164,13 @@ function main([command, folder]) {
     return 2;
   }
   if (command === 'add') {
-    const runtime = runtimeFolder();
+    const { version, runtime } = newestRuntime();
     console.log(`Visual C++ runtime: ${runtime}`);
+    const newer = newerThan(folder, version);
+    if (newer.length) {
+      console.error(`::error::${newer.join(', ')} was built with a newer Visual C++ than the runtime ${version}`);
+      return 1;
+    }
     for (const file of add(folder, runtime)) console.log(`added ${file}`);
   }
   const problems = check(folder);

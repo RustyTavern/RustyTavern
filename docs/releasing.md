@@ -34,7 +34,7 @@ Two more modes change nothing that lasts:
 | `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
 | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
 
-Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. The Windows archive also has the files of Microsoft's Visual C++ runtime that the programs need, next to each program. The release workflow checks that `rustytavern` is the only program at the top.
+Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. The Windows archive also has the files of Microsoft's Visual C++ runtime that the programs need, next to each program. Windows Update does not update these copies, so a security fix in them needs a release. The release workflow checks that `rustytavern` is the only program at the top.
 
 ### Patches
 
