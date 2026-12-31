@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, StoreError};
 
-pub(crate) use copy::{copy_books, told_in_copies};
+pub(crate) use copy::{ToldInCopies, copy_books, told_in_copies};
 pub use prompt::{ForPrompt, books_for_prompt};
 pub use summary::*;
 pub use told::{BranchNow, SummaryRead, branch_now};
@@ -160,14 +160,18 @@ pub fn beside(
     ids: &[i64],
 ) -> Result<HashMap<i64, Option<i64>>> {
     let mut found = HashMap::new();
+    let mut parent = conn.prepare_cached("SELECT parent_id FROM messages WHERE id = ?1")?;
     for &id in ids {
-        if branch.contains(&id) || found.contains_key(&id) {
-            continue;
+        let mut next = Some(id).filter(|id| !branch.contains(id));
+        // Stops where an earlier walk was: a topic can tell of a whole branch.
+        while let Some(id) = next.filter(|id| !found.contains_key(id)) {
+            let above: Option<i64> = parent
+                .query_row(params![id], |r| r.get(0))
+                .optional()?
+                .flatten();
+            next = above.filter(|id| !branch.contains(id));
+            found.insert(id, next);
         }
-        let mut path = up(conn, id)?;
-        path.retain(|id| !branch.contains(id));
-        let after = path.iter().skip(1).copied().map(Some).chain([None]);
-        found.extend(path.iter().copied().zip(after));
     }
     Ok(found)
 }

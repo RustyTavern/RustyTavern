@@ -22,34 +22,46 @@ fn own_books(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// What the texts tell of besides the messages they cover that a copy of
-/// `path` gets. An item is only used where the message it was learned from is
-/// on the branch, so it tells of nothing beside it. An entry about a topic
-/// can tell of the whole rest of the chat, and only what is on the branch is
-/// checked for it (#1060).
+/// What the texts that a copy gets tell of besides the messages they cover.
+#[derive(Default)]
+pub(crate) struct ToldInCopies {
+    /// By the summary and the memories.
+    pub(crate) ranges: Vec<Range>,
+    /// By each entry about a topic. It can tell of the whole rest of the chat.
+    pub(crate) topics: Vec<Vec<Range>>,
+}
+
+/// What the texts tell of that a copy of `path` gets. An item is only used
+/// where the message it was learned from is on the branch, so it tells of
+/// nothing beside it.
 pub(crate) fn told_in_copies(
     conn: &Connection,
     chat_id: i64,
     path: &HashSet<i64>,
-) -> Result<Vec<Range>> {
-    let mut told = Vec::new();
+) -> Result<ToldInCopies> {
+    let here = |told: Vec<Told>| {
+        let here = told.into_iter().filter(|t| t.chat_id == chat_id);
+        here.map(|t| t.range).collect::<Vec<_>>()
+    };
+    let mut told = ToldInCopies::default();
     if let Some(s) = summary::load(conn, chat_id)?
         && !s.cleared
         && path.contains(&s.last_message_id)
     {
-        told.extend(s.tells_of);
+        told.ranges.extend(here(s.tells_of));
     }
     for book in own_books(conn, chat_id)? {
         for m in entries::of_book(conn, book)? {
             let stays = m.chat_id == Some(chat_id)
                 && m.ranges.last().is_some_and(|r| !path.contains(&r.last));
-            if !stays && !m.kind.is_item() && m.kind != MemoryKind::Topic {
-                told.extend(m.tells_of);
+            if m.kind == MemoryKind::Topic {
+                told.topics.push(here(m.tells_of));
+            } else if !stays && !m.kind.is_item() {
+                told.ranges.extend(here(m.tells_of));
             }
         }
     }
-    told.retain(|t| t.chat_id == chat_id);
-    Ok(told.into_iter().map(|t| t.range).collect())
+    Ok(told)
 }
 
 /// Copies the books of a chat to a copy of it. `map` maps old message ids
