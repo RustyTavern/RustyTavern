@@ -42,6 +42,10 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 
 When the system webview is needed and WebKitGTK is missing, RustyTavern names the missing library, keeps serving and shows the address to open in a browser. Up to 0.5.0 `rustytavern` did not start at all without WebKitGTK and GTK.
 
+## What Windows needs
+
+The Servo window draws through Direct3D 11, which Windows always has: without a graphics driver, as in a virtual machine, the processor does the drawing. Two libraries next to `rustytavern-servo.exe` translate Servo's OpenGL for it, `libEGL.dll` and `libGLESv2.dll`. They are [ANGLE](https://chromium.googlesource.com/angle/angle), built from source together with Servo (the `no-wgl` feature in `crates/rt-servo-host/Cargo.toml`). On a computer with two graphics cards the separate one draws, not Intel's. Up to 0.5 the window needed a graphics card maker's OpenGL driver, and without one the system webview opened instead.
+
 ## Using a server on another computer
 
 The window can show a RustyTavern server that runs somewhere else, such as a home server. Pick **Change server...** in the tray menu, or **Change server** in Settings, Server, enter the address and connect. The choice is remembered: from the next start only the window opens, with no server, no listening port and no database on this computer. The same page goes back to this computer's own server.
@@ -64,6 +68,18 @@ The window can show a RustyTavern server that runs somewhere else, such as a hom
 ## Size of the Servo window
 
 The window opens at 1280x860, or smaller when the screen has no room for that. On Windows the whole window lies off the taskbar. On macOS and on X11 room is left for the title bar and panels, and with several screens the smallest one counts, because the window can open on any of them. On Wayland the desktop says how much room there is. The rules are in `crates/rt-servo-host/src/fit.rs`.
+
+## Picking files on Linux
+
+On Linux the Servo window has its own file picker, so choosing a file works on every system, with nothing to install. It covers the app while it is open and follows the app's dark or light theme.
+
+- It starts in the last folder used, or in your home folder. Home, Downloads, mounted drives and the whole computer are on the left. Type a path at the top to go straight there; `~` is your home folder.
+- Only the file types that fit are listed. "Show all file types" lists the rest.
+- Keys: arrows, Page Up and Page Down, Home and End move; typing a name finds it; Enter opens; Alt+Up or Backspace goes up a folder; Ctrl+L goes to the path; Ctrl+H shows hidden files; Escape cancels. Where several files are allowed, Shift with the arrows, Space and Ctrl+A select more. Ctrl+Enter confirms, also when choosing a folder.
+
+Windows, macOS and the system webview use the system's own file dialog.
+
+For developers: Linux has no file dialog of its own, only ones a desktop may bring. The picker is a page in the window program (`crates/rt-servo-host/src/picker.html`), drawn by Servo in a second webview, so it needs no widget toolkit. The program reads the folders (`folder.rs`) and tells the page what to list (`picker.rs`). RustyTavern's own page, which may come from another server, cannot reach any of this: it gets the picked files and never a path or a listing. The last folder is kept in `last-folder` in the window's profile, one for each server.
 
 ## Tray icon and closing
 
@@ -90,15 +106,15 @@ cargo build -p rt-webview-host              # Linux: rustytavern-webview, the sy
 cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-dir target/servo-host
 ```
 
-The last command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. `rustytavern-webview` needs no copying: Cargo puts it next to `rustytavern`, and `RUSTYTAVERN_WEBVIEW_HOST` can point elsewhere. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build it.
+The last command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. On Windows it needs `libEGL.dll` and `libGLESv2.dll` beside it, which the build leaves in `target/servo-host/release/build`, in the `out` folder of `mozangle`; `scripts/build-part.sh servo FOLDER` collects all three. `rustytavern-webview` needs no copying: Cargo puts it next to `rustytavern`, and `RUSTYTAVERN_WEBVIEW_HOST` can point elsewhere. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build it.
 
-Pull requests do not compile this program, so test a change to it by hand. On Linux without a display (needs `xvfb` and `libxkbcommon-x11-0`), this also opens the window, quits it and checks that the sign-in survives:
+A pull request that changes this program, or a file it includes from `rt-desktop`, compiles it and its tests on Linux and Windows (`.github/workflows/servo.yml`). That check links and starts nothing and leaves macOS out, so still run the tests by hand. On Linux without a display (needs `xvfb` and `libxkbcommon-x11-0`), this also opens the window, quits it and checks that the sign-in survives:
 
 ```
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
 
-It also closes the window on Wayland, in a `sway` without a screen, and picks a file with a real click, so it needs `sway` and `xdotool` installed. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
+It also closes the window on Wayland, in a `sway` without a screen, and picks files on X11 and on Wayland, so it needs `sway`, `wtype` and `xdotool` installed. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
 
 The window of the system webview on Linux has the same kind of test:
 
@@ -112,7 +128,7 @@ xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
 
 ## Known limits
 
-- `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
+- `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker, except on Linux ([above](#picking-files-on-linux)).
 - A file picked in the Servo window is read into memory before it is sent (`crates/rt-servo-host/src/upload.js`), because Servo 0.9 crashes when it sends one from disk. When Servo is updated, run `tests/upload.rs` without that script and delete it if the test passes.
 - Shared workers are off in the Servo window, because Servo 0.9 never ends one and then hangs and crashes when it stops. The page opens its own event stream instead. When Servo is updated, run `tests/exit.rs` with them on and remove the setting in `src/main.rs` if the test passes.
 - Files dropped on the Servo window are read by the window program and handed to the page (`crates/rt-servo-host/src/drop.rs`), up to 256 MB per drop. Only Windows says where they were dropped. On macOS and Linux they go to the focused pane, or to the middle of the window. The "Drop images" hint does not show while dragging. On Linux this needs an X11 session: the window library (winit 0.30) has no file drops on Wayland.
