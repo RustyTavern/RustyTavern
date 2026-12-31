@@ -102,7 +102,7 @@ xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
 
 ## What Windows needs
 
-Nothing has to be installed. `vcruntime140.dll` and `vcruntime140_1.dll` in the release folder, and those two and `msvcp140.dll` in `lib`, are Microsoft's Visual C++ runtime, which Windows does not come with. Keep them next to the programs: without them the programs only start when another program has installed that runtime. Up to 0.5.1 they were missing from the archive.
+Nothing has to be installed. `vcruntime140.dll` and `vcruntime140_1.dll` in the release folder, and those two and `msvcp140.dll` in `lib`, are Microsoft's Visual C++ runtime, which Windows does not come with. `NOTICE` names their license. Keep them next to the programs: without them the programs only start when another program has installed that runtime. Up to 0.5.1 they were missing from the archive.
 
 ## Console and logs on Windows
 

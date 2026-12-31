@@ -28,6 +28,8 @@ cd "$(dirname "$0")/.."
 ls -R "$folder"
 [[ "$(cd "$folder" && echo rustytavern*)" == "rustytavern$exe" ]] || { echo "::error::The top folder must hold one program, rustytavern$exe"; exit 1; }
 [[ -x "$folder/lib/rustytavern-servo$exe" ]] || { echo "::error::lib/rustytavern-servo$exe is missing"; exit 1; }
+# It allows Microsoft's files in the Windows archive and says whose they are.
+[[ -s "$folder/NOTICE" ]] || { echo "::error::NOTICE is missing"; exit 1; }
 # This runner has the Visual C++ runtime, so a program that starts here may not
 # start on a new Windows (#1168).
 if [[ "$name" == *windows* ]]; then node scripts/windows-libraries.mjs check "$folder"; fi
