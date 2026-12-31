@@ -112,11 +112,14 @@ test('a sent message never shows twice, even when the stream beats the POST answ
     };
     tick();
   }, text);
+  // The page asks for the reply only once it has taken in the held answer.
+  const answerHandled = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/chats\/\d+\/generate$/.test(r.url()));
   await box.fill(text);
   await box.press('Enter');
   await expect(page.getByText(text, { exact: true })).toHaveCount(1);
-  // Outlast the held POST answer, then check the most copies ever on screen.
-  await page.waitForTimeout(1200);
+  await answerHandled;
+  // Let that answer be drawn and counted, then check the most copies ever on screen.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   expect(await page.evaluate(() => (window as unknown as { __maxCopies: number }).__maxCopies)).toBe(1);
 });
 
