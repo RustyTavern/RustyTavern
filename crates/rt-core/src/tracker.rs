@@ -530,8 +530,31 @@ fn join(base: &Values, mine: &Values, theirs: &Values) -> Values {
 
 /// The state an update starts from: `values`, and where a field for
 /// characters has nobody yet, the names in `cast` with nothing filled in.
-pub fn with_cast(_fields: &[Field], values: &Values, _cast: &[String]) -> Values {
-    values.clone()
+///
+/// A model that sees the names answers under them, and in the right place. A
+/// field with somebody in it stays as it is: whoever is missing there may
+/// have been taken out.
+pub fn with_cast(fields: &[Field], values: &Values, cast: &[String]) -> Values {
+    let mut names = Values::new();
+    // A name that is empty or too long cannot be stored.
+    for who in cast.iter().filter_map(|who| name(who).ok()) {
+        if names.len() < MAX_CHARACTERS && !has(&names, &who) {
+            names.insert(who, Values::new().into());
+        }
+    }
+    let mut out = values.clone();
+    if names.is_empty() {
+        return out;
+    }
+    for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
+        out.entry(f.key()).or_insert_with(|| names.clone().into());
+    }
+    out
+}
+
+/// Whether a set of characters has this one.
+fn has(set: &Values, who: &str) -> bool {
+    set.keys().any(|k| same(k, who))
 }
 
 /// One tracker in a request: its name, its fields and the state so far.
@@ -602,6 +625,48 @@ pub fn from_names(fields: &[Field], named: &Map<String, Value>) -> Values {
     out
 }
 
+/// The characters a model put right under the tracker instead of under its
+/// one field for them. With two such fields nobody knows which it meant.
+fn misplaced<'a>(t: &Asked<'a>, changes: &Values) -> Option<(&'a Field, Values)> {
+    let mut sets = t.fields.iter().filter(|f| f.kind == FieldKind::Characters);
+    let (Some(set), None) = (sets.next(), sets.next()) else {
+        return None;
+    };
+    let there = t.values.get(&set.key()).and_then(Value::as_object);
+    let found: Values = changes
+        .iter()
+        .filter(|(who, v)| {
+            let listed = there.is_some_and(|set| has(set, who));
+            field(t.fields, who, By::Name).is_none()
+                && match v {
+                    Value::Object(o) => known(&set.fields, o, By::Name) || (listed && o.is_empty()),
+                    Value::Null => listed,
+                    _ => false,
+                }
+        })
+        .map(|(who, v)| (who.clone(), v.clone()))
+        .collect();
+    (!found.is_empty()).then_some((set, found))
+}
+
+/// The changes with every character under the field for characters.
+fn in_place(t: &Asked, mut changes: Values) -> Values {
+    let Some((set, found)) = misplaced(t, &changes) else {
+        return changes;
+    };
+    changes.retain(|k, _| !found.contains_key(k));
+    let key = changes.keys().find(|k| same(k, &set.name)).cloned();
+    match key.and_then(|k| changes.get_mut(&k)) {
+        Some(Value::Object(o)) => o.extend(found),
+        // Something else is wrong with it, which the caller will say.
+        Some(_) => {}
+        None => {
+            changes.insert(set.name.clone(), found.into());
+        }
+    }
+    changes
+}
+
 /// Reads an answer to [`request`]: the new state of each tracker, in order,
 /// or why its part of the answer does not fit.
 ///
@@ -627,9 +692,14 @@ pub fn read(output: &str, trackers: &[Asked], cut: bool) -> Vec<Result<Values, S
                 _ => wrong = Some(i),
             }
         }
-        // With one tracker, models leave out its name.
+        // With one tracker, models leave out its name. A character then has
+        // to be one it knows: any other name may be meant for the tracker.
         if let ([t], false, false) = (trackers, named, cut)
-            && known(t.fields, o, By::Name)
+            && (known(t.fields, o, By::Name)
+                || misplaced(t, o).is_some_and(|(set, found)| {
+                    let there = t.values.get(&set.key()).and_then(Value::as_object);
+                    there.is_some_and(|there| found.keys().any(|who| has(there, who)))
+                }))
         {
             changes[0].extend(o.clone());
             named = true;
@@ -654,7 +724,7 @@ pub fn read(output: &str, trackers: &[Asked], cut: bool) -> Vec<Result<Values, S
             if wrong == Some(i) {
                 return Err("The answer has no entries for it.".into());
             }
-            apply(t.fields, t.values, &c, By::Name)
+            apply(t.fields, t.values, &in_place(t, c), By::Name)
         })
         .collect()
 }

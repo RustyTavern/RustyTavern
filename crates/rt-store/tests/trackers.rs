@@ -341,7 +341,7 @@ fn a_bad_answer_keeps_the_last_state_and_can_be_tried_again() {
         assert!(error.contains("from 0 to 100"), "{error}");
         assert!(!error.contains("scene"));
         assert_eq!(w.values(scene), json!({"1": "alley"}));
-        assert_eq!(w.values(stats), json!({}));
+        assert_eq!(w.values(stats), json!({"5": {"Mira": {}, "You": {}}}));
         let shown = trackers::job_shown(w.c, w.user, w.chat)?.unwrap().0;
         assert_eq!(shown.id, g.id);
         // Not on its own, about the same message. By hand, only what failed.
@@ -353,7 +353,10 @@ fn a_bad_answer_keeps_the_last_state_and_can_be_tried_again() {
             &w.queue(plan),
             &json!({"stats": {"Characters": {"Mira": {"Health": 50}}}}),
         );
-        assert_eq!(w.values(stats), json!({"5": {"Mira": {"1": 50}}}));
+        assert_eq!(
+            w.values(stats),
+            json!({"5": {"Mira": {"1": 50}, "You": {}}})
+        );
         assert_eq!(trackers::job_shown(w.c, w.user, w.chat)?, None);
         Ok(())
     });
@@ -734,10 +737,10 @@ fn a_file_says_which_messages_changed_after_an_update_read_them() {
         };
         import(false);
         assert!(!w.state(t).unwrap().edited);
-        assert_eq!(w.values(t), json!({"5": {"Mira": {"1": 90}}}));
+        assert_eq!(w.values(t), json!({"5": {"Mira": {"1": 90}, "You": {}}}));
         let plan = w.plan(None, false).unwrap();
         assert_eq!(plan.messages, [m]);
-        let from = json!({"5": {"Mira": {"1": 100}}});
+        let from = json!({"5": {"Mira": {"1": 100}, "You": {}}});
         assert_eq!(json!(plan.trackers[0].values), from);
 
         import(true);
@@ -749,7 +752,7 @@ fn a_file_says_which_messages_changed_after_an_update_read_them() {
         assert_eq!(outdated().outdated, last.outdated);
         // What the person wrote stays, and the message counts once.
         w.end(&w.queue(plan), &health(70));
-        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}}});
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}, "You": {}}});
         assert_eq!(w.values(t), now);
         assert_eq!(w.plan(None, false), None);
         assert!(outdated().outdated.is_empty());
@@ -804,11 +807,11 @@ fn hand_changes_from_a_file_stay_when_the_message_is_edited_later() {
         text("Mira loses 30.");
         let plan = w.plan(None, false).unwrap();
         assert_eq!(plan.messages, [m]);
-        let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}}});
+        let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}, "You": {}}});
         assert_eq!(json!(plan.trackers[0].values), from);
         assert_eq!(plan.trackers[0].values, here.trackers[0].values);
         w.end(&w.queue(plan), &health(70));
-        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}}});
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}, "You": {}}});
         assert_eq!(w.values(t), now);
         // Still theirs after the message was read again.
         let who = &exported().changed["stats"]["Characters"];
@@ -972,10 +975,10 @@ fn a_message_read_again_counts_once_beside_an_edit() {
         for text in ["Mira loses 10. She sits.", "Mira loses 10. She stands."] {
             go_on(text);
             let p = w.plan(None, false).unwrap();
-            let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}}});
+            let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}, "You": {}}});
             assert_eq!(json!(p.trackers[0].values), from, "{text}");
             w.end(&w.queue(p), &health(90));
-            let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 90}}});
+            let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 90}, "You": {}}});
             assert_eq!(w.values(t), now, "{text}");
         }
         // The same for an edit while the model reads.
@@ -983,10 +986,10 @@ fn a_message_read_again_counts_once_beside_an_edit() {
         let g = w.queue(w.plan(None, false).unwrap());
         w.edit(t, json!({"5": {"Ash": {"1": 8}}}))?;
         w.end(&g, &health(85));
-        let now = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 85}}});
+        let now = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 85}, "You": {}}});
         assert_eq!(w.values(t), now);
         let p = w.plan(None, true).unwrap();
-        let from = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 100}}});
+        let from = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 100}, "You": {}}});
         assert_eq!(json!(p.trackers[0].values), from);
         Ok(())
     });

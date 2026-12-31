@@ -223,24 +223,10 @@ fn send(
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n > 0)
         .unwrap_or(DEFAULT_MAX_TOKENS);
-    let asked: Vec<rules::Asked> = plan
-        .trackers
-        .iter()
-        .map(|a| rules::Asked {
-            name: &a.name,
-            fields: &a.fields,
-            values: &a.values,
-        })
-        .collect();
+    let start = trackers::start(&plan.trackers, &plan.cast);
+    let ask = rules::request(&trackers::asked(&plan.trackers, &start));
     let room = Room::of(tx, uid, chat_id, s.connection(), max_tokens)?;
-    let (messages, left) = read(
-        tx,
-        uid,
-        chat_id,
-        &plan.messages,
-        &room,
-        &rules::request(&asked),
-    )?;
+    let (messages, left) = read(tx, uid, chat_id, &plan.messages, &room, &ask)?;
     let job = TrackerJob {
         message_id: plan.message_id,
         swipe_index: Some(plan.swipe_index),

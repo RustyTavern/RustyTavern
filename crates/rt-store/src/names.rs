@@ -37,6 +37,23 @@ pub fn first_member(conn: &Connection, chat_id: i64) -> Result<String> {
         .unwrap_or_default())
 }
 
+/// Everybody in a chat by name: the members who have not left, in order, and
+/// then the user.
+pub fn cast(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Vec<String>> {
+    let mut names: Vec<String> = conn
+        .prepare_cached(
+            "SELECT v.name FROM chat_members m
+             JOIN characters c ON c.id = m.character_id
+             JOIN card_versions v ON v.id = coalesce(m.card_version_id, c.current_version_id)
+             WHERE m.chat_id = ?1 AND m.left_at_message_id IS NULL
+             ORDER BY m.position, m.character_id",
+        )?
+        .query_map(params![chat_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    names.push(user(conn, user_id, chat_id)?);
+    Ok(names)
+}
+
 /// Fills names in for one user. Looks a chat up only when a text needs it,
 /// and once.
 pub(crate) struct Filler<'a> {

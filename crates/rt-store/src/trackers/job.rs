@@ -16,7 +16,7 @@ use super::{get, on_in};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::generations::{self as gens, GenView, OWNER_TRACKER};
-use crate::{memory, message_versions};
+use crate::{memory, message_versions, names};
 
 /// The stored state an update started from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +83,23 @@ pub struct Plan {
     pub then: Vec<i64>,
     /// The messages to read, newest first, without hidden ones.
     pub messages: Vec<i64>,
+}
+
+/// What the model is asked about, from the states of [`start`].
+pub fn asked<'a>(trackers: &'a [Ask], start: &'a [Values]) -> Vec<Asked<'a>> {
+    let one = |(a, values): (&'a Ask, &'a Values)| Asked {
+        name: &a.name,
+        fields: &a.fields,
+        values,
+    };
+    trackers.iter().zip(start).map(one).collect()
+}
+
+/// Each tracker's state with the names in `cast` filled in, as the model
+/// sees it.
+pub fn start(trackers: &[Ask], cast: &[String]) -> Vec<Values> {
+    let one = |a: &Ask| rules::with_cast(&a.fields, &a.values, cast);
+    trackers.iter().map(one).collect()
 }
 
 fn state(g: &GenView) -> Option<TrackerJob> {
@@ -269,7 +286,7 @@ pub fn plan(
         swipe_index: swipe,
         read,
         trackers,
-        cast: Vec::new(),
+        cast: names::cast(conn, user_id, chat_id)?,
         then,
         messages: messages[..since(after)].to_vec(),
     }))
@@ -312,15 +329,10 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
     if !there {
         return Ok(None);
     }
-    let asked: Vec<Asked> = job
-        .trackers
-        .iter()
-        .map(|a| Asked {
-            name: &a.name,
-            fields: &a.fields,
-            values: &a.values,
-        })
-        .collect();
+    // Not kept in `values`, which say what was stored: a name that is only
+    // filled in must not look like one a person took out meanwhile.
+    let start = start(&job.trackers, &job.cast);
+    let asked = asked(&job.trackers, &start);
     let (mut wrong, mut failed) = (Vec::new(), Vec::new());
     for (ask, answer) in job
         .trackers
