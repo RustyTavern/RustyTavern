@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { add, check, loads } from './windows-libraries.mjs';
+import { add, check, loads, newerThan } from './windows-libraries.mjs';
 
 const tmp = mkdtempSync(join(tmpdir(), 'rt-libraries-'));
 after(() => rmSync(tmp, { recursive: true }));
@@ -94,6 +94,22 @@ test('a library that no program lists is checked too', () => {
     'lib/drawing.dll': program(['MSVCP140.dll']),
   });
   assert.match(check(folder)[0], /drawing\.dll needs msvcp140\.dll/);
+});
+
+test('only accepts the parts of Windows that are listed', () => {
+  const folder = release('newer-windows', {
+    'rustytavern.exe': program(['api-ms-win-core-synch-l1-2-0.dll', 'api-ms-win-made-up-l9-9-9.dll']),
+  });
+  assert.match(check(folder)[0], /needs api-ms-win-made-up-l9-9-9\.dll, /);
+});
+
+test('finds a program built with a newer Visual C++ than the runtime', () => {
+  const built = program(['KERNEL32.dll']);
+  built[0x98 + 2] = 14;
+  built[0x98 + 3] = 52;
+  const folder = release('built', { 'rustytavern.exe': built });
+  assert.deepEqual(newerThan(folder, '14.52.37025'), []);
+  assert.deepEqual(newerThan(folder, '14.51.99999'), [join(folder, 'rustytavern.exe')]);
 });
 
 test('a folder without programs is a mistake', () => {
