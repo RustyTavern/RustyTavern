@@ -1136,6 +1136,26 @@ fn a_name_taken_out_while_the_first_message_is_read_again_stays_out() {
 }
 
 #[test]
+fn a_name_added_by_hand_in_another_case_is_listed_once() {
+    for (answer, want) in [
+        (json!({}), json!({"1": "a blue coat"})),
+        (
+            json!({"outfit": {"Characters": {"Mira": {"Wears": "a red dress", "State of clothes": "wet"}}}}),
+            json!({"1": "a blue coat", "2": "wet"}),
+        ),
+    ] {
+        with(move |w| {
+            let t = w.on("outfit");
+            let job = w.queue(w.plan(None, false).unwrap());
+            w.edit(t, json!({"3": {"mira": {"1": "a blue coat"}}}))?;
+            w.end(&job, &answer);
+            assert_eq!(w.values(t), json!({"3": {"mira": want, "You": {}}}));
+            Ok(())
+        });
+    }
+}
+
+#[test]
 fn a_set_that_was_emptied_stays_empty() {
     with(|w| {
         let t = w.on("outfit");
