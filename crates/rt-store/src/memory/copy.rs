@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, params};
+use rt_core::knowledge::History;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::entries::{self, Insert, MadeFrom, Memory, MemoryKind, MessageRef, NewMemory};
 use super::{Range, Told, copied_part, topic, up_to};
@@ -217,11 +218,28 @@ fn fate(conn: &Connection, id: i64, map: &HashMap<i64, i64>) -> Result<Fate> {
     Ok(Fate::Elsewhere)
 }
 
+/// Whether a member of the chat only knows what they were there for (GRP-07).
+fn is_limited(conn: &Connection, chat_id: i64, character: i64) -> Result<bool> {
+    let history: Option<String> = conn
+        .prepare_cached(
+            "SELECT history FROM chat_members WHERE chat_id = ?1 AND character_id = ?2",
+        )?
+        .query_row(params![chat_id, character], |r| r.get(0))
+        .optional()?;
+    Ok(history.is_some_and(|h| History::parse(&h).unwrap_or_default() != History::All))
+}
+
 /// What an item tells of and where it ended in the copy. `None` when it stays
 /// behind: it did not happen there, had ended before, or comes from a message
 /// that is not in the copy and that its character was not there for. Without
 /// that message nothing would keep it from them, also when they know
 /// everything now and are limited later.
+///
+/// One that ended at a message its character missed goes along when they only
+/// know what they were there for now, as [`super::item::holds`] has it. The
+/// copy has no message to end it at, so it counts for them there also when
+/// they are set to know everything later. When they know everything now it
+/// stays behind: to them it is over.
 fn item_in_copy(
     conn: &Connection,
     m: &Memory,
@@ -265,7 +283,18 @@ fn item_in_copy(
                 chat_id: to_chat,
                 message_id,
             }),
-            Fate::Above => return Ok(None),
+            Fate::Above => {
+                let missed = match m.character_id {
+                    Some(who) => {
+                        is_limited(conn, from_chat, who)?
+                            && crate::presence::seen_by(conn, who, &[e.message_id])?.is_empty()
+                    }
+                    None => false,
+                };
+                if !missed {
+                    return Ok(None);
+                }
+            }
             Fate::Elsewhere => {}
         }
     }

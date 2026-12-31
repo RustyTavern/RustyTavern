@@ -738,10 +738,20 @@ async fn copy_upto(g: &Gen, op: &str, upto: Option<i64>) -> i64 {
         .unwrap()
 }
 
+async fn delete(g: &Gen, op: &str, message: i64) {
+    let items = json!([{"id": message, "base_rev": g.message(message).await["rev"]}]);
+    let path = format!("/api/chats/{}/messages/delete", g.chat);
+    ok(g, &path, json!({"op_id": op, "items": items})).await;
+}
+
 async fn set_knows(g: &Gen, op: &str, who: i64, to: &str) {
-    let rev = chat_view(g, g.chat).await["rev"].clone();
+    set_knows_in(g, g.chat, op, who, to).await;
+}
+
+async fn set_knows_in(g: &Gen, chat: i64, op: &str, who: i64, to: &str) {
+    let rev = chat_view(g, chat).await["rev"].clone();
     let b = json!({"op_id": op, "character_id": who, "history": to, "base_rev": rev});
-    ok(g, &format!("/api/chats/{}/members/update", g.chat), b).await;
+    ok(g, &format!("/api/chats/{chat}/members/update"), b).await;
 }
 
 /// A fact from the shared part of the story, changed on one branch.
@@ -1130,4 +1140,60 @@ async fn who_missed_the_end_can_learn_of_a_later_one() {
     ok(&g, &accept(d), nth("op-mf-yes003", 0)).await;
     assert!(tells(&g, g.chat, ann, "LATER").await);
     assert!(!tells(&g, g.chat, ann, "OLD").await, "she was there for it");
+}
+
+/// The message Ann missed is deleted from the middle, so a copy up to a later
+/// one has nothing to end OLD at.
+#[tokio::test]
+async fn copy_keeps_the_old_fact_when_the_missed_end_was_deleted() {
+    let (g, missed, ann) = with_a_missed_change(&[]).await;
+    let later = id(&g.say("op-mf-say003", "Later.").await);
+    delete(&g, "op-mf-del001", missed).await;
+    for (op, copy_op, knows) in [
+        ("op-mf-hist03", "op-mf-copy01", "summary"),
+        ("op-mf-hist04", "op-mf-copy02", "present"),
+    ] {
+        set_knows(&g, op, ann, knows).await;
+        assert!(tells(&g, g.chat, ann, "OLD").await, "{knows}: the chat");
+        let copy = copy_upto(&g, copy_op, Some(later)).await;
+        assert!(tells(&g, copy, ann, "OLD").await, "{knows}: has neither");
+        assert!(!tells(&g, copy, ann, "NEW").await, "{knows}: leaked");
+        // Nothing in the copy says that it ended, so it goes on for her when
+        // she is set to know everything there.
+        set_knows_in(&g, copy, &format!("{copy_op}-all"), ann, "all").await;
+        assert!(tells(&g, copy, ann, "OLD").await, "{knows}: gone");
+        assert!(!tells(&g, copy, ann, "NEW").await, "{knows}: leaked later");
+    }
+}
+
+/// To someone who knows everything when the chat is copied, OLD is over. NEW
+/// stays behind too, since nothing in the copy would keep it from her if she
+/// is limited later.
+#[tokio::test]
+async fn copy_leaves_an_ended_fact_behind_for_who_knows_everything() {
+    let (g, missed, ann) = with_a_missed_change(&[]).await;
+    let later = id(&g.say("op-mf-say003", "Later.").await);
+    delete(&g, "op-mf-del001", missed).await;
+    set_knows(&g, "op-mf-hist03", ann, "all").await;
+    let copy = copy_upto(&g, "op-mf-copy01", Some(later)).await;
+    for (op, knows) in [("op-mf-hist04", "present"), ("op-mf-hist05", "all")] {
+        set_knows_in(&g, copy, op, ann, knows).await;
+        assert!(!tells(&g, copy, ann, "OLD").await, "{knows}: OLD");
+        assert!(!tells(&g, copy, ann, "NEW").await, "{knows}: NEW");
+    }
+}
+
+/// She was there for the end, so it is over for her in the copy as well.
+#[tokio::test]
+async fn copy_leaves_a_fact_behind_whose_deleted_end_was_seen() {
+    let later = r#"[{"do":"change","note":1,"text":"LATER","message":1}]"#;
+    let (g, _, ann) = with_a_missed_change(&[&[later]]).await;
+    let back = id(&g.say("op-mf-say003", "Ann is back.").await);
+    let d = found(&g, "op-mf-start3", back, back, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes003", 0)).await;
+    let last = id(&g.say("op-mf-say004", "Later.").await);
+    delete(&g, "op-mf-del001", back).await;
+    let copy = copy_upto(&g, "op-mf-copy01", Some(last)).await;
+    assert!(tells(&g, copy, ann, "LATER").await);
+    assert!(!tells(&g, copy, ann, "OLD").await, "she knows it changed");
 }
