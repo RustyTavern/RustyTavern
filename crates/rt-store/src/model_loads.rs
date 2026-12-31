@@ -12,8 +12,6 @@ use crate::migrate::now_secs;
 
 /// The name in KoboldCpp's list for the model it was started with.
 pub const INITIAL: &str = "initial_model";
-/// Stands for a model that RustyTavern did not load.
-const OUTSIDE: &str = "";
 
 /// One name for each server on this computer, however it was entered.
 pub fn address(base_url: &str) -> String {
@@ -99,20 +97,31 @@ pub fn pending(conn: &Connection, base_url: &str) -> Result<Option<i64>> {
 }
 
 /// Takes note of what a check found: a model may have been changed outside
-/// RustyTavern. Gives the file that is loaded when that is known.
-pub fn notice(conn: &Connection, base_url: &str, facts: &Value) -> Result<Option<String>> {
+/// RustyTavern. Gives the file that is loaded when that is known. `want` is
+/// the file somebody needs: a model file is told by its name, whoever loaded
+/// it.
+pub fn notice(
+    conn: &Connection,
+    base_url: &str,
+    facts: &Value,
+    want: Option<&str>,
+) -> Result<Option<String>> {
     if let Some(file) = loaded(conn, base_url, facts)? {
         return Ok(Some(file));
     }
-    match last(conn, base_url)? {
-        // Cut short by a restart of RustyTavern. The name of a model file
-        // tells how it went; after a config this can be either model.
-        Some((file, _, false)) if is_model_file(&file) && named_after(&file, facts) => {
-            settle(conn, base_url, &file, facts)?;
-            return Ok(Some(file));
+    // One that RustyTavern stopped waiting for, or that a restart cut short.
+    let asked = last(conn, base_url)?.and_then(|(file, _, done)| (!done).then_some(file));
+    for file in asked.as_deref().into_iter().chain(want) {
+        let is_it = if is_model_file(file) {
+            named_after(file, facts)
+        } else {
+            asked.as_deref() == Some(file)
+                && known(conn, base_url, file)?.is_some_and(|k| same(&k, facts))
+        };
+        if is_it {
+            done(conn, base_url, file, facts)?;
+            return Ok(Some(file.to_string()));
         }
-        Some((_, _, false)) => {}
-        _ => remember(conn, base_url, OUTSIDE, facts)?,
     }
     forget(conn, base_url)?;
     Ok(None)
@@ -136,29 +145,55 @@ pub fn forget(conn: &Connection, base_url: &str) -> Result<()> {
     Ok(())
 }
 
-/// KoboldCpp answers again after it was asked for `file`, with `facts`. False
-/// when that is another model: after a failed load it comes back with the
-/// one it was started with and says nothing about it.
-pub fn settle(conn: &Connection, base_url: &str, file: &str, facts: &Value) -> Result<bool> {
-    let is = |k: Option<Value>| k.is_some_and(|k| same(&k, facts));
+/// `file` is loaded, and a check finds `facts`.
+pub fn done(conn: &Connection, base_url: &str, file: &str, facts: &Value) -> Result<()> {
+    remember(conn, base_url, file, facts)?;
+    conn.execute(
+        "INSERT INTO model_loads (address, file, asked_at, done) VALUES (?1, ?2, ?3, 1)
+         ON CONFLICT (address) DO UPDATE SET file = excluded.file, done = 1",
+        params![address(base_url), file, now_secs()],
+    )?;
+    Ok(())
+}
+
+/// How a load went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    Loaded,
+    /// Another model is there.
+    Failed,
+    /// Only the model KoboldCpp starts with can tell.
+    NeedsStart,
+}
+
+/// KoboldCpp answers again after it was asked for `file`, with `facts`. After
+/// a failed load it comes back with the model it was started with and says
+/// nothing about it. A config does not name its model either, so the first
+/// time it takes `start`: what a check found with the start model loaded,
+/// moments ago. One from earlier may be out of date.
+pub fn settle(
+    conn: &Connection,
+    base_url: &str,
+    file: &str,
+    facts: &Value,
+    start: Option<&Value>,
+) -> Result<Settled> {
     let right = if file == INITIAL {
         true
     } else if is_model_file(file) {
         named_after(file, facts)
+    } else if known(conn, base_url, file)?.is_some_and(|k| same(&k, facts)) {
+        true
     } else {
-        // A config names no model. Only the one from before can be told.
-        is(known(conn, base_url, file)?)
-            || !(is(known(conn, base_url, OUTSIDE)?) || is(known(conn, base_url, INITIAL)?))
+        match start {
+            Some(start) => !same(start, facts),
+            None => return Ok(Settled::NeedsStart),
+        }
     };
-    if !right {
-        remember(conn, base_url, OUTSIDE, facts)?;
-        forget(conn, base_url)?;
-        return Ok(false);
+    if right {
+        done(conn, base_url, file, facts)?;
+        return Ok(Settled::Loaded);
     }
-    remember(conn, base_url, file, facts)?;
-    conn.execute(
-        "UPDATE model_loads SET done = 1 WHERE address = ?1",
-        params![address(base_url)],
-    )?;
-    Ok(true)
+    forget(conn, base_url)?;
+    Ok(Settled::Failed)
 }

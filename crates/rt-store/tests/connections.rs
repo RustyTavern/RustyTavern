@@ -4,7 +4,7 @@
 //! to themselves, and what happens to the key when one goes.
 
 use rt_store::connections::{self as conns, Change, ConnectionView, NewConnection, Probe, With};
-use rt_store::model_loads::{self as loads, INITIAL};
+use rt_store::model_loads::{self as loads, INITIAL, Settled};
 use rt_store::rusqlite::Connection;
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
@@ -380,7 +380,7 @@ async fn a_picked_model_keeps_its_own_facts_while_another_one_is_loaded() {
         };
         let a = add_kobold(c, me, "a", &pick);
         loads::begin(c, KOBOLD, "a.gguf").unwrap();
-        assert!(loads::settle(c, KOBOLD, "a.gguf", &loaded("a", 16384)).unwrap());
+        loads::done(c, KOBOLD, "a.gguf", &loaded("a", 16384)).unwrap();
         conns::found(c, me, &a, &loaded("a", 16384)).unwrap();
         let a = conns::get(c, me, a.id).unwrap();
         assert_eq!(a.caps["context_length"], 16384);
@@ -399,29 +399,35 @@ async fn a_picked_model_keeps_its_own_facts_while_another_one_is_loaded() {
 async fn what_is_loaded_is_known_by_address() {
     with(|c, _| {
         let is = |model| loads::loaded(c, "http://localhost:5001/", &loaded(model, 1)).unwrap();
-        assert_eq!(loads::notice(c, KOBOLD, &loaded("Start", 1)).unwrap(), None);
-        // A failed load brings the start model back.
-        for file in ["a.gguf", "b.kcpps"] {
+        let start = loaded("Start", 1);
+        let settle = |file, model, first: Option<&Value>| {
             loads::begin(c, KOBOLD, file).unwrap();
-            assert!(loads::pending(c, "http://[::1]:5001/").unwrap().is_some());
-            assert!(!loads::settle(c, KOBOLD, file, &loaded("Start", 1)).unwrap());
-            assert_eq!(
-                (is("Start"), loads::pending(c, KOBOLD).unwrap()),
-                (None, None)
-            );
-        }
-        loads::begin(c, KOBOLD, "b.kcpps").unwrap();
+            loads::settle(c, KOBOLD, file, &loaded(model, 1), first).unwrap()
+        };
+        // A failed load brings the start model back.
+        assert_eq!(settle("a.gguf", "Start", None), Settled::Failed);
+        assert_eq!(settle("b.kcpps", "Start", Some(&start)), Settled::Failed);
+        assert_eq!(is("Start"), None);
+        assert_eq!(loads::pending(c, KOBOLD).unwrap(), None);
+        // The first time, a config needs the start model to tell.
+        assert_eq!(settle("b.kcpps", "B 7", None), Settled::NeedsStart);
+        assert!(loads::pending(c, "http://[::1]:5001/").unwrap().is_some());
         assert_eq!(is("B 7"), None, "not before it is over");
-        assert!(loads::settle(c, KOBOLD, "b.kcpps", &loaded("B 7", 1)).unwrap());
+        assert_eq!(settle("b.kcpps", "B 7", Some(&start)), Settled::Loaded);
         assert_eq!(is("B 7").as_deref(), Some("b.kcpps"));
         assert_eq!(is("Start"), None);
-        assert_eq!(
-            loads::loaded(c, "http://127.0.0.1:5002/", &loaded("B 7", 1)).unwrap(),
-            None
-        );
+        let elsewhere = "http://127.0.0.1:5002/";
+        let there = loads::loaded(c, elsewhere, &loaded("B 7", 1)).unwrap();
+        assert_eq!(there, None);
+        // Later it is known.
+        assert_eq!(settle("b.kcpps", "B 7", None), Settled::Loaded);
+        assert_eq!(settle("b.kcpps", "Start", None), Settled::NeedsStart);
         // Somebody loads another one.
-        assert_eq!(loads::notice(c, KOBOLD, &loaded("C", 1)).unwrap(), None);
+        let other = loads::notice(c, KOBOLD, &loaded("C", 1), None);
+        assert_eq!(other.unwrap(), None);
         assert_eq!(is("B 7"), None);
+        let other = loads::notice(c, KOBOLD, &loaded("C", 1), Some("c.gguf"));
+        assert_eq!(other.unwrap().as_deref(), Some("c.gguf"));
     })
     .await;
 }
@@ -431,10 +437,11 @@ async fn what_is_loaded_is_known_by_address() {
 async fn a_load_that_was_cut_short_is_told_by_the_name_of_the_file() {
     with(|c, _| {
         loads::begin(c, KOBOLD, "sub/A-7b.Q4.gguf").unwrap();
-        let file = loads::notice(c, KOBOLD, &loaded("A-7b.Q4", 1)).unwrap();
+        let file = loads::notice(c, KOBOLD, &loaded("A-7b.Q4", 1), None).unwrap();
         assert_eq!(file.as_deref(), Some("sub/A-7b.Q4.gguf"));
         loads::begin(c, KOBOLD, "b.kcpps").unwrap();
-        assert_eq!(loads::notice(c, KOBOLD, &loaded("B 7", 1)).unwrap(), None);
+        let file = loads::notice(c, KOBOLD, &loaded("B 7", 1), Some("b.kcpps"));
+        assert_eq!(file.unwrap(), None, "it can be the start model");
         assert_eq!(loads::pending(c, KOBOLD).unwrap(), None);
     })
     .await;

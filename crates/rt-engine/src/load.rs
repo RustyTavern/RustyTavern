@@ -10,11 +10,12 @@ use std::time::{Duration, Instant};
 use rt_gen::{Admin, Caps, Kind, Target, kobold};
 use rt_store::connections::{self, ConnectionView};
 use rt_store::generations::{self as gens, GenView, Progress};
-use rt_store::model_loads::{self, INITIAL};
+use rt_store::model_loads::{self, INITIAL, Settled};
 use rt_store::{Durability, users};
 use serde_json::Value;
 use tokio::sync::watch;
 
+use crate::connection::Found;
 use crate::queue::Stop;
 use crate::{Engine, JobError, Result};
 
@@ -29,10 +30,10 @@ const ASK_FIRST: Duration = Duration::from_millis(20);
 const GOES_DOWN: Duration = Duration::from_secs(20);
 
 pub(crate) enum Ready {
-    /// Build the prompt, for the model with these capabilities. `None` for
-    /// those the connection has.
-    Go(Option<Value>),
-    /// The job was stopped or has to make room. It stays as the store has it.
+    /// Build the prompt, for the model that was found.
+    Go(Box<Found>),
+    /// The job was stopped, has to make room or belongs in another line now.
+    /// It stays as the store has it.
     NotNow,
 }
 
@@ -49,6 +50,32 @@ pub(crate) async fn ready(
     g: &GenView,
     stop: &watch::Receiver<Stop>,
 ) -> Result<Ready> {
+    let ready = check(engine, g, stop).await;
+    // Also after an error: a job that was stopped ended already, and one that
+    // moved did not ask the server it belongs to.
+    if unwanted(engine, g, stop).await? {
+        // The queue shows why it waits, and that is no longer a load.
+        if engine.queue.progress(g.id).is_some() {
+            let id = g.id;
+            let write =
+                move |tx: &rt_store::rusqlite::Transaction<'_>| gens::report_progress(tx, id, None);
+            engine.store.write(Durability::Normal, write).await?;
+            engine.host.notify(g.user_id);
+        }
+        return Ok(Ready::NotNow);
+    }
+    let Some(found) = ready? else {
+        return Ok(Ready::NotNow);
+    };
+    engine.queue.ready(g.id);
+    Ok(Ready::Go(Box::new(found)))
+}
+
+async fn check(
+    engine: &Engine,
+    g: &GenView,
+    stop: &watch::Receiver<Stop>,
+) -> Result<Option<Found>> {
     let (uid, cid) = (g.user_id, g.connection_id);
     let read = move |c: &rt_store::rusqlite::Connection| {
         let user = users::by_id(c, uid)?
@@ -56,8 +83,12 @@ pub(crate) async fn ready(
         Ok((connections::get(c, uid, cid)?, user))
     };
     let (connection, user) = engine.store.read(read).await?;
+    if !engine.queue.in_line(g.id, &connection) {
+        return Ok(None);
+    }
     if crate::connection::kind_of(&connection)? != Kind::Koboldcpp {
-        return Ok(Ready::Go(None));
+        let at = connection;
+        return Ok(Some(Found { at, caps: None }));
     }
     let target = engine.host.target(&user, &connection).await?;
     let kobold = Kobold {
@@ -67,14 +98,26 @@ pub(crate) async fn ready(
         connection,
         target,
     };
-    let ready = kobold.ready().await;
-    // Also after an error: a job that was stopped ended already.
-    if kobold.unwanted().await? {
-        return Ok(Ready::NotNow);
+    let caps = kobold.ready().await?;
+    let at = kobold.connection;
+    Ok(Some(Found { at, caps }))
+}
+
+/// Whether the job is not to run now: it was stopped, a reply needs its
+/// place, or its connection moved to another line.
+async fn unwanted(engine: &Engine, g: &GenView, stop: &watch::Receiver<Stop>) -> Result<bool> {
+    if *stop.borrow() != Stop::No {
+        return Ok(true);
     }
-    let ready = ready?;
-    engine.queue.ready(g.id);
-    Ok(ready)
+    let (uid, id, cid) = (g.user_id, g.id, g.connection_id);
+    let read = move |c: &rt_store::rusqlite::Connection| {
+        let queued = gens::get(c, uid, id)?.status == "queued";
+        Ok((queued, connections::get(c, uid, cid).ok()))
+    };
+    let (queued, connection) = engine.store.read(read).await?;
+    // Without its connection the job goes on, and the prompt says so.
+    let moved = connection.is_some_and(|c| !engine.queue.in_line(id, &c));
+    Ok(!queued || moved)
 }
 
 /// The file as the user knows it.
@@ -86,25 +129,30 @@ fn named(file: &str) -> String {
 }
 
 impl Kobold<'_> {
-    async fn ready(&self) -> Result<Ready> {
+    /// The capabilities of the model that is loaded, once it is the right one.
+    /// `None` for those the connection has, or when the job is not wanted.
+    async fn ready(&self) -> Result<Option<Value>> {
         let want = self.g.load_model();
         let Some(now) = self.look(want.is_some()).await? else {
-            return Ok(Ready::Go(None));
+            return Ok(None);
         };
-        let loaded = self.notice(&now).await?;
+        let loaded = self.notice(&now, want).await?;
         let now = match want {
             Some(file) if loaded.as_deref() != Some(file) => {
                 self.check_offered(file, &now)?;
                 while !self.engine.queue.alone(self.g.id, self.g.priority) {
                     if self.unwanted().await? {
-                        return Ok(Ready::NotNow);
+                        return Ok(None);
                     }
                     tokio::time::sleep(ASK_EVERY).await;
                 }
                 if self.unwanted().await? {
-                    return Ok(Ready::NotNow);
+                    return Ok(None);
                 }
-                self.load(file, &now).await?
+                match self.load(file, &now).await? {
+                    Some(now) => now,
+                    None => return Ok(None),
+                }
             }
             _ => now,
         };
@@ -121,7 +169,7 @@ impl Kobold<'_> {
         if let Err(e) = saved {
             tracing::warn!(error = %e, id = self.g.id, "could not save what KoboldCpp has loaded");
         }
-        Ok(Ready::Go(Some(caps)))
+        Ok(Some(caps))
     }
 
     /// What runs there now. `None` when nothing answers and the job needs no
@@ -152,7 +200,7 @@ impl Kobold<'_> {
     }
 
     /// Takes note of what is loaded, and gives its file when that is known.
-    async fn notice(&self, now: &Caps) -> Result<Option<String>> {
+    async fn notice(&self, now: &Caps, want: Option<&str>) -> Result<Option<String>> {
         let (url, facts) = (self.connection.base_url.clone(), value(now)?);
         let store = &self.engine.store;
         let known = {
@@ -162,8 +210,9 @@ impl Kobold<'_> {
         if let Some(file) = known.await? {
             return Ok(Some(file));
         }
+        let want = want.map(str::to_string);
         let noticed = store.write(Durability::Normal, move |tx| {
-            model_loads::notice(tx, &url, &facts)
+            model_loads::notice(tx, &url, &facts, want.as_deref())
         });
         Ok(noticed.await?)
     }
@@ -187,75 +236,115 @@ impl Kobold<'_> {
         )))
     }
 
-    /// Loads `file` in place of `before`. It goes on when the job is stopped,
-    /// because KoboldCpp does too, and nothing can use it until it is back.
-    async fn load(&self, file: &str, before: &Caps) -> Result<Caps> {
+    /// Loads `file` in place of `before`. `None` when the job was stopped
+    /// before the last step.
+    ///
+    /// A config that RustyTavern has not loaded yet takes a step more: the
+    /// model KoboldCpp was started with, to tell it from a failed load.
+    async fn load(&self, file: &str, before: &Caps) -> Result<Option<Caps>> {
         let id = self.g.id;
         let progress = Progress {
             loading: Some(file.to_string()),
             ..Progress::default()
         };
         self.engine.queue.set_progress(id, progress.clone());
-        let (url, asked) = (self.connection.base_url.clone(), file.to_string());
-        self.engine
+        let (url, wanted) = (self.connection.base_url.clone(), file.to_string());
+        let known = self
+            .engine
             .store
-            .write(Durability::Full, move |tx| {
-                model_loads::begin(tx, &url, &asked)?;
-                gens::report_progress(tx, id, progress)
+            .write(Durability::Normal, move |tx| {
+                gens::report_progress(tx, id, Some(progress))?;
+                model_loads::known(tx, &url, &wanted)
             })
             .await?;
         self.engine.host.notify(self.g.user_id);
 
-        let error = |why: String| {
-            JobError::invalid(format!(
-                "Could not load {} on {}: {why}",
-                named(file),
-                self.connection.base_url
-            ))
-        };
-        let limit = self.engine.queue.load_limit();
-        let asked = match kobold::load(&self.target, file).await {
-            Ok(true) => self.back(before, limit).await.map_err(error),
-            Ok(false) => Err(error(
-                "KoboldCpp refused. Check the admin password and that the file is still in its admin folder, then try again.".into(),
-            )),
-            Err(e) => Err(error(e.to_string())),
-        };
-        let now = match asked {
-            Ok(now) => now,
-            Err(e) => {
-                self.forget().await;
-                return Err(e);
+        let config = !model_loads::is_model_file(file) && file != INITIAL;
+        let mut now = before.clone();
+        let mut start = None;
+        if config && known.is_none() {
+            now = self.reload(INITIAL, &now, file).await?;
+            start = Some(value(&now)?);
+        }
+        loop {
+            if self.unwanted().await? {
+                return Ok(None);
             }
-        };
-        let (url, asked, facts) = (
-            self.connection.base_url.clone(),
-            file.to_string(),
-            value(&now)?,
-        );
-        let right = self
-            .engine
-            .store
-            .write(Durability::Full, move |tx| {
-                model_loads::settle(tx, &url, &asked, &facts)
-            })
-            .await?;
-        if right {
-            return Ok(now);
+            now = self.reload(file, &now, file).await?;
+            if no_model(&now) {
+                self.forget().await;
+                return Err(self.error(
+                    file,
+                    "KoboldCpp came back without a model. Its own window says why.",
+                ));
+            }
+            let (url, asked) = (self.connection.base_url.clone(), file.to_string());
+            let (facts, first) = (value(&now)?, start.clone());
+            let settled = self
+                .engine
+                .store
+                .write(Durability::Full, move |tx| {
+                    model_loads::settle(tx, &url, &asked, &facts, first.as_ref())
+                })
+                .await?;
+            match settled {
+                Settled::Loaded => return Ok(Some(now)),
+                Settled::Failed => break,
+                // The config or KoboldCpp changed since it was loaded last.
+                Settled::NeedsStart => {}
+            }
+            if self.unwanted().await? {
+                return Ok(None);
+            }
+            now = self.reload(INITIAL, &now, file).await?;
+            start = Some(value(&now)?);
         }
         let model = now.model.as_deref().unwrap_or("no model");
-        let other = if model_loads::is_model_file(file) || file == INITIAL {
-            ""
-        } else {
+        let other = if config {
             " If the file loads that same model, pick \"The model KoboldCpp started with\" for this connection."
+        } else {
+            ""
         };
-        Err(error(format!(
+        Err(self.error(file, &format!(
             "KoboldCpp came back with \"{model}\", so nothing was written. Its own window says why a model does not load; often there is not enough memory.{other}"
         )))
     }
 
+    fn error(&self, file: &str, why: &str) -> JobError {
+        let at = &self.connection.base_url;
+        JobError::invalid(format!("Could not load {} on {at}: {why}", named(file)))
+    }
+
+    /// Asks for `file` and waits until KoboldCpp is back, with whichever
+    /// model. It goes on when the job is stopped, because KoboldCpp does too,
+    /// and nothing can use it until then. Errors name the file that is
+    /// `wanted` in the end.
+    async fn reload(&self, file: &str, before: &Caps, wanted: &str) -> Result<Caps> {
+        let (url, asked) = (self.connection.base_url.clone(), file.to_string());
+        self.engine
+            .store
+            .write(Durability::Full, move |tx| {
+                model_loads::begin(tx, &url, &asked)
+            })
+            .await?;
+        let limit = self.engine.queue.load_limit();
+        let why = match kobold::load(&self.target, file).await {
+            Ok(true) => match self.back(before, limit).await {
+                Ok(now) => return Ok(now),
+                // It may still come back with the model, and then a reply
+                // can use it.
+                Err(Lost::Late(why)) => return Err(self.error(wanted, &why)),
+                Err(Lost::Ignored) => "KoboldCpp said yes but did not start again with it. Restart KoboldCpp, then try again.".into(),
+            },
+            Ok(false) => "KoboldCpp refused. Check the admin password and that the file is still in its admin folder, then try again.".into(),
+            Err(e) => e.to_string(),
+        };
+        self.forget().await;
+        Err(self.error(wanted, &why))
+    }
+
     /// Waits until KoboldCpp answers again.
-    async fn back(&self, before: &Caps, limit: Duration) -> std::result::Result<Caps, String> {
+    async fn back(&self, before: &Caps, limit: Duration) -> std::result::Result<Caps, Lost> {
         let start = Instant::now();
         let mut went = false;
         let mut wait = ASK_FIRST;
@@ -270,25 +359,19 @@ impl Kobold<'_> {
                     let changed =
                         (&now.model, now.context_length) != (&before.model, before.context_length);
                     if went || changed {
-                        return match now.model.as_deref() {
-                            None | Some("" | "inactive") => Err(
-                                "KoboldCpp came back without a model. Its own window says why."
-                                    .into(),
-                            ),
-                            Some(_) => Ok(now),
-                        };
+                        return Ok(now);
                     }
                     if start.elapsed() >= GOES_DOWN.min(limit) {
-                        return Err("KoboldCpp said yes but did not start again with it. Restart KoboldCpp, then try again.".into());
+                        return Err(Lost::Ignored);
                     }
                 }
                 _ => went = true,
             }
             if start.elapsed() >= limit {
-                return Err(format!(
+                return Err(Lost::Late(format!(
                     "KoboldCpp did not come back within {} seconds. Check that it still runs; a smaller model loads faster.",
                     limit.as_secs().max(1)
-                ));
+                )));
             }
         }
     }
@@ -304,16 +387,21 @@ impl Kobold<'_> {
         }
     }
 
-    /// Whether the job is not to run now: it was stopped, or a reply needs
-    /// its place.
     async fn unwanted(&self) -> Result<bool> {
-        if *self.stop.borrow() != Stop::No {
-            return Ok(true);
-        }
-        let (uid, id) = (self.g.user_id, self.g.id);
-        let now = self.engine.store.read(move |c| gens::get(c, uid, id));
-        Ok(now.await?.status != "queued")
+        unwanted(self.engine, self.g, self.stop).await
     }
+}
+
+/// Why KoboldCpp is not back.
+enum Lost {
+    /// It takes longer than the limit.
+    Late(String),
+    /// It never went down.
+    Ignored,
+}
+
+fn no_model(caps: &Caps) -> bool {
+    matches!(caps.model.as_deref(), None | Some("" | "inactive"))
 }
 
 fn value(caps: &Caps) -> Result<Value> {

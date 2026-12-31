@@ -309,21 +309,42 @@ pub fn kind_of(c: &ConnectionView) -> Result<Kind, JobError> {
     })
 }
 
+/// What the check right before a job found, and where.
+pub(crate) struct Found {
+    pub at: ConnectionView,
+    /// `None` for the capabilities the connection has.
+    pub caps: Option<Value>,
+}
+
 const FOUND: &str = "found";
 
-/// Keeps what the check right before a job found. The connection may already
-/// have another model picked, or be checked again meanwhile.
-pub(crate) fn keep_found(g: &mut GenView, caps: Option<Value>) {
-    if let (Some(caps), Some(request)) = (caps, g.request.as_object_mut()) {
-        request.insert(FOUND.into(), caps);
+/// Keeps it with the job. The connection may already have another model
+/// picked, or be checked again meanwhile.
+pub(crate) fn keep_found(g: &mut GenView, found: Found) {
+    if let Some(request) = g.request.as_object_mut() {
+        let Found { at, caps } = found;
+        let found = json!({ "kind": at.kind, "base_url": at.base_url, "caps": caps });
+        request.insert(FOUND.into(), found);
     }
 }
 
-/// The connection a job uses, with what [`keep_found`] kept.
+/// The connection a job uses, with what [`keep_found`] kept. An error when
+/// it moved since: the job waited in the line of the old address, with its
+/// model.
 pub(crate) fn of_job(c: &Connection, g: &GenView) -> rt_store::Result<ConnectionView> {
     let mut connection = connections::get(c, g.user_id, g.connection_id)?;
-    if let Some(found) = g.request.get(FOUND) {
-        connection.caps = found.clone();
+    let Some(found) = g.request.get(FOUND) else {
+        return Ok(connection);
+    };
+    let moved = found["kind"] != *connection.kind || found["base_url"] != *connection.base_url;
+    if moved && (connection.kind == "koboldcpp" || found["kind"] == "koboldcpp") {
+        return Err(StoreError::Invalid(format!(
+            "the address of {} changed while this waited. Ask for it again",
+            connection.name
+        )));
+    }
+    if let Some(caps) = found.get("caps").filter(|c| !c.is_null()) {
+        connection.caps = caps.clone();
     }
     Ok(connection)
 }

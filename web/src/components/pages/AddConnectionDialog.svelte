@@ -19,9 +19,9 @@
     error: string;
     onadd: () => void;
     onclose: () => void;
-    /** Check again as the other OpenAI-compatible API style. */
     /** Check again with the admin password, for the list of models. */
     onpassword: () => void;
+    /** Check again as the other OpenAI-compatible API style. */
     onstyle: (kind: BackendKind) => void;
     /** Gets focus on close when the element focused before the dialog is gone. */
     returnFocus?: () => HTMLElement | null | undefined;

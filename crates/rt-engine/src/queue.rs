@@ -136,6 +136,13 @@ impl Queue {
         self.wake();
     }
 
+    /// Whether a job still belongs in the line it was started from. Its
+    /// connection can get another address or kind meanwhile.
+    pub(crate) fn in_line(&self, id: i64, c: &ConnectionView) -> bool {
+        let running = self.running.lock().unwrap();
+        (running.get(&id)).is_none_or(|r| r.line == Line::of(c.id, Some(c)))
+    }
+
     /// Whether a job runs alone on its line. If not, one that yields is asked
     /// to make room. No other starts meanwhile, because this one is not
     /// ready.

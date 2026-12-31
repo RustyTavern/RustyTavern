@@ -63,7 +63,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     let prepared = match crate::load::ready(engine, &g, &stop).await {
         Ok(Ready::NotNow) => return,
         Ok(Ready::Go(found)) => {
-            crate::connection::keep_found(&mut g, found);
+            crate::connection::keep_found(&mut g, *found);
             prepare_kind(engine, &g).await
         }
         Err(e) => Err(e),
@@ -715,7 +715,7 @@ async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
     match engine
         .store
         .write(Durability::Normal, move |tx| {
-            gens::report_progress(tx, id, p)
+            gens::report_progress(tx, id, Some(p))
         })
         .await
     {

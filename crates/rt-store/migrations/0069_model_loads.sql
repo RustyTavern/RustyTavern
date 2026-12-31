@@ -15,7 +15,7 @@ CREATE TABLE api_server_passwords (
 
 -- KoboldCpp gives the name of the loaded model, not the file it came from.
 -- By address, because users and keys have a row each in `api_servers` but
--- share the program. `file` is '' for a model that RustyTavern did not load.
+-- share the program.
 CREATE TABLE loaded_models (
     address TEXT NOT NULL,
     file    TEXT NOT NULL,
