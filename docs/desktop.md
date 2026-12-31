@@ -15,6 +15,8 @@ Pick one in Settings, Tabs and notifications, under Desktop window. The choice s
 
 If Servo fails to start, or stops within 30 seconds of starting, the window switches to the system webview and says why. The setting is kept, so the next start tries Servo again.
 
+If the window crashes later, the server keeps running. The tray icon opens the window again. Where nothing shows tray icons, RustyTavern says that the window stopped and which address to open in a browser.
+
 **Why Servo is a separate program.** Servo links its own, older SQLite, and Cargo allows only one SQLite per program, so Servo cannot be built into the server binary. Running it as its own process has two side benefits: a Servo crash never takes the server down, and Servo upgrades never have to agree with the server's dependency versions. `rustytavern` starts it, talks to it over standard input and output (`crates/rt-servo-host/src/main.rs` describes the protocol), and it quits when its standard input closes, so it never outlives the server.
 
 **Why the system webview is a separate program on Linux.** Linux refuses to start a program when a library it links is missing, and many systems do not have WebKitGTK. In its own program only the system webview needs it; the server and the Servo window start without it. It speaks the same protocol as the Servo program. `crates/rt-server/tests/linux_libraries.rs` fails when `rustytavern` links a window library again.
