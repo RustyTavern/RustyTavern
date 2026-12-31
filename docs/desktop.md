@@ -65,6 +65,18 @@ The window can show a RustyTavern server that runs somewhere else, such as a hom
 
 The window opens at 1280x860, or smaller when the screen has no room for that. On Windows the whole window lies off the taskbar. On macOS and on X11 room is left for the title bar and panels, and with several screens the smallest one counts, because the window can open on any of them. On Wayland the desktop says how much room there is. The rules are in `crates/rt-servo-host/src/fit.rs`.
 
+## Picking files on Linux
+
+On Linux the Servo window has its own file picker, so choosing a file works on every system, with nothing to install. It covers the app while it is open and follows the app's dark or light theme.
+
+- It starts in the last folder used, or in your home folder. Home, Downloads, mounted drives and the whole computer are on the left. Type a path at the top to go straight there; `~` is your home folder.
+- Only the file types that fit are listed. "Show all file types" lists the rest.
+- Keys: arrows, Page Up and Page Down, Home and End move; typing a name finds it; Enter opens; Alt+Up or Backspace goes up a folder; Ctrl+L goes to the path; Ctrl+H shows hidden files; Escape cancels. Where several files are allowed, Shift with the arrows, Space and Ctrl+A select more. Ctrl+Enter confirms, also when choosing a folder.
+
+Windows, macOS and the system webview use the system's own file dialog.
+
+For developers: Linux has no file dialog of its own, only ones a desktop may bring. The picker is a page in the window program (`crates/rt-servo-host/src/picker.html`), drawn by Servo in a second webview, so it needs no widget toolkit. The program reads the folders (`folder.rs`) and tells the page what to list (`picker.rs`). RustyTavern's own page, which may come from another server, cannot reach any of this: it gets the picked files and never a path or a listing. The last folder is kept in `last-folder` in the window's profile, one for each server.
+
 ## Tray icon and closing
 
 Closing the window hides it; the server keeps running so phones and browsers stay connected. The tray icon brings the window back (left click, or "Open RustyTavern"), opens the same address in your browser, or quits. Where nothing shows tray icons, closing the window quits. On Linux that is a desktop without a StatusNotifier host, such as GNOME without the AppIndicator extension; RustyTavern asks each time the window closes, because a tray may start later.
@@ -98,7 +110,7 @@ Pull requests do not compile this program, so test a change to it by hand. On Li
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
 
-It also closes the window on Wayland, in a `sway` without a screen, and picks a file with a real click, so it needs `sway` and `xdotool` installed. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
+It also closes the window on Wayland, in a `sway` without a screen, and picks files on X11 and on Wayland, so it needs `sway`, `wtype` and `xdotool` installed. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
 
 The window of the system webview on Linux has the same kind of test:
 
@@ -112,7 +124,7 @@ xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
 
 ## Known limits
 
-- `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
+- `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker, except on Linux ([above](#picking-files-on-linux)).
 - A file picked in the Servo window is read into memory before it is sent (`crates/rt-servo-host/src/upload.js`), because Servo 0.9 crashes when it sends one from disk. When Servo is updated, run `tests/upload.rs` without that script and delete it if the test passes.
 - Shared workers are off in the Servo window, because Servo 0.9 never ends one and then hangs and crashes when it stops. The page opens its own event stream instead. When Servo is updated, run `tests/exit.rs` with them on and remove the setting in `src/main.rs` if the test passes.
 - Files dropped on the Servo window are read by the window program and handed to the page (`crates/rt-servo-host/src/drop.rs`), up to 256 MB per drop. Only Windows says where they were dropped. On macOS and Linux they go to the focused pane, or to the middle of the window. The "Drop images" hint does not show while dragging. On Linux this needs an X11 session: the window library (winit 0.30) has no file drops on Wayland.
