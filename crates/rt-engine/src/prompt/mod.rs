@@ -76,7 +76,19 @@ struct PromptContext<'a> {
     vision: bool,
 }
 
+/// The job to send. An error when its prompt has no room for the newest
+/// message.
 pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobError> {
+    let (job, refusal) = preview(engine, g).await?;
+    refusal.map_or(Ok(job), Err)
+}
+
+/// The job as [`prepare`] builds it, and why it would not be sent. Only for
+/// showing it: the user can see what takes the room (#862).
+pub(crate) async fn preview(
+    engine: &Engine,
+    g: &GenView,
+) -> Result<(Job, Option<JobError>), JobError> {
     let gc = g.clone();
     let extensions = engine.host.extensions_on();
     let part = crate::text::Asked::of(&g.request).and_then(|a| a.read);
@@ -254,11 +266,13 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
 
     let (mut built, rounds) = toolset.fit_first(&mut input);
     // Other jobs ask for something else than an answer to that message.
-    if g.kind.is_reply() && edited.is_none() {
-        room::check(&input, &built, reply_tokens, from_preset)?;
-    }
+    let refusal = if g.kind.is_reply() && edited.is_none() {
+        room::check(&input, &built, reply_tokens, from_preset).err()
+    } else {
+        None
+    };
     let mut recalled = Vec::new();
-    if edited.is_none() {
+    if edited.is_none() && refusal.is_none() {
         let known = std::mem::take(&mut history.known);
         recalled = recall::rebuild(known, &history.shown, &mut built, g, &mut input).await?;
     }
@@ -281,7 +295,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
     request.rounds = rounds;
     let recall_share = recall::share(g, input.context_length);
     toolset.keep(input, recall_share);
-    Ok(Job {
+    let job = Job {
         kind,
         target,
         prompt_tokens: built.tokens,
@@ -298,7 +312,8 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         left_out: history.left_out,
         memories_left_out,
         recalled,
-    })
+    };
+    Ok((job, refusal))
 }
 
 /// The request for the backend, from a built prompt.

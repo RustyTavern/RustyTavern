@@ -2,40 +2,77 @@
 
 //! A copied chat gets copies of its own memory books.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
 use super::entries::{self, Insert, MadeFrom, Memory, MemoryKind, MessageRef, NewMemory};
-use super::{Range, Told, copied_part, topic, up_to};
+use super::{Range, Told, copied_part, summary, topic, up_to};
 use crate::error::Result;
 use crate::migrate::now_secs;
 
+/// The books of a chat itself, which a copy of it gets copies of.
+fn own_books(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT id FROM memory_books
+             WHERE scope_kind = 'chat' AND scope_id = ?1 AND deleted_at IS NULL ORDER BY id",
+        )?
+        .query_map(params![chat_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// What the texts tell of besides the messages they cover that a copy of
+/// `path` gets. An item is only used where the message it was learned from is
+/// on the branch, so it tells of nothing beside it. An entry about a topic
+/// can tell of the whole rest of the chat, and only what is on the branch is
+/// checked for it (#1060).
+pub(crate) fn told_in_copies(
+    conn: &Connection,
+    chat_id: i64,
+    path: &HashSet<i64>,
+) -> Result<Vec<Range>> {
+    let mut told = Vec::new();
+    if let Some(s) = summary::load(conn, chat_id)?
+        && !s.cleared
+        && path.contains(&s.last_message_id)
+    {
+        told.extend(s.tells_of);
+    }
+    for book in own_books(conn, chat_id)? {
+        for m in entries::of_book(conn, book)? {
+            let stays = m.chat_id == Some(chat_id)
+                && m.ranges.last().is_some_and(|r| !path.contains(&r.last));
+            if !stays && !m.kind.is_item() && m.kind != MemoryKind::Topic {
+                told.extend(m.tells_of);
+            }
+        }
+    }
+    told.retain(|t| t.chat_id == chat_id);
+    Ok(told.into_iter().map(|t| t.range).collect())
+}
+
 /// Copies the books of a chat to a copy of it. `map` maps old message ids
-/// to the copies. A memory whose messages were not all copied stays behind;
-/// when that is a combined one, those it was made from are used in the copy.
-/// Only the current texts are copied, as revision 1.
+/// to the copies, and `all` also those beside the branch that is copied,
+/// which only say who missed what a text tells of. A memory whose messages
+/// were not all copied stays behind; when that is a combined one, those it
+/// was made from are used in the copy. Only the current texts are copied, as
+/// revision 1.
 pub(crate) fn copy_books(
     conn: &Connection,
     user_id: i64,
     from_chat: i64,
     to_chat: i64,
     map: &HashMap<i64, i64>,
+    all: &HashMap<i64, i64>,
 ) -> Result<()> {
     let now = now_secs();
-    let books: Vec<i64> = conn
-        .prepare_cached(
-            "SELECT id FROM memory_books
-             WHERE scope_kind = 'chat' AND scope_id = ?1 AND deleted_at IS NULL ORDER BY id",
-        )?
-        .query_map(params![from_chat], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
     let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
     let mut made: Vec<(i64, bool, Vec<MadeFrom>)> = Vec::new();
     // Those that stay behind, with what each turned off.
     let mut behind: HashMap<i64, Vec<i64>> = HashMap::new();
     let mut free: Vec<i64> = Vec::new();
-    for book in books {
+    for book in own_books(conn, from_chat)? {
         conn.execute(
             "INSERT INTO memory_books (user_id, name, priority, scope_kind, scope_id, created_at,
                 updated_at)
@@ -61,12 +98,12 @@ pub(crate) fn copy_books(
                 (m.chat_id, m.ranges.clone())
             };
             if m.kind.is_item() {
-                let Some((told, ended)) = item_in_copy(conn, &m, (from_chat, to_chat), map)? else {
+                let Some(copy) = item_in_copy(&m, (from_chat, to_chat), map) else {
                     continue;
                 };
-                (m.tells_of, m.ended) = (told, ended);
+                (m.tells_of, m.ended) = copy;
             } else {
-                m.tells_of = told_in_copy(conn, &m, (from_chat, to_chat), map)?;
+                m.tells_of = told_in_copy(conn, &m, (from_chat, to_chat), all)?;
             }
             let (id, rev, from) = (m.id, m.rev, m.made_from.clone());
             let is_topic = m.kind == MemoryKind::Topic;
@@ -186,111 +223,59 @@ fn told_in_copy(
     Ok(told)
 }
 
-/// What became of a message in a copy of its chat.
-enum Fate {
-    Copied(i64),
-    /// Deleted and not copied, but above a message that was: the story of the
-    /// copy went through it.
-    Above,
-    /// On another branch, or after the end of the copy.
-    Elsewhere,
-}
-
-fn fate(conn: &Connection, id: i64, map: &HashMap<i64, i64>) -> Result<Fate> {
-    if let Some(copy) = map.get(&id) {
-        return Ok(Fate::Copied(*copy));
-    }
-    let mut below = conn.prepare_cached(
-        "WITH RECURSIVE down(id) AS (
-             SELECT id FROM messages WHERE id = ?1 AND deleted_at IS NOT NULL
-             UNION ALL
-             SELECT m.id FROM messages m JOIN down ON m.parent_id = down.id
-         )
-         SELECT id FROM down",
-    )?;
-    let mut rows = below.query(params![id])?;
-    while let Some(r) = rows.next()? {
-        if map.contains_key(&r.get(0)?) {
-            return Ok(Fate::Above);
-        }
-    }
-    Ok(Fate::Elsewhere)
-}
-
-/// What an item tells of and where it ended in the copy. `None` when it stays
-/// behind: it did not happen there, had ended before, or comes from a message
-/// that is not in the copy and that its character was not there for. Without
-/// that message nothing would keep it from them, also when they know
-/// everything now and are limited later.
+/// What an item tells of and where it ended in the copy. `None` when a
+/// message it was learned from is not there: it did not happen in the copy.
+/// An end that is not there has not come yet.
 fn item_in_copy(
-    conn: &Connection,
     m: &Memory,
     (from_chat, to_chat): (i64, i64),
     map: &HashMap<i64, i64>,
-) -> Result<Option<(Vec<Told>, Vec<MessageRef>)>> {
+) -> Option<(Vec<Told>, Vec<MessageRef>)> {
     let mut told = Vec::with_capacity(m.tells_of.len());
     for t in &m.tells_of {
         if t.chat_id != from_chat {
             told.push(*t);
             continue;
         }
-        let id = t.range.last;
-        match fate(conn, id, map)? {
-            Fate::Copied(id) => told.push(Told {
-                chat_id: to_chat,
-                range: Range {
-                    first: id,
-                    last: id,
-                },
-                ..*t
-            }),
-            Fate::Above => {
-                if let Some(who) = m.character_id
-                    && !crate::presence::seen_by(conn, who, &[id])?.contains(&id)
-                {
-                    return Ok(None);
-                }
-            }
-            Fate::Elsewhere => return Ok(None),
-        }
+        let id = *map.get(&t.range.last)?;
+        told.push(Told {
+            chat_id: to_chat,
+            range: Range {
+                first: id,
+                last: id,
+            },
+            ..*t
+        });
     }
     let mut ended = Vec::with_capacity(m.ended.len());
     for e in &m.ended {
         if e.chat_id != from_chat {
             ended.push(*e);
-            continue;
-        }
-        match fate(conn, e.message_id, map)? {
-            Fate::Copied(message_id) => ended.push(MessageRef {
+        } else if let Some(&message_id) = map.get(&e.message_id) {
+            ended.push(MessageRef {
                 chat_id: to_chat,
                 message_id,
-            }),
-            Fate::Above => return Ok(None),
-            Fate::Elsewhere => {}
+            });
         }
     }
-    Ok(Some((told, ended)))
+    Some((told, ended))
 }
 
-/// The ranges with the copies' ids, or `None` when a live message in them
-/// was not copied. Deleted ones may be missing: a copy of one branch
-/// leaves them out.
+/// The ranges with the copies' ids, or `None` when a message in them was not
+/// copied, also a deleted one: that is then not on the branch, and a memory
+/// is only used on a branch through its last message.
 fn copied_ranges(
     conn: &Connection,
     ranges: &[Range],
     map: &HashMap<i64, i64>,
 ) -> Result<Option<Vec<Range>>> {
-    let mut live = conn.prepare_cached("SELECT deleted_at IS NULL FROM messages WHERE id = ?1")?;
     let mut out = Vec::with_capacity(ranges.len());
     for r in ranges {
-        let mut ids = Vec::new();
-        for id in up_to(conn, r.last, r.first)? {
-            match map.get(&id) {
-                Some(copy) => ids.push(*copy),
-                None if live.query_row(params![id], |r| r.get(0))? => return Ok(None),
-                None => {}
-            }
-        }
+        let ids = up_to(conn, r.last, r.first)?;
+        let ids: Option<Vec<i64>> = ids.iter().map(|id| map.get(id).copied()).collect();
+        let Some(ids) = ids else {
+            return Ok(None);
+        };
         if let (Some(&last), Some(&first)) = (ids.first(), ids.last()) {
             out.push(Range { first, last });
         }

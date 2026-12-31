@@ -685,3 +685,99 @@ async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
     })
     .await;
 }
+
+/// A copy up to a message has the deleted ones above it, still deleted, but
+/// not the rest of the chat because an entry about a topic tells of it
+/// (#1059).
+#[tokio::test]
+async fn copy_up_to_a_message_has_only_deleted_messages_besides_its_branch() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        say_after(c, u, chat, "Other", Some(ids[0]));
+        conv::delete_messages(c, u, chat, &[(ids[0], 1)])?;
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let mut entry = text("entry", vec![]);
+        entry.kind = entries::MemoryKind::Topic;
+        entry.title = "map".into();
+        entry.keywords = vec!["map".into()];
+        entry.mode = Mode::Keyword;
+        entry.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[0],
+                last: ids[2],
+            },
+            source: false,
+        }];
+        entries::create(c, u, book, &entry)?;
+        let copy = conv::duplicate(c, u, chat, Some(ids[1]))?.chat_id;
+        let rows: Vec<(String, bool)> = c
+            .prepare(
+                "SELECT p.content, m.deleted_at IS NOT NULL
+                 FROM messages m JOIN message_parts p ON p.message_id = m.id
+                 WHERE m.chat_id = ?1 ORDER BY m.id",
+            )?
+            .query_map([copy], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rt_store::rusqlite::Result<_>>()?;
+        let expected = [("Welcome.", false), ("One", true), ("Two", false)];
+        assert_eq!(rows, expected.map(|(t, d)| (t.to_string(), d)));
+        Ok(())
+    })
+    .await;
+}
+
+/// A combined memory that ends at a message deleted from the end stays
+/// behind. What it was made from is used in the copy, and still knows which
+/// deleted messages it tells of (#1059).
+#[tokio::test]
+async fn copy_uses_the_sources_of_an_arc_that_ends_beside_the_branch() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let mut first = text("first", covers(ids[0], ids[0]));
+        first.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[2],
+                last: ids[2],
+            },
+            source: false,
+        }];
+        let first = entries::create(c, u, book, &first)?.id;
+        let second = entries::create(c, u, book, &text("second", covers(ids[1], ids[2])))?.id;
+        let arc = entries::create(c, u, book, &text("arc", covers(ids[0], ids[2])))?.id;
+        let from = [first, second].map(|id| MadeFrom {
+            id,
+            rev: 1,
+            turned_off: true,
+        });
+        c.execute(
+            "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
+            params![arc, serde_json::to_string(&from).unwrap()],
+        )?;
+        c.execute(
+            "UPDATE memory_entries SET enabled = 0 WHERE id IN (?1, ?2)",
+            params![first, second],
+        )?;
+        conv::delete_messages(c, u, chat, &[(ids[2], 1)])?;
+        let later = say(c, u, chat, "Later");
+
+        let copy = conv::duplicate(c, u, chat, Some(later))?.chat_id;
+        let found = books::in_scope(c, u, Scope::Chat(copy))?;
+        let kept = books::full(c, u, found[0].id)?.memories;
+        let texts: Vec<_> = kept.iter().map(|m| (&*m.content, m.enabled)).collect();
+        assert_eq!(texts, [("first", true)]);
+        let told = &kept[0].tells_of[0];
+        assert_eq!(told.chat_id, copy);
+        let (said, deleted): (String, bool) = c.query_row(
+            "SELECT p.content, m.deleted_at IS NOT NULL
+             FROM messages m JOIN message_parts p ON p.message_id = m.id
+             WHERE m.id = ?1 AND m.chat_id = ?2",
+            params![told.range.last, copy],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!((said.as_str(), deleted), ("Three", true));
+        Ok(())
+    })
+    .await;
+}

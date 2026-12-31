@@ -738,10 +738,33 @@ async fn copy_upto(g: &Gen, op: &str, upto: Option<i64>) -> i64 {
         .unwrap()
 }
 
+/// The item with this text in a book of the chat.
+async fn noted(g: &Gen, chat: i64, text: &str) -> Value {
+    let path = format!("/api/chats/{chat}/memory");
+    let (s, _, books) = send(&g.h.app, get(&path, None)).await;
+    assert_eq!(s, StatusCode::OK, "{books}");
+    let mut all = books.as_array().unwrap().iter();
+    let found = all.find_map(|b| {
+        let mut memories = b["memories"].as_array().unwrap().iter();
+        memories.find(|m| m["content"] == text)
+    });
+    found.unwrap().clone()
+}
+
+async fn delete(g: &Gen, op: &str, message: i64) {
+    let items = json!([{"id": message, "base_rev": g.message(message).await["rev"]}]);
+    let path = format!("/api/chats/{}/messages/delete", g.chat);
+    ok(g, &path, json!({"op_id": op, "items": items})).await;
+}
+
 async fn set_knows(g: &Gen, op: &str, who: i64, to: &str) {
-    let rev = chat_view(g, g.chat).await["rev"].clone();
+    set_knows_in(g, g.chat, op, who, to).await;
+}
+
+async fn set_knows_in(g: &Gen, chat: i64, op: &str, who: i64, to: &str) {
+    let rev = chat_view(g, chat).await["rev"].clone();
     let b = json!({"op_id": op, "character_id": who, "history": to, "base_rev": rev});
-    ok(g, &format!("/api/chats/{}/members/update", g.chat), b).await;
+    ok(g, &format!("/api/chats/{chat}/members/update"), b).await;
 }
 
 /// A fact from the shared part of the story, changed on one branch.
@@ -1130,4 +1153,50 @@ async fn who_missed_the_end_can_learn_of_a_later_one() {
     ok(&g, &accept(d), nth("op-mf-yes003", 0)).await;
     assert!(tells(&g, g.chat, ann, "LATER").await);
     assert!(!tells(&g, g.chat, ann, "OLD").await, "she was there for it");
+}
+
+/// The message Ann missed is deleted from the middle. A copy up to a later one
+/// gives her the same facts as the chat (#1040, #1059).
+#[tokio::test]
+async fn copy_has_the_facts_of_the_chat_when_the_missed_end_was_deleted() {
+    let (g, missed, ann) = with_a_missed_change(&[]).await;
+    let later = id(&g.say("op-mf-say003", "Later.").await);
+    delete(&g, "op-mf-del001", missed).await;
+    // The user looks at it and saves it, which clears the mark.
+    let old = id(&noted(&g, g.chat, "OLD").await);
+    let old = change(&g, "op-mf-edit01", old, json!({"content": "OLD"})).await;
+    assert_eq!(old["stale"], false);
+    let all = ["summary", "present", "all"];
+    for (n, knows) in all.into_iter().enumerate() {
+        set_knows(&g, &format!("op-mf-set{n:03}"), ann, knows).await;
+        let copy = copy_upto(&g, &format!("op-mf-copy{n:02}"), Some(later)).await;
+        assert_eq!(noted(&g, copy, "OLD").await["stale"], false, "{knows}");
+        // As it was copied, and when that is changed later in the copy.
+        for (m, then) in [knows].into_iter().chain(all).enumerate() {
+            if m > 0 {
+                set_knows_in(&g, copy, &format!("op-mf-set{n}{m}x"), ann, then).await;
+            }
+            let everything = then == "all";
+            let told = [
+                tells(&g, copy, ann, "OLD").await,
+                tells(&g, copy, ann, "NEW").await,
+            ];
+            assert_eq!(told, [!everything, everything], "{knows}, then {then}");
+        }
+    }
+}
+
+/// She was there for the end, so it is over for her in the copy as well.
+#[tokio::test]
+async fn copy_leaves_a_fact_behind_whose_deleted_end_was_seen() {
+    let later = r#"[{"do":"change","note":1,"text":"LATER","message":1}]"#;
+    let (g, _, ann) = with_a_missed_change(&[&[later]]).await;
+    let back = id(&g.say("op-mf-say003", "Ann is back.").await);
+    let d = found(&g, "op-mf-start3", back, back, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes003", 0)).await;
+    let last = id(&g.say("op-mf-say004", "Later.").await);
+    delete(&g, "op-mf-del001", back).await;
+    let copy = copy_upto(&g, "op-mf-copy01", Some(last)).await;
+    assert!(tells(&g, copy, ann, "LATER").await);
+    assert!(!tells(&g, copy, ann, "OLD").await, "she knows it changed");
 }

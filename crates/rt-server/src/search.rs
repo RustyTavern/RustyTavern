@@ -2,6 +2,10 @@
 
 //! Search across all chats (CHAT-12).
 
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Query, State};
 use rt_store::search::SearchPage;
@@ -45,9 +49,8 @@ pub struct Params {
 pub const MEANING_KEY: &str = "search.meaning";
 /// Results by meaning below this similarity are left out.
 pub const MEANING_FLOOR: f32 = 0.5;
-/// Text given to the model per message: it reads at most 512 tokens.
-const EMBED_CHARS: usize = 2000;
-/// Messages embedded per batch, between checks for running replies.
+/// Pieces of messages embedded per batch, between checks for running
+/// replies.
 const INDEX_BATCH: usize = 16;
 
 const MAX_LIMIT: usize = 100;
@@ -136,10 +139,10 @@ async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<Sea
         .unwrap_or_default();
     let id = model.id().to_string();
     let (character, chat) = (p.character_id, p.chat_id);
-    let rows = state
+    let mut scored: Vec<(f32, i64, Range<usize>)> = state
         .store
         .read(move |c| {
-            let only: Option<std::collections::HashSet<i64>> = match character {
+            let only: Option<HashSet<i64>> = match character {
                 Some(ch) => Some(
                     rt_store::search::character_chats(c, uid, ch)?
                         .into_iter()
@@ -147,42 +150,39 @@ async fn by_meaning(state: &AppState, uid: i64, p: Params) -> ApiResult<Json<Sea
                 ),
                 None => None,
             };
-            let all = rt_store::search::vectors(c, uid, &id)?;
-            Ok(all
-                .into_iter()
-                .filter(|(_, chat_id, _)| chat.is_none_or(|x| x == *chat_id))
-                .filter(|(_, chat_id, _)| only.as_ref().is_none_or(|s| s.contains(chat_id)))
-                .map(|(sid, _, v)| (sid, v))
-                .collect::<Vec<_>>())
+            // A message is as close as its closest piece.
+            let mut best: HashMap<i64, (f32, Range<usize>)> = HashMap::new();
+            rt_store::search::each_vector(c, uid, &id, |p| {
+                if chat.is_some_and(|x| x != p.chat_id)
+                    || only.as_ref().is_some_and(|s| !s.contains(&p.chat_id))
+                {
+                    return;
+                }
+                let score = rt_embed::cosine_stored(&query, p.vector);
+                if score >= MEANING_FLOOR && best.get(&p.search_id).is_none_or(|b| score > b.0) {
+                    best.insert(p.search_id, (score, p.start..p.end));
+                }
+            })?;
+            Ok(best.into_iter().map(|(id, (s, r))| (s, id, r)).collect())
         })
         .await?;
     let limit = p.limit.unwrap_or(30).clamp(1, MAX_LIMIT);
     let offset = p.offset.unwrap_or(0).min(MAX_OFFSET);
-    let mut scored: Vec<(f32, i64)> = tokio::task::spawn_blocking(move || {
-        rows.iter()
-            .map(|(sid, v)| {
-                let v = rt_embed::from_bytes(v);
-                (v.iter().zip(&query).map(|(a, b)| a * b).sum::<f32>(), *sid)
-            })
-            .filter(|(s, _)| *s >= MEANING_FLOOR)
-            .collect()
-    })
-    .await
-    .map_err(ApiError::internal)?;
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // Newest first among equals, so that pages do not repeat or skip one.
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
     let more = scored.len() > offset + limit;
-    let page: Vec<(f32, i64)> = scored.into_iter().skip(offset).take(limit).collect();
-    let ids: Vec<i64> = page.iter().map(|(_, id)| *id).collect();
+    let page: Vec<_> = scored.into_iter().skip(offset).take(limit).collect();
+    let parts: Vec<_> = page.iter().map(|(_, id, r)| (*id, r.clone())).collect();
     let terms = rt_store::search::terms(&text);
     let hits = state
         .store
-        .read(move |c| rt_store::search::hits_by_id(c, uid, &ids, &terms))
+        .read(move |c| rt_store::search::hits_by_id(c, uid, &parts, &terms))
         .await?;
     let results = hits
         .into_iter()
         .zip(page.iter())
         .filter_map(|(h, s)| Some((h?, s)))
-        .map(|(mut h, (score, _))| {
+        .map(|(mut h, (score, ..))| {
             h.score = Some((f64::from(*score) * 100.0).round() / 100.0);
             h
         })
@@ -217,7 +217,9 @@ pub async fn status(
 
 /// Embeds messages of users who turned on search by meaning, a small
 /// batch at a time, and stops as soon as a reply is being generated
-/// (CLAUDE.md rule 11). Returns how many it embedded.
+/// (CLAUDE.md rule 11). A message is embedded in pieces, and one that was
+/// interrupted goes on where it stopped. Returns how many pieces it
+/// embedded.
 pub async fn index_once(state: &AppState, max: usize) -> usize {
     let users = match state
         .store
@@ -247,44 +249,101 @@ pub async fn index_once(state: &AppState, max: usize) -> usize {
             _ => break,
         };
         let m = model.clone();
-        let texts: Vec<String> = todo
-            .iter()
-            .map(|(_, t)| t.chars().take(EMBED_CHARS).collect())
-            .collect();
-        let vectors = match tokio::task::spawn_blocking(move || {
-            let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-            m.embed(&refs)
-        })
-        .await
-        {
-            Ok(Ok(v)) => v,
-            other => {
-                tracing::warn!(
-                    ?other,
-                    "search by meaning: embedding failed; trying again later"
-                );
+        let split = tokio::task::spawn_blocking(move || {
+            todo.into_iter()
+                .map(|t| {
+                    let pieces = m.split(&t.text);
+                    (t, pieces)
+                })
+                .collect::<Vec<Split>>()
+        });
+        let todo = match split.await {
+            Ok(t) => t,
+            Err(error) => {
+                tracing::warn!(%error, "search by meaning: splitting failed; trying again later");
                 break;
             }
         };
-        let rows: Vec<(i64, Vec<u8>)> = todo
+        // Every piece that is left, as places in `todo` and in its pieces.
+        let left: Vec<(usize, usize)> = todo
             .iter()
-            .zip(&vectors)
-            .map(|((sid, _), v)| (*sid, rt_embed::to_bytes(v)))
-            .collect();
-        let mid = id.clone();
-        if state
-            .store
-            .write(rt_store::Durability::Normal, move |tx| {
-                rt_store::search::put_vectors(tx, &mid, &rows)
+            .enumerate()
+            .flat_map(|(i, (t, pieces))| {
+                let from = if t.done < pieces.len() { t.done } else { 0 };
+                (from..pieces.len()).map(move |n| (i, n))
             })
-            .await
-            .is_err()
-        {
-            break;
+            .collect();
+        let todo = Arc::new(todo);
+        for batch in left.chunks(INDEX_BATCH) {
+            if done >= max || state.engine.busy() {
+                return done;
+            }
+            if !index_batch(state, &model, &todo, batch).await {
+                return done;
+            }
+            done += batch.len();
         }
-        done += todo.len();
     }
     done
+}
+
+/// A text to index and its pieces.
+type Split = (rt_store::search::Unembedded, Vec<Range<usize>>);
+
+/// Embeds and saves some pieces of `todo`; `false` when that failed.
+async fn index_batch(
+    state: &AppState,
+    model: &Arc<dyn crate::embed::Model>,
+    todo: &Arc<Vec<Split>>,
+    batch: &[(usize, usize)],
+) -> bool {
+    let (m, texts, places) = (model.clone(), todo.clone(), batch.to_vec());
+    let embedded = tokio::task::spawn_blocking(move || {
+        let refs: Vec<&str> = places
+            .iter()
+            .map(|&(i, n)| &texts[i].0.text[texts[i].1[n].clone()])
+            .collect();
+        m.embed(&refs)
+    })
+    .await;
+    let vectors = match embedded {
+        Ok(Ok(v)) => v,
+        other => {
+            tracing::warn!(
+                ?other,
+                "search by meaning: embedding failed; trying again later"
+            );
+            return false;
+        }
+    };
+    let rows: Vec<((usize, usize), Vec<u8>)> = batch
+        .iter()
+        .copied()
+        .zip(vectors.iter().map(|v| rt_embed::to_bytes(v)))
+        .collect();
+    let (id, todo) = (model.id().to_string(), todo.clone());
+    state
+        .store
+        .write(rt_store::Durability::Normal, move |tx| {
+            for part in rows.chunk_by(|a, b| a.0.0 == b.0.0) {
+                let (i, first) = part[0].0;
+                let (t, ranges) = &todo[i];
+                let pieces: Vec<_> = part
+                    .iter()
+                    .map(|((_, n), v)| rt_store::search::PieceVector {
+                        range: ranges[*n].clone(),
+                        vector: v.clone(),
+                    })
+                    .collect();
+                let last = first + pieces.len() == ranges.len();
+                // Not saved when the text changed meanwhile: the new text is
+                // in the next round.
+                rt_store::search::put_vectors(tx, &id, t.search_id, &t.text, first, &pieces, last)?;
+            }
+            Ok(())
+        })
+        .await
+        .is_ok()
 }
 
 /// Runs [`index_once`] in the background: often while there is work,

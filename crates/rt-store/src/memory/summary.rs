@@ -104,7 +104,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
     })
 }
 
-fn load(conn: &Connection, chat_id: i64) -> Result<Option<Summary>> {
+pub(super) fn load(conn: &Connection, chat_id: i64) -> Result<Option<Summary>> {
     Ok(conn
         .query_row(
             &format!("SELECT {COLUMNS} FROM memory_entries WHERE chat_id = ?1 AND kind = ?2"),
@@ -308,6 +308,18 @@ fn write(
     Ok(saved)
 }
 
+/// Whether a text written by hand that names `id` as its last message is a
+/// first summary again: the stored one was cleared, ended there, and none of
+/// the messages it covered is left (#1054). Then this is the end of the
+/// branch the chat is on; `None` when it is not, or the chat has no messages.
+pub fn starts_over(conn: &Connection, user_id: i64, chat_id: i64, id: i64) -> Result<Option<i64>> {
+    let head = chat_row(conn, user_id, chat_id)?.head;
+    let over = load(conn, chat_id)?.is_some_and(|s| s.cleared && s.last_message_id == id)
+        && message_row(conn, user_id, id)?.deleted
+        && live_parent_of(conn, id)?.is_none();
+    Ok(head.filter(|_| over))
+}
+
 /// The last message a save that names `id` covers: `id`, or the live message
 /// before it when the summary already ended there and it was deleted since
 /// (#1030). A client saving a text by hand has no other message to name.
@@ -323,11 +335,11 @@ fn last_covered(
         return Ok(id);
     }
     if m.chat_id == chat_id && current.is_some_and(|s| s.last_message_id == id) {
-        // A cleared one starts over with Summarize; another has to be cleared first.
+        // A cleared one starts over (see [`starts_over`]), if there is a message to cover.
         let todo = if current.is_some_and(|s| s.cleared) {
-            "Summarize the messages that are left"
+            "write a message for a new summary to cover first"
         } else {
-            "clear the summary, then Summarize the messages that are left"
+            "clear the summary, then write a new one or use Summarize"
         };
         return live_parent_of(conn, id)?.ok_or_else(|| {
             StoreError::Invalid(format!(
@@ -635,15 +647,17 @@ pub(super) fn mark_versions(
 }
 
 /// Copies the summary to a copy of the chat. `map` maps old message ids to
-/// the copies; the summary comes along only when its last covered message
-/// was copied (a copy cut inside the covered range gets none). Only the
-/// current revision is copied, as revision 1.
+/// the copies, and `all` also those beside the branch that is copied, which
+/// only say who missed what a text tells of. The summary comes along only when
+/// its last covered message was copied (a copy cut inside the covered range
+/// gets none). Only the current revision is copied, as revision 1.
 pub fn copy_summary(
     conn: &Connection,
     user_id: i64,
     from_chat: i64,
     to_chat: i64,
     map: &HashMap<i64, i64>,
+    all: &HashMap<i64, i64>,
 ) -> Result<()> {
     let Some(s) = load(conn, from_chat)? else {
         return Ok(());
@@ -656,7 +670,7 @@ pub fn copy_summary(
     };
     let mut tells_of = Vec::with_capacity(s.tells_of.len());
     for t in &s.tells_of {
-        let part = copied_part(conn, t.range, |id| map.get(&id).copied())?;
+        let part = copied_part(conn, t.range, |id| all.get(&id).copied())?;
         tells_of.extend(part.map(|range| Told {
             chat_id: to_chat,
             range,

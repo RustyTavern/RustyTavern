@@ -21,6 +21,7 @@
 //! which cannot share a binary with the server's (see `Cargo.toml`).
 
 mod drop;
+mod fit;
 #[path = "../../rt-desktop/src/icon.rs"]
 mod icon;
 mod input;
@@ -42,14 +43,14 @@ use euclid::Scale;
 use servo::{
     AlertDialog, ConfirmDialog, CreateNewWebViewRequest, DevicePoint, EmbedderControl,
     EventLoopWaker, FilePicker, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
-    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts,
+    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts, Preferences,
     RenderingContext, SelectElement, Servo, ServoBuilder, SimpleDialog, Theme, UserContentManager,
     UserScript, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelEvent,
     WindowRenderingContext,
 };
 use url::Url;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, Ime, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
@@ -228,17 +229,27 @@ impl App {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<Rc<Shell>, String> {
         let a = &self.args;
         let icon = Icon::from_rgba(icon::rgba(), icon::SIZE, icon::SIZE).ok();
+        #[cfg(windows)]
+        let size = fit::USUAL;
+        #[cfg(not(windows))]
+        let size = fit::opening_size(event_loop);
         let window = event_loop
             .create_window(
                 Window::default_attributes()
                     .with_title(&a.title)
-                    .with_inner_size(LogicalSize::new(1280.0, 860.0))
-                    .with_min_inner_size(LogicalSize::new(360.0, 480.0))
+                    .with_inner_size(size)
+                    .with_min_inner_size(fit::SMALLEST)
                     .with_window_icon(icon)
                     .with_visible(false)
                     .with_active(!a.no_focus),
             )
             .map_err(|e| format!("could not create the window: {e}"))?;
+        #[cfg(windows)]
+        if let Ok(h) = window.window_handle()
+            && let winit::raw_window_handle::RawWindowHandle::Win32(h) = h.as_raw()
+        {
+            win::fit_to_screen(h.hwnd.get());
+        }
         window.set_ime_allowed(true);
 
         let display = event_loop
@@ -257,8 +268,16 @@ impl App {
             config_dir: a.profile_dir.clone(),
             ..Opts::default()
         };
+        // Servo never ends a shared worker, and its shutdown waits for every
+        // script thread, so one would hang the exit and then crash it. The
+        // page opens its own event stream without one, and it is the only page.
+        let preferences = Preferences {
+            dom_sharedworker_enabled: false,
+            ..Preferences::default()
+        };
         let servo = ServoBuilder::default()
             .opts(opts)
+            .preferences(preferences)
             .event_loop_waker(Box::new(Waker(self.proxy.clone())))
             .build();
 

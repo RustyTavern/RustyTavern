@@ -491,6 +491,38 @@ async fn a_stop_that_arrived_before_the_hand_over_stops_the_run() {
     assert_eq!(summary_jobs(&g).await.len(), 2, "nothing more was queued");
 }
 
+/// #1037: the first stop ends the waiting chunk, so the retry no longer
+/// finds it. It is still the same operation.
+#[tokio::test]
+async fn a_retried_stop_on_a_chunk_that_handed_over_gets_the_first_answer() {
+    let tokens = slow_tokens();
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let g = setup(&tokens, 15).await;
+    long_chat(&g, "op-cu10").await;
+    let (_, j) = catch_up(&g, "op-cu10-gen", 0).await;
+    let first = j["id"].as_i64().unwrap();
+    g.wait(first, |j| j["status"] == "running").await;
+    // The reply goes first, so the second chunk waits behind it.
+    let (s, reply) = g.generate("op-cu10-reply", json!({"kind": "new"})).await;
+    assert_eq!(s, StatusCode::OK, "{reply}");
+    let reply = reply["id"].as_i64().unwrap();
+    g.wait(reply, |j| j["status"] == "running").await;
+    let second = summary_jobs(&g).await[1].clone();
+    assert_eq!(second.status, "queued");
+
+    let path = format!("/api/generations/{first}/cancel");
+    let stop = || post_local(&path, json!({"op_id": "op-cu10-stop"}));
+    let (s, _, answer) = send(&g.h.app, stop()).await;
+    assert_eq!(s, StatusCode::OK, "{answer}");
+    assert_eq!(answer["id"].as_i64(), Some(second.id), "{answer}");
+    assert_eq!(answer["status"], "cancelled", "{answer}");
+
+    let (s, _, again) = send(&g.h.app, stop()).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again, answer);
+    assert_eq!(g.finished(reply).await["status"], "done");
+}
+
 /// #819: an empty later chunk fails, and what was finished stays to review.
 #[tokio::test]
 async fn an_empty_later_chunk_keeps_the_finished_ones() {

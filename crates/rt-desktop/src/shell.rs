@@ -12,7 +12,7 @@ use crate::tray::{Action, Tray, TrayEvent};
 #[cfg(not(target_os = "linux"))]
 use crate::webview::{Spec, WebWindow};
 use crate::window_host::{self, Host, HostEvent};
-use crate::{Engine, Options, Page, WindowHandle, nav, notice};
+use crate::{Engine, Error, Options, Page, WindowHandle, nav, notice};
 
 /// A window program that dies sooner than this after starting is treated as
 /// unable to run here. For Servo the shell falls back to the system webview
@@ -44,11 +44,16 @@ enum View {
     InProcess(Option<Box<WebWindow>>),
 }
 
-/// The window programs of this install.
+/// The window programs of this install, and what a test sets instead of
+/// waiting for it or asking the desktop.
 struct Programs {
     servo: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     webview: Option<PathBuf>,
+    /// [`CRASH_LOOP_WINDOW`].
+    crash_loop_window: Duration,
+    /// Whether the user can see the tray icon now.
+    tray_shown: fn(Option<&Tray>) -> bool,
 }
 
 impl Programs {
@@ -57,6 +62,8 @@ impl Programs {
             servo: window_host::find_servo(),
             #[cfg(target_os = "linux")]
             webview: window_host::find_webview(),
+            crash_loop_window: CRASH_LOOP_WINDOW,
+            tray_shown: |tray| tray.is_some_and(Tray::is_shown),
         }
     }
 
@@ -85,9 +92,9 @@ impl Programs {
     }
 }
 
-/// Runs until the user quits. Returns an error message if no engine could
-/// show the window.
-pub(crate) fn run(engine: Engine, options: &Options, handle: &WindowHandle) -> Result<(), String> {
+/// Runs until the user quits. Fails when no engine could show the window, or
+/// when the window crashed and there is no tray to bring it back.
+pub(crate) fn run(engine: Engine, options: &Options, handle: &WindowHandle) -> Result<(), Error> {
     run_with(&Programs::find(), engine, options, handle)
 }
 
@@ -96,7 +103,7 @@ fn run_with(
     engine: Engine,
     options: &Options,
     handle: &WindowHandle,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     let event_loop = EventLoop::<UserEvent>::new();
     let proxy = event_loop.proxy();
     {
@@ -112,15 +119,15 @@ fn run_with(
                 host: None,
                 run: 0,
             },
-            None => return Err(crate::Error::NotInstalled(Engine::Servo).to_string()),
+            None => return Err(Error::NotInstalled(Engine::Servo)),
         },
         Engine::System => programs
             .system_view(0)
-            .map_err(|e| format!("the system webview could not start: {e}"))?,
+            .map_err(|e| Error::Start(format!("the system webview could not start: {e}")))?,
     };
     let mut page = options.page.clone();
     let mut tray: Option<Tray> = None;
-    let mut error: Option<String> = None;
+    let mut error: Option<Error> = None;
 
     event_loop.run(|event, target| {
         let mut exit = false;
@@ -148,7 +155,7 @@ fn run_with(
                     has_tray,
                 };
                 if let Err(e) = open(&mut view, &cx, options.start_hidden) {
-                    error = Some(e);
+                    error = Some(Error::Start(e));
                     exit = true;
                 }
             }
@@ -157,7 +164,7 @@ fn run_with(
             {
                 #[cfg(not(target_os = "linux"))]
                 if let View::InProcess(Some(w)) = &view {
-                    if tray.as_ref().is_some_and(Tray::is_shown) {
+                    if (programs.tray_shown)(tray.as_ref()) {
                         w.hide();
                     } else {
                         exit = true;
@@ -171,7 +178,7 @@ fn run_with(
                 if !matches!(view, View::Program { run, .. } if run == from) {
                     return Flow::Wait;
                 }
-                let has_tray = tray.as_ref().is_some_and(Tray::is_shown);
+                let has_tray = (programs.tray_shown)(tray.as_ref());
                 let cx = Context {
                     programs,
                     target,
@@ -208,7 +215,7 @@ fn run_with(
                             has_tray: tray.is_some(),
                         };
                         if let Err(e) = show(&mut view, &cx) {
-                            error = Some(e);
+                            error = Some(Error::Start(e));
                             exit = true;
                         }
                     }
@@ -239,7 +246,7 @@ fn run_with(
                         has_tray: tray.is_some(),
                     };
                     if let Err(e) = open(&mut view, &cx, false) {
-                        error = Some(e);
+                        error = Some(Error::Start(e));
                         exit = true;
                     }
                 }
@@ -353,7 +360,7 @@ fn show(view: &mut View, cx: &Context<'_>) -> Result<(), String> {
     }
 }
 
-fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<(), String> {
+fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<(), Error> {
     #[cfg_attr(target_os = "linux", allow(irrefutable_let_patterns))]
     let View::Program { engine, host, .. } = view else {
         return Ok(());
@@ -387,7 +394,7 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
             if let Some(h) = host.take() {
                 h.quit();
             }
-            fall_back(view, cx, &reason)
+            fall_back(view, cx, &reason).map_err(Error::Start)
         }
         HostEvent::Exited => {
             let Some(h) = host.take() else {
@@ -401,7 +408,7 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
             if ending {
                 tracing::debug!(?status, "the closed Servo window ended");
                 return if wanted {
-                    open(view, cx, false)
+                    open(view, cx, false).map_err(Error::Start)
                 } else {
                     Ok(())
                 };
@@ -410,11 +417,17 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
                 return Ok(());
             }
             tracing::error!(%engine, ?status, "the window program stopped unexpectedly");
-            if !ready || age < CRASH_LOOP_WINDOW {
-                return fall_back(view, cx, &why_it_stopped(status));
+            if !ready || age < cx.programs.crash_loop_window {
+                return fall_back(view, cx, &why_it_stopped(status)).map_err(Error::Start);
             }
-            // It ran fine for a while; the tray reopens it on demand.
-            Ok(())
+            // It ran fine for a while; the tray reopens it on demand. Without
+            // one this must not look like the user closing the window, which
+            // quits: the server is still in use by others.
+            if cx.has_tray {
+                Ok(())
+            } else {
+                Err(Error::Stopped(why_it_stopped(status)))
+            }
         }
     }
 }
@@ -462,6 +475,8 @@ fn fall_back(view: &mut View, cx: &Context<'_>, reason: &str) -> Result<(), Stri
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
 
@@ -495,22 +510,97 @@ mod tests {
             no_focus: true,
             screenshot: None,
         };
-        run_with(programs, engine, &options, handle)
+        run_with(programs, engine, &options, handle).map_err(|e| match e {
+            Error::Start(reason) => reason,
+            other => format!("{other:?}"),
+        })
+    }
+
+    fn programs(servo: Option<PathBuf>, webview: Option<PathBuf>) -> Programs {
+        Programs {
+            servo,
+            webview,
+            crash_loop_window: CRASH_LOOP_WINDOW,
+            tray_shown: |_| false,
+        }
+    }
+
+    /// A window that crashes once it has run for longer than the crash loop
+    /// window.
+    fn late_crash(dir: &Path, engine: Engine, tray_shown: fn(Option<&Tray>) -> bool) -> Programs {
+        let script = "[ \"$1\" = --check ] && exit 0\necho ready; echo choose-server; exit 1";
+        let window = program(dir, "window", script);
+        let (servo, webview) = match engine {
+            Engine::Servo => (window, None),
+            Engine::System => (None, window),
+        };
+        Programs {
+            crash_loop_window: Duration::ZERO,
+            tray_shown,
+            ..programs(servo, webview)
+        }
+    }
+
+    #[test]
+    fn a_late_crash_without_a_tray_is_not_the_user_quitting() {
+        for engine in Engine::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let programs = late_crash(dir.path(), engine, |_| false);
+            let e = run_in(dir.path(), engine, &programs, &WindowHandle::new()).unwrap_err();
+            assert_eq!(
+                e,
+                "Stopped(\"the window stopped unexpectedly (exit status: 1)\")"
+            );
+        }
+    }
+
+    #[test]
+    fn a_late_crash_with_a_tray_waits_for_the_user() {
+        for engine in Engine::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let programs = late_crash(dir.path(), engine, |_| true);
+            let handle = WindowHandle::new();
+            let (quit, asked) = (handle.clone(), Arc::new(AtomicBool::new(false)));
+            let quitting = asked.clone();
+            handle.on_choose_server(move || {
+                let (quit, quitting) = (quit.clone(), quitting.clone());
+                std::thread::spawn(move || {
+                    // Long enough for the crash to be seen first.
+                    std::thread::sleep(Duration::from_millis(500));
+                    quitting.store(true, Ordering::SeqCst);
+                    quit.quit();
+                });
+            });
+            assert_eq!(run_in(dir.path(), engine, &programs, &handle), Ok(()));
+            assert!(asked.load(Ordering::SeqCst), "it ended with the window");
+        }
+    }
+
+    #[test]
+    fn closing_the_window_without_a_tray_quits() {
+        for engine in Engine::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let script = "[ \"$1\" = --check ] && exit 0\necho ready; echo closed; read line";
+            let window = program(dir.path(), "window", script);
+            let programs = programs(window.clone(), window);
+            let handle = WindowHandle::new();
+            assert_eq!(run_in(dir.path(), engine, &programs, &handle), Ok(()));
+        }
     }
 
     #[test]
     fn a_servo_window_needs_nothing_from_the_system_webview() {
         let dir = tempfile::tempdir().unwrap();
         let handle = WindowHandle::new();
-        let programs = Programs {
+        let programs = programs(
             // Asks for the server page, then waits to be told to quit.
-            servo: program(
+            program(
                 dir.path(),
                 "servo",
                 "echo ready; echo choose-server; read line",
             ),
-            webview: None,
-        };
+            None,
+        );
         let quit = handle.clone();
         handle.on_choose_server(move || quit.quit());
         assert_eq!(
@@ -522,10 +612,10 @@ mod tests {
     #[test]
     fn a_missing_webkit_is_named_with_what_to_install() {
         let dir = tempfile::tempdir().unwrap();
-        let programs = Programs {
-            servo: program(dir.path(), "servo", "echo failed no OpenGL; exit 1"),
-            webview: program(dir.path(), "webview", NO_WEBKIT),
-        };
+        let programs = programs(
+            program(dir.path(), "servo", "echo failed no OpenGL; exit 1"),
+            program(dir.path(), "webview", NO_WEBKIT),
+        );
         for engine in Engine::ALL {
             let e = run_in(dir.path(), engine, &programs, &WindowHandle::new()).unwrap_err();
             assert!(e.contains("needs libwebkit2gtk-4.1.so.0"), "{e}");
@@ -538,15 +628,15 @@ mod tests {
     fn servo_falls_back_to_the_system_webview() {
         let dir = tempfile::tempdir().unwrap();
         let handle = WindowHandle::new();
-        let programs = Programs {
-            servo: program(dir.path(), "servo", "exit 3"),
-            webview: program(
+        let programs = programs(
+            program(dir.path(), "servo", "exit 3"),
+            program(
                 dir.path(),
                 "webview",
                 "[ \"$1\" = --check ] && exit 0\n\
                  echo \"$@\" >\"$0.args\"; echo ready; echo choose-server; read line",
             ),
-        };
+        );
         let quit = handle.clone();
         handle.on_choose_server(move || quit.quit());
         assert_eq!(
@@ -561,10 +651,7 @@ mod tests {
     #[test]
     fn a_servo_window_that_cannot_load_says_so() {
         let dir = tempfile::tempdir().unwrap();
-        let programs = Programs {
-            servo: program(dir.path(), "servo", "exit 127"),
-            webview: None,
-        };
+        let programs = programs(program(dir.path(), "servo", "exit 127"), None);
         let e = run_in(dir.path(), Engine::Servo, &programs, &WindowHandle::new()).unwrap_err();
         assert!(e.contains("a system library it needs"), "{e}");
         assert!(e.contains("rustytavern-webview is not installed"), "{e}");
@@ -573,14 +660,14 @@ mod tests {
     #[test]
     fn a_webview_that_fails_ends_with_its_reason() {
         let dir = tempfile::tempdir().unwrap();
-        let programs = Programs {
-            servo: None,
-            webview: program(
+        let programs = programs(
+            None,
+            program(
                 dir.path(),
                 "webview",
                 "[ \"$1\" = --check ] && exit 0\necho failed no display; exit 1",
             ),
-        };
+        );
         let e = run_in(dir.path(), Engine::System, &programs, &WindowHandle::new()).unwrap_err();
         assert_eq!(e, "the system webview could not start: no display");
     }
