@@ -10,6 +10,8 @@ import { And, Given, scenario, Then, When } from '../lib/scenario.ts';
 import { cleanScratch } from '../lib/server.ts';
 import { openSettings } from '../lib/settings.ts';
 
+test.describe.configure({ mode: 'serial' });
+
 let env: Env;
 let before: FakeModel;
 let after: FakeModel;
@@ -49,9 +51,17 @@ scenario('a connection whose model is not at the new address says to check it ag
     await expect(row(page, 'Small')).toBeVisible();
     await expect(row(page, 'Small')).not.toContainText(NOTE);
   });
+});
 
-  await When('the model is there and it is checked again', async () => {
+scenario('the note goes once a check works', async ({ page }) => {
+  await Given('a connection that could not be checked, and its model is there now', async () => {
     after.setModels(['small', 'large']);
+    await page.goto(env.server.url);
+    await openSettings(page, 'Connections');
+    await expect(row(page, 'Large')).toContainText(NOTE);
+  });
+
+  await When('it is checked again', async () => {
     await row(page, 'Large').getByRole('button', { name: 'Check again' }).click();
   });
   await Then('the note goes away', () => expect(row(page, 'Large')).not.toContainText(NOTE));

@@ -368,7 +368,8 @@ pub struct UpdateBody {
 }
 
 /// What the other connections to a server find at its new address or kind,
-/// each with its own model. One whose model is not there is left out.
+/// each with its own model. One whose check fails, or whose model is not
+/// there, is left out, and saving marks it.
 async fn probe_others(
     state: &AppState,
     user: &User,

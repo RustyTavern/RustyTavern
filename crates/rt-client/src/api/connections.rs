@@ -89,6 +89,11 @@ pub struct Caps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub admin: Option<BackendAdmin>,
+    /// The model could not be checked after the address or API style of its
+    /// server changed. Refreshing the connection checks it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub unchecked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
