@@ -3,7 +3,8 @@
      to add it. A dialog because an inline panel was missed (#348). -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
-  import { t } from '../../lib/i18n/index.svelte';
+  import { slots, t } from '../../lib/i18n/index.svelte';
+  import { ADMIN_FLAGS, modelOptions } from '../../lib/connections/add';
   import { backendName, canSwitchStyle } from '../../lib/api/backends';
   import type { BackendKind, Probed } from '../../lib/api/types';
   import { modal } from '../../lib/ui/modal.svelte';
@@ -13,18 +14,30 @@
     probed: Probed;
     model: string;
     name: string;
+    password: string;
     busy: boolean;
     error: string;
     onadd: () => void;
     onclose: () => void;
+    /** Check again with the admin password, for the list of models. */
+    onpassword: () => void;
     /** Check again as the other OpenAI-compatible API style. */
     onstyle: (kind: BackendKind) => void;
     /** Gets focus on close when the element focused before the dialog is gone. */
     returnFocus?: () => HTMLElement | null | undefined;
   }
-  let { probed, model = $bindable(), name = $bindable(), busy, error, onadd, onclose, onstyle, returnFocus }: Props = $props();
+  let { probed, model = $bindable(), name = $bindable(), password = $bindable(), busy, error, onadd, onclose, onpassword, onstyle, returnFocus }: Props = $props();
 
   const caps = $derived(probed.caps);
+  const options = $derived(modelOptions(caps, model));
+  /** The password that was sent for the check that `probed` comes from. */
+  let tried = $state('');
+  const flags = $derived(slots('settings.connections.startForModels', ['flags'], { flags: '' }));
+
+  function showModels() {
+    tried = password;
+    onpassword();
+  }
 </script>
 
 <div class="modal" {@attach modal(onclose, returnFocus)} role="dialog" aria-modal="true" aria-labelledby="ac-title" aria-describedby={caps.kind === 'novelai' ? 'ac-warn ac-next' : 'ac-next'}>
@@ -60,15 +73,39 @@
         <span>{t('settings.connections.found.chatStyle')}</span>
       </label>
     {/if}
-    {#if caps.models?.length}
-      {#if caps.models.length > 12}
-        <ModelPicker models={caps.models} value={model} label={t('settings.connections.found.model')} onpick={(m) => (model = m)} />
-      {:else if caps.models.length > 1}
-        <label class="field">
-          <span class="small muted">{t('settings.connections.found.model')}</span>
-          <Select value={model} options={caps.models.map((m) => ({ value: m, label: m }))} onchange={(v) => (model = v)} />
-        </label>
-      {/if}
+    {#if options.length > 12}
+      <ModelPicker models={options} value={model} label={t('settings.connections.found.model')} onpick={(m) => (model = m)} />
+    {:else if options.length}
+      <label class="field">
+        <span class="small muted">{t('settings.connections.found.model')}</span>
+        <Select value={model} {options} onchange={(v) => (model = v)} />
+      </label>
+    {/if}
+    {#if options.length && caps.kind === 'koboldcpp'}<p class="muted small">{t('settings.connections.found.modelAbout')}</p>{/if}
+    {#if caps.admin === 'locked'}
+      <div class="field">
+        <label class="small muted" for="ac-password">{t('settings.connections.password')}</label>
+        <div class="password">
+          <input
+            id="ac-password"
+            type="password"
+            bind:value={password}
+            autocomplete="off"
+            aria-describedby="ac-password-about"
+            onkeydown={(e) => {
+              // Enter shows the models. It does not add the connection yet.
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              if (password && !busy) showModels();
+            }}
+          />
+          <button type="button" disabled={busy || !password} onclick={showModels}>{t('settings.connections.found.showModels')}</button>
+        </div>
+      </div>
+      <p id="ac-password-about" class="muted small">{t('settings.connections.found.passwordAbout')}</p>
+      {#if tried && tried === password && !busy && !error}<p class="error small" role="alert">{t('settings.connections.found.passwordWrong')}</p>{/if}
+    {:else if caps.admin === 'off'}
+      <p class="muted small">{#each flags as p, i (i)}{#if p.slot}<code>{ADMIN_FLAGS}</code>{:else}{p.text}{/if}{/each}</p>
     {/if}
     <label class="field">
       <span class="small muted">{t('settings.connections.found.name')}</span>
@@ -98,5 +135,7 @@
   .check { display: flex; gap: 6px; align-items: flex-start; }
   .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .field input, .field :global(.select) { width: 100%; box-sizing: border-box; }
+  .password { display: flex; gap: 6px; }
+  .password input { flex: 1; min-width: 0; }
   .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 </style>

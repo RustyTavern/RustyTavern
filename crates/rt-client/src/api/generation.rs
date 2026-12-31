@@ -135,8 +135,8 @@ pub struct Generation {
     /// answer, so its end is missing.
     #[serde(default)]
     pub cut: bool,
-    /// Where a running job stands at a service that queues it (the AI
-    /// Horde), once the service has said so.
+    /// What a job waits for while it writes nothing: its place at a service
+    /// that queues it (the AI Horde), or a model that is loading.
     #[serde(default)]
     pub progress: Option<ServiceProgress>,
 }
@@ -186,13 +186,16 @@ pub struct FixGrammar {
     pub overrides: serde_json::Map<String, Value>,
 }
 
-/// A running job's place at a service that writes it later.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// A job's place at a service that writes it later, or the model it waits for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ServiceProgress {
     /// Requests ahead of this one; 0 once it is being written.
     pub queue_position: u32,
     /// The service's estimate of the seconds left; 0 when it has none.
     pub wait_seconds: u32,
+    /// The file KoboldCpp loads for the reply; the job is still `queued`.
+    #[serde(default)]
+    pub loading: Option<String>,
 }
 
 /// The short continuation that finished a cut-off reply.
@@ -243,7 +246,7 @@ pub enum GenerationOp {
     Waiting,
     /// The user answered a tool call.
     Answered,
-    /// The service that writes the reply said where it stands.
+    /// `progress` changed.
     Progress,
     /// A summary draft was edited, accepted or discarded.
     Draft,

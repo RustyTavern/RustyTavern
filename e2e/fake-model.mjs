@@ -17,7 +17,8 @@
 //
 //   node e2e/fake-model.mjs --port 5001 --reply "Hello from the fake model."
 //
-// Add --vision to make it a model that sees images.
+// Add --vision to make it a model that sees images, or --admin for a
+// KoboldCpp that can switch between two models (3 seconds each time).
 //
 // GET /__requests returns every generate request it received, so a test
 // can check what the server sent.
@@ -43,6 +44,13 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   as `reasoning_content`.
  * @property {boolean} [vision] Says the model can see images (a KoboldCpp
  *   vision projector, or `image` in the OpenAI model's input modalities).
+ * @property {FakeAdmin} [admin] KoboldCpp: started with `--admin --admindir`.
+ *
+ * @typedef {object} FakeAdmin
+ * @property {{ file: string, model: string, context: number }[]} files The
+ *   admin folder. The first one is the model it was started with.
+ * @property {string} [password]
+ * @property {number} [loadMs] How long a load takes. Nothing answers then.
  *
  * @typedef {object} FakeModel
  * @property {string} url
@@ -56,6 +64,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   tool with `<tool_call>{"name": ..., "arguments": {...}}</tool_call>`.
  * @property {(ms: number) => void} setDelay
  * @property {(polls: number) => void} setPolls
+ * @property {string[]} loads KoboldCpp files that were loaded.
  * @property {() => Promise<void>} close
  */
 
@@ -102,6 +111,12 @@ export async function startFakeModel(options = {}) {
   const requests = [];
   const aborted = [];
   const vision = options.vision ?? false;
+  const admin = options.admin;
+  let loaded = admin?.files[0] ?? { file: '', model: 'Fake-7B', context: 8192 };
+  let loadedAt = 0;
+  /** @type {string[]} */
+  const loads = [];
+  const mayAdmin = (req) => !admin?.password || req.headers.authorization === `Bearer ${admin.password}`;
 
   /** Streams the reply as server-sent events; `frame` shapes one token.
    *  `done` may be a function of the tokens sent, for a closing event. */
@@ -135,9 +150,19 @@ export async function startFakeModel(options = {}) {
   }
 
   const kobold = {
-    'GET /api/extra/version': (_req, res) => json(res, { result: 'KoboldCpp', version: '1.99.0', parallelrequests: 1, vision }),
-    'GET /api/v1/model': (_req, res) => json(res, { result: 'koboldcpp/Fake-7B' }),
-    'GET /api/extra/true_max_context_length': (_req, res) => json(res, { value: 8192 }),
+    'GET /api/extra/version': (_req, res) => json(res, { result: 'KoboldCpp', version: '1.99.0', parallelrequests: 1, vision, admin: !admin ? 0 : admin.password ? 2 : 1 }),
+    'GET /api/v1/model': (_req, res) => json(res, { result: `koboldcpp/${loaded.model}` }),
+    'GET /api/extra/true_max_context_length': (_req, res) => json(res, { value: loaded.context }),
+    'GET /api/admin/list_options': (req, res) => json(res, admin && mayAdmin(req) ? [...admin.files.map((f) => f.file), 'initial_model', 'unload_model'] : []),
+    'POST /api/admin/reload_config': async (req, res) => {
+      const { filename } = await readJson(req);
+      const next = filename === 'initial_model' ? admin?.files[0] : admin?.files.find((f) => f.file === filename);
+      if (!next || !mayAdmin(req)) return json(res, { success: false });
+      loads.push(filename);
+      json(res, { success: true });
+      loaded = next;
+      loadedAt = Date.now() + (admin?.loadMs ?? 300);
+    },
     'POST /api/extra/tokencount': async (req, res) => {
       const b = await readJson(req);
       json(res, { value: String(b.prompt ?? '').split(/\s+/).filter(Boolean).length });
@@ -229,6 +254,7 @@ export async function startFakeModel(options = {}) {
 
   const server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
+    if (Date.now() < loadedAt) return req.destroy();
     if (req.method === 'GET' && path === '/__requests') return json(res, { requests, aborted });
     const status = kind === 'horde' && path.match(/^\/api\/v2\/generate\/text\/status\/([\w-]+)$/);
     if (status) return hordeStatus(req, res, status[1]);
@@ -249,6 +275,7 @@ export async function startFakeModel(options = {}) {
     port,
     requests,
     aborted,
+    loads,
     setReply: (r) => (reply = r),
     setReplies: (r) => (next = [...r]),
     setDelay: (ms) => (delayMs = ms),
@@ -278,6 +305,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     reply: arg('reply', DEFAULT_REPLY),
     delayMs: Number(arg('delay-ms', '40')),
     vision: process.argv.includes('--vision'),
+    admin: process.argv.includes('--admin')
+      ? {
+          files: [
+            { file: 'small.kcpps', model: 'Small-7B', context: 4096 },
+            { file: 'big.gguf', model: 'big', context: 16384 },
+          ],
+          loadMs: 3000,
+        }
+      : undefined,
   });
   const address = kind === 'openai' ? `${fake.url}/v1` : fake.url;
   console.log(`Fake ${kind} model server at ${address}. Add it under Connections. Ctrl+C stops it.`);

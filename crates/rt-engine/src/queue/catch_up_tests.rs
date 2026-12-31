@@ -27,7 +27,9 @@ struct CatchUp {
 fn hold(engine: &Engine, connection_id: i64, id: i64) -> watch::Receiver<Stop> {
     let (stop, heard) = watch::channel(Stop::No);
     let job = Running {
-        connection_id,
+        line: Line::Connection(connection_id),
+        load: None,
+        ready: true,
         priority: 0,
         yields: true,
         stop,

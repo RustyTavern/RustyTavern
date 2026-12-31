@@ -16,7 +16,7 @@ const pages = Object.keys(PAGES) as PageId[];
 // Every setting and the page it is on. A setting that moves, changes its name
 // here on purpose; one that disappears fails this.
 const ALL: Record<PageId, string> = {
-  connections: 'connections.service connections.address connections.key connection connections.style',
+  connections: 'connections.service connections.address connections.key connection connections.model connections.password connections.style',
   replies:
     'replies.place max_tokens context_length finish_sentences @samplers lore_scan_depth lore_budget finish_sentences_tokens grammar_limit',
   presets: 'preset presets.edit presets.prompts presets.tools presets.add presets.import',
@@ -109,7 +109,7 @@ const NOT_LISTED: Record<string, string[]> = {
   'things you made': ['instruct_templates', 'global_variables', 'mcp', 'skills', 'lore.priority', 'devices', 'devices.list', 'accounts'],
   'which place a page changes': ['replies.place', 'prompt.place', 'regex.levels'],
   'a button, a form or something to read': [
-    'connections.service', 'connections.address', 'connections.key', 'connections.style', 'presets.edit', 'presets.prompts', 'presets.tools',
+    'connections.service', 'connections.address', 'connections.key', 'connections.model', 'connections.password', 'connections.style', 'presets.edit', 'presets.prompts', 'presets.tools',
     'presets.add', 'presets.import', 'system_prompt.import', 'personas.add', 'lore.new', 'lore.import', 'regex.add', 'regex.import',
     'theme.import', 'notify', 'extensions.install', 'extensions.catalog', 'extensions.address', 'extensions.files', 'extensions.st',
     'library.cleanup', 'search.open', 'copy.send', 'copy.receive', 'account.logout', 'safe_mode', 'snapshots.take', 'server.change',

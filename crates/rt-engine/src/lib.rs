@@ -10,6 +10,7 @@ mod error;
 pub mod grammar;
 pub mod images;
 pub mod layers;
+mod load;
 pub mod prompt;
 pub mod queue;
 pub mod request;

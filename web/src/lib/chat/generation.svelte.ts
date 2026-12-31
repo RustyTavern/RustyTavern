@@ -5,6 +5,7 @@
 // part of the queue and turns those events into what the chat shows.
 
 import { http, newOpId } from '../api/http';
+import { modelName } from '../connections/add';
 import type { GenerateRequest, Generation, GenerationEvent, ServiceProgress } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import { registry } from '../ext/registry.svelte';
@@ -29,9 +30,10 @@ function order(a: Generation, b: Generation): number {
   return b.priority - a.priority || a.position - b.position;
 }
 
-/** Where a job stands at a service that writes it later: its place there and
- *  the time left. The time is null when the service gave no estimate. */
+/** What a job waits for: a model that loads, or its place at a service that
+ *  writes it later and the time left. The time is null when the service gave no estimate. */
 export function progressText(p: ServiceProgress): { place: string; time: string | null } {
+  if (p.loading) return { place: t('chat.progress.loading', { name: modelName(p.loading) }), time: null };
   const minutes = Math.ceil(p.wait_seconds / 60);
   return {
     place: p.queue_position > 0 ? t('chat.progress.ahead', { count: p.queue_position }) : t('chat.progress.writing'),

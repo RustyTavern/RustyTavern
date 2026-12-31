@@ -146,7 +146,7 @@ node e2e/fake-model.mjs --kind kobold --port 5001      # KoboldCpp at http://127
 node e2e/fake-model.mjs --kind openai --port 5002      # OpenAI-compatible at http://127.0.0.1:5002/v1
 ```
 
-It streams a fixed reply a word at a time (`--reply`, `--delay-ms`). Only reply quality on a real model is left to the owner.
+It streams a fixed reply a word at a time (`--reply`, `--delay-ms`). With `--admin` the KoboldCpp one has models to switch between. Only reply quality on a real model is left to the owner.
 
 **Search by meaning without the download.** `RUSTYTAVERN_TEST_EMBEDDER=hash` makes the server use a stand-in embedder (hashed character trigrams) instead of fetching the 130 MB model. It knows word stems, not meaning: use it to test the wiring, never to judge results.
 

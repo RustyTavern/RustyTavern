@@ -69,6 +69,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .unwrap_or(false),
         tools: true,
         service: None,
+        admin: None,
     }))
 }
 

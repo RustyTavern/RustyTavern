@@ -42,9 +42,10 @@ it('fetches the message again when a piece of thinking was missed', async () => 
 });
 
 it('says where a job stands, and gives no time when there is no estimate', () => {
-  const at = (queue_position: number, wait_seconds: number) => progressText({ queue_position, wait_seconds });
+  const at = (queue_position: number, wait_seconds: number) => progressText({ queue_position, wait_seconds, loading: null });
   expect(at(1, 0)).toEqual({ place: '1 request is ahead of this one at the service.', time: null });
   expect(at(4, 59).time).toBe('Less than a minute left.');
   expect(at(4, 61)).toEqual({ place: '4 requests are ahead of this one at the service.', time: 'About 2 minutes left.' });
   expect(at(0, 5).place).toBe('The service is writing this now.');
+  expect(progressText({ queue_position: 0, wait_seconds: 0, loading: 'big.gguf' })).toEqual({ place: 'Loading model big.gguf…', time: null });
 });

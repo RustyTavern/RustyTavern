@@ -39,6 +39,7 @@ pub mod mcp_servers;
 pub mod memory;
 pub mod message_versions;
 pub mod migrate;
+pub mod model_loads;
 pub mod names;
 pub mod ops;
 pub mod outbox;

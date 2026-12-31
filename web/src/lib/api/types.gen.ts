@@ -327,9 +327,12 @@ export type BackendKind = "koboldcpp" | "ollama" | "llamacpp" | "openai" | "open
 
 export type BackendService = "mistral" | "deepseek" | "xai" | "groq" | "vllm" | "tabbyapi";
 
+export type BackendAdmin = "off" | "locked" | "on";
+
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
- * Models the backend can switch between (Ollama).
+ * Models the backend can switch between (Ollama), or the files that
+ * KoboldCpp can load.
  * Left out by the server when empty.
  */
 models?: Array<string>, 
@@ -345,7 +348,11 @@ tools?: boolean,
 /**
  * The OpenAI-compatible service it is, for one with its own rules.
  */
-service?: BackendService, };
+service?: BackendService, 
+/**
+ * Only for KoboldCpp.
+ */
+admin?: BackendAdmin, };
 
 export type Connection = { id: number, 
 /**
@@ -356,7 +363,16 @@ server_id: number, name: string, kind: BackendKind, base_url: string, caps: Caps
 /**
  * Whether an API key is stored; the key itself never comes back.
  */
-has_key: boolean, };
+has_key: boolean, 
+/**
+ * The same for the password of KoboldCpp's admin calls.
+ */
+has_admin_password: boolean, 
+/**
+ * The file KoboldCpp loads before a reply of this connection, one of
+ * `caps.models`; null for whatever is loaded.
+ */
+load_model: string | null, };
 
 export type LockSource = "request" | "chat" | "group" | "character" | "user" | "fallback";
 
@@ -393,7 +409,16 @@ connection: ConnectionChoice | null, preset: PresetChoice | null,
  */
 scopes: Array<string>, };
 
-export type ProbeConnection = { url: string, model?: string, api_key?: string, 
+export type ProbeConnection = { url: string, 
+/**
+ * For KoboldCpp, the file to load before a reply; empty for whatever is
+ * loaded.
+ */
+model?: string, api_key?: string, 
+/**
+ * For KoboldCpp's admin calls.
+ */
+admin_password?: string, 
 /**
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
@@ -406,7 +431,16 @@ service?: BackendService, };
 
 export type Probed = { base_url: string, caps: Caps, };
 
-export type CreateConnection = { op_id: string, url: string, name?: string, model?: string, api_key?: string, 
+export type CreateConnection = { op_id: string, url: string, name?: string, 
+/**
+ * For KoboldCpp, the file to load before a reply; empty for whatever is
+ * loaded.
+ */
+model?: string, api_key?: string, 
+/**
+ * For KoboldCpp's admin calls.
+ */
+admin_password?: string, 
 /**
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
@@ -417,12 +451,22 @@ kind?: BackendKind,
  */
 service?: BackendService, };
 
-export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
+export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, 
+/**
+ * For KoboldCpp, the file to load before a reply; empty for whatever is
+ * loaded.
+ */
+model?: string, 
 /**
  * A new API key; an empty string removes the stored one. The key,
  * `url` and `kind` count for every connection with the same `server_id`.
  */
 api_key?: string, 
+/**
+ * For KoboldCpp's admin calls. An empty string removes the stored one,
+ * and so does a new address.
+ */
+admin_password?: string, 
 /**
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
@@ -958,8 +1002,8 @@ repair: Repair | null,
  */
 cut: boolean, 
 /**
- * Where a running job stands at a service that queues it (the AI
- * Horde), once the service has said so.
+ * What a job waits for while it writes nothing: its place at a service
+ * that queues it (the AI Horde), or a model that is loading.
  */
 progress: ServiceProgress | null, };
 
@@ -1237,7 +1281,11 @@ queue_position: number,
 /**
  * The service's estimate of the seconds left; 0 when it has none.
  */
-wait_seconds: number, };
+wait_seconds: number, 
+/**
+ * The file KoboldCpp loads for the reply; the job is still `queued`.
+ */
+loading: string | null, };
 
 export type CharacterEntry = { id: number, name: string, creator: string | null, 
 /**

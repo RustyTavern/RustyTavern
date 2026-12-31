@@ -38,6 +38,16 @@ pub enum BackendService {
     Tabbyapi,
 }
 
+/// KoboldCpp's admin mode, which lets it load another model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum BackendAdmin {
+    Off,
+    /// The list of files needs a password, or another one.
+    Locked,
+    On,
+}
+
 fn yes() -> bool {
     true
 }
@@ -56,7 +66,8 @@ pub struct Caps {
     pub can_abort: bool,
     pub can_count_tokens: bool,
     pub parallel: u32,
-    /// Models the backend can switch between (Ollama).
+    /// Models the backend can switch between (Ollama), or the files that
+    /// KoboldCpp can load.
     /// Left out by the server when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
@@ -74,6 +85,10 @@ pub struct Caps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub service: Option<BackendService>,
+    /// Only for KoboldCpp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub admin: Option<BackendAdmin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -93,6 +108,13 @@ pub struct Connection {
     /// Whether an API key is stored; the key itself never comes back.
     #[serde(default)]
     pub has_key: bool,
+    /// The same for the password of KoboldCpp's admin calls.
+    #[serde(default)]
+    pub has_admin_password: bool,
+    /// The file KoboldCpp loads before a reply of this connection, one of
+    /// `caps.models`; null for whatever is loaded.
+    #[serde(default)]
+    pub load_model: Option<String>,
 }
 
 /// Where a chat's connection or preset comes from (GEN-07).
@@ -154,12 +176,18 @@ pub struct ChatConnection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct ProbeConnection {
     pub url: String,
+    /// For KoboldCpp, the file to load before a reply; empty for whatever is
+    /// loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub api_key: Option<String>,
+    /// For KoboldCpp's admin calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub admin_password: Option<String>,
     /// Use the backend as this kind, e.g. `openai_chat` for an
     /// OpenAI-compatible service through chat completions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,12 +213,18 @@ pub struct CreateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub name: Option<String>,
+    /// For KoboldCpp, the file to load before a reply; empty for whatever is
+    /// loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub api_key: Option<String>,
+    /// For KoboldCpp's admin calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub admin_password: Option<String>,
     /// Use the backend as this kind, e.g. `openai_chat` for an
     /// OpenAI-compatible service through chat completions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,6 +247,8 @@ pub struct UpdateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub url: Option<String>,
+    /// For KoboldCpp, the file to load before a reply; empty for whatever is
+    /// loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
@@ -221,6 +257,11 @@ pub struct UpdateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub api_key: Option<String>,
+    /// For KoboldCpp's admin calls. An empty string removes the stored one,
+    /// and so does a new address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub admin_password: Option<String>,
     /// Use the backend as this kind, e.g. `openai_chat` for an
     /// OpenAI-compatible service through chat completions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,7 +312,7 @@ pub struct InboxToken {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; InboxItem, InboxList, InboxToken, BackendKind, BackendService, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, Typing]
+    crate::typescript::decls![cfg; InboxItem, InboxList, InboxToken, BackendKind, BackendService, BackendAdmin, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, Typing]
 }
 
 #[cfg(test)]

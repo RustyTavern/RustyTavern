@@ -3,18 +3,20 @@
 //! The queue (GEN-01, GEN-12, SYS-03). Jobs live in the `generations`
 //! table, so the queue survives restarts. It wakes when a job is queued or
 //! finishes, starts queued jobs while each connection is under its limit,
-//! and runs each one in its own task.
+//! and runs each one in its own task. A KoboldCpp has one model at a time, so
+//! everything on its address shares one line (#1197).
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
+use rt_store::connections::{self, ConnectionView};
 use rt_store::generations::{self as gens, GenKind, Progress};
 use rt_store::rusqlite::Transaction;
-use rt_store::{Durability, connections};
+use rt_store::{Durability, model_loads};
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
@@ -29,6 +31,25 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// How often in a row the store may refuse to start one job while it takes
 /// other writes. After that the job is at fault, not the store.
 const START_TRIES: u32 = 3;
+/// How long a model may take to load.
+const LOAD_LIMIT: Duration = Duration::from_secs(600);
+
+/// What jobs take turns for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Line {
+    Connection(i64),
+    /// A KoboldCpp, whichever users and connections use it.
+    Address(String),
+}
+
+impl Line {
+    fn of(id: i64, c: Option<&ConnectionView>) -> Line {
+        match c {
+            Some(c) if c.kind == "koboldcpp" => Line::Address(model_loads::address(&c.base_url)),
+            _ => Line::Connection(id),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Queue {
@@ -44,6 +65,8 @@ pub struct Queue {
     /// Queued jobs that the store refused to start. They keep their place
     /// and are tried again, with a longer wait after each try.
     unstarted: Mutex<HashMap<i64, Unstarted>>,
+    /// Instead of [`LOAD_LIMIT`].
+    load_limit: Mutex<Option<Duration>>,
 }
 
 struct Unstarted {
@@ -68,13 +91,17 @@ struct Unended {
 }
 
 struct Running {
-    connection_id: i64,
+    line: Line,
+    /// The file KoboldCpp has to load for it.
+    load: Option<String>,
+    /// Its model is loaded. Until then no other job starts on its line.
+    ready: bool,
     priority: i64,
     /// Summary jobs and background text jobs step aside: their text is not
     /// in the chat, so starting over loses nothing the user sees.
     yields: bool,
     stop: watch::Sender<Stop>,
-    /// Where the job stands at a service that queues it.
+    /// What the job waits for while it writes nothing.
     progress: Option<Progress>,
 }
 
@@ -90,6 +117,50 @@ pub(crate) enum Stop {
 }
 
 impl Queue {
+    /// How long a model may take to load, for tests.
+    pub fn set_load_limit(&self, limit: Duration) {
+        *self.load_limit.lock().unwrap() = Some(limit);
+    }
+
+    pub(crate) fn load_limit(&self) -> Duration {
+        self.load_limit.lock().unwrap().unwrap_or(LOAD_LIMIT)
+    }
+
+    /// The model of a job is loaded, so jobs that need the same one may run
+    /// beside it.
+    pub(crate) fn ready(&self, id: i64) {
+        if let Some(r) = self.running.lock().unwrap().get_mut(&id) {
+            r.ready = true;
+            r.progress = None;
+        }
+        self.wake();
+    }
+
+    /// Whether a job still belongs in the line it was started from. Its
+    /// connection can get another address or kind meanwhile.
+    pub(crate) fn in_line(&self, id: i64, c: &ConnectionView) -> bool {
+        let running = self.running.lock().unwrap();
+        (running.get(&id)).is_none_or(|r| r.line == Line::of(c.id, Some(c)))
+    }
+
+    /// Whether a job runs alone on its line. If not, one that yields is asked
+    /// to make room. No other starts meanwhile, because this one is not
+    /// ready.
+    pub(crate) fn alone(&self, id: i64, priority: i64) -> bool {
+        let line = {
+            let running = self.running.lock().unwrap();
+            let Some(line) = running.get(&id).map(|r| r.line.clone()) else {
+                return true;
+            };
+            if running.values().filter(|r| r.line == line).count() <= 1 {
+                return true;
+            }
+            line
+        };
+        self.make_room(&line, priority);
+        false
+    }
+
     pub fn wake(&self) {
         self.wake.notify_one();
     }
@@ -191,13 +262,13 @@ impl Queue {
     /// Where a running job stands at the service that will write it, when
     /// the service says so.
     pub fn progress(&self, id: i64) -> Option<Progress> {
-        self.running.lock().unwrap().get(&id)?.progress
+        self.running.lock().unwrap().get(&id)?.progress.clone()
     }
 
     /// Keeps where a job stands. True if that changed.
     pub(crate) fn set_progress(&self, id: i64, p: Progress) -> bool {
         match self.running.lock().unwrap().get_mut(&id) {
-            Some(r) => r.progress.replace(p) != Some(p),
+            Some(r) => r.progress.replace(p.clone()) != Some(p),
             None => false,
         }
     }
@@ -232,17 +303,14 @@ impl Queue {
         true
     }
 
-    /// Asks one running job on the connection with a lower priority than
+    /// Asks one running job on the line with a lower priority than
     /// `priority` to make room. True if one was asked.
-    fn make_room(&self, connection_id: i64, priority: i64) -> bool {
+    fn make_room(&self, line: &Line, priority: i64) -> bool {
         let running = self.running.lock().unwrap();
         let lowest = running
             .values()
             .filter(|r| {
-                r.yields
-                    && r.connection_id == connection_id
-                    && r.priority < priority
-                    && *r.stop.borrow() == Stop::No
+                r.yields && r.line == *line && r.priority < priority && *r.stop.borrow() == Stop::No
             })
             .min_by_key(|r| r.priority);
         match lowest {
@@ -254,13 +322,12 @@ impl Queue {
         }
     }
 
-    fn running_on(&self, connection_id: i64) -> usize {
-        self.running
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|r| r.connection_id == connection_id)
-            .count()
+    /// Whether a job that needs `load` can start now: there is room for one
+    /// more, and it needs no other model than those that run.
+    fn has_room(&self, line: &Line, load: Option<&str>, limit: usize) -> bool {
+        let running = self.running.lock().unwrap();
+        let on: Vec<&Running> = running.values().filter(|r| r.line == *line).collect();
+        on.len() < limit && on.iter().all(|r| r.ready && r.load.as_deref() == load)
     }
 }
 
@@ -362,21 +429,25 @@ async fn dispatch(engine: &Engine) -> Result<()> {
     // Some were stopped while they waited.
     let still = |id: &i64| queued.iter().any(|g| g.id == *id);
     (engine.queue.unstarted.lock().unwrap()).retain(|id, _| still(id));
-    let mut limits: HashMap<i64, usize> = HashMap::new();
+    let mut limits: HashMap<i64, (Line, usize)> = HashMap::new();
+    // Lines where a job waits for room. Nothing behind it may take that.
+    let mut full: HashSet<Line> = HashSet::new();
     for g in queued {
-        let limit = match limits.get(&g.connection_id) {
-            Some(l) => *l,
+        let (line, limit) = match limits.get(&g.connection_id) {
+            Some(l) => l.clone(),
             None => {
                 let (uid, cid) = (g.user_id, g.connection_id);
-                let l = engine
+                let c = (engine
                     .store
                     .read(move |c| connections::get(c, uid, cid))
-                    .await
-                    .ok()
+                    .await)
+                    .ok();
+                let limit = (c.as_ref())
                     .and_then(|c| c.caps.get("parallel").and_then(Value::as_u64))
                     .unwrap_or(1)
                     .max(1) as usize;
-                limits.insert(cid, l);
+                let l = (Line::of(cid, c.as_ref()), limit);
+                limits.insert(cid, l.clone());
                 l
             }
         };
@@ -391,17 +462,21 @@ async fn dispatch(engine: &Engine) -> Result<()> {
         if (engine.queue.unstarted.lock().unwrap().get(&g.id)).is_some_and(waits) {
             continue;
         }
-        if engine.queue.running_on(g.connection_id) >= limit {
+        let load = g.load_model().map(str::to_string);
+        if full.contains(&line) || !engine.queue.has_room(&line, load.as_deref(), limit) {
             // A reply never waits behind background work (core rule 11):
-            // a lower priority job on this connection steps aside.
-            engine.queue.make_room(g.connection_id, g.priority);
+            // a lower priority job on this line steps aside.
+            engine.queue.make_room(&line, g.priority);
+            full.insert(line);
             continue;
         }
         let (tx, rx) = watch::channel(Stop::No);
         engine.queue.began(
             g.id,
             Running {
-                connection_id: g.connection_id,
+                ready: matches!(line, Line::Connection(_)),
+                line,
+                load,
                 priority: g.priority,
                 yields: match g.kind {
                     GenKind::Summary => true,
@@ -533,7 +608,9 @@ mod tests {
         engine.queue.began(
             id,
             Running {
-                connection_id: connection,
+                line: Line::Connection(connection),
+                load: None,
+                ready: true,
                 priority: gens::BACKGROUND_PRIORITY,
                 yields: true,
                 stop,

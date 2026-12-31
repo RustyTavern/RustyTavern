@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use super::run::mark_covering;
 use super::summary::summary_job;
 use super::{
-    GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Revise, active_in_chat, active_text, emit, get,
-    load, message_changed, set_message_status,
+    GenKind, GenView, LOAD_MODEL, OWNER_GRAMMAR, OWNER_TRACKER, Revise, active_in_chat,
+    active_text, emit, get, load, message_changed, set_message_status,
 };
 use crate::chats::{AuthorKind, Part, PartKind};
 use crate::conversation::{self as conv, Insert};
@@ -66,19 +66,25 @@ pub fn enqueue(conn: &Connection, user_id: i64, e: &Enqueue) -> Result<GenView> 
         Some(id) => Some((id, conv::chat_row(conn, user_id, id)?.head)),
         None => None,
     };
-    let conn_ok: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM connections
-                        WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL)",
-        params![e.connection_id, user_id],
-        |r| r.get(0),
-    )?;
-    if !conn_ok {
+    let found: Option<Option<String>> = conn
+        .query_row(
+            "SELECT load_model FROM connections
+             WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL",
+            params![e.connection_id, user_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(load_model) = found else {
         return Err(StoreError::NotFound(format!(
             "Connection {}",
             e.connection_id
         )));
-    }
+    };
     let mut request = e.request.clone();
+    // Another pick while the job waits is for the jobs after it.
+    if let (Some(file), Some(r)) = (load_model, request.as_object_mut()) {
+        r.insert(LOAD_MODEL.into(), json!(file));
+    }
     let (message_id, swipe, prefix) = match (e.kind, chat) {
         (GenKind::Unknown, _) => {
             return Err(StoreError::Invalid(

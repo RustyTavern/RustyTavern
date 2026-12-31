@@ -54,6 +54,8 @@ pub struct Target {
     /// The OpenAI-compatible service at this address, when it has rules of
     /// its own (GEN-10).
     pub service: Option<Service>,
+    /// For KoboldCpp's admin calls, and sent with nothing else.
+    pub admin_password: Option<String>,
 }
 
 impl std::fmt::Debug for Target {
@@ -63,6 +65,10 @@ impl std::fmt::Debug for Target {
             .field("api", &self.api.as_str())
             .field("key", &self.key.as_ref().map(|_| "<set>"))
             .field("service", &self.service)
+            .field(
+                "admin_password",
+                &self.admin_password.as_ref().map(|_| "<set>"),
+            )
             .finish()
     }
 }
@@ -83,7 +89,13 @@ impl Target {
             api,
             key: key.filter(|k| !k.trim().is_empty()),
             service: Service::from_host(url.host_str()),
+            admin_password: None,
         }
+    }
+
+    pub fn with_admin_password(mut self, password: Option<String>) -> Target {
+        self.admin_password = password.filter(|p| !p.is_empty());
+        self
     }
 
     /// The target as `service`, when it is known from elsewhere than the
@@ -195,7 +207,8 @@ pub struct Caps {
     /// Requests the backend runs at once.
     pub parallel: u32,
     /// Models the backend can switch between (Ollama); `model` is the one
-    /// this connection uses.
+    /// this connection uses. For KoboldCpp, the files it can load; `model` is
+    /// then the name of the loaded one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
     /// Whether the model can see images (MED-01). Connections probed
@@ -210,6 +223,19 @@ pub struct Caps {
     /// The OpenAI-compatible service this is, when it has its own rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<Service>,
+    /// Whether KoboldCpp can load another model; `None` for the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<Admin>,
+}
+
+/// KoboldCpp's admin mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Admin {
+    Off,
+    /// It needs a password, or another one.
+    Locked,
+    On,
 }
 
 fn yes() -> bool {

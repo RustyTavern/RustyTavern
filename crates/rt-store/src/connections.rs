@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
-use crate::sync;
+use crate::{model_loads, sync};
 
 /// The parts of a probe that hold for the model alone. The rest holds for
 /// every connection to the server. Migration 0068 splits the same way.
@@ -40,11 +40,17 @@ pub struct ConnectionView {
     /// Whether an API key is stored. The key itself is never sent to a
     /// client.
     pub has_key: bool,
+    /// The same for the password of KoboldCpp's admin calls.
+    pub has_admin_password: bool,
+    /// The file KoboldCpp has to load for this connection; `None` for
+    /// whatever is loaded.
+    pub load_model: Option<String>,
 }
 
 const SELECT: &str = "SELECT c.id, c.server_id, c.name, s.kind, s.base_url, c.caps, s.facts,
         c.probed_at, c.rev, c.created_at, c.updated_at,
-        EXISTS (SELECT 1 FROM api_server_keys k WHERE k.server_id = s.id)
+        EXISTS (SELECT 1 FROM api_server_keys k WHERE k.server_id = s.id),
+        EXISTS (SELECT 1 FROM api_server_passwords p WHERE p.server_id = s.id), c.load_model
      FROM connections c JOIN api_servers s ON s.id = c.server_id
      WHERE c.user_id = ?1 AND c.deleted_at IS NULL";
 
@@ -67,6 +73,8 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionView> {
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
         has_key: r.get(11)?,
+        has_admin_password: r.get(12)?,
+        load_model: r.get(13)?,
     })
 }
 
@@ -202,6 +210,11 @@ pub(crate) fn join_same(conn: &Connection, user_id: i64, id: i64) -> Result<i64>
         "UPDATE connections SET server_id = ?2 WHERE server_id = ?1",
         params![c.server_id, same],
     )?;
+    // One that comes back from the trash may bring an old password.
+    if read_password(conn, same)?.is_none() {
+        let password = read_password(conn, c.server_id)?;
+        write_password(conn, same, password.as_deref())?;
+    }
     drop_unused(conn, c.server_id)?;
     Ok(same)
 }
@@ -223,7 +236,7 @@ fn save_facts(conn: &Connection, server_id: i64, facts: &Value) -> Result<bool> 
     Ok(true)
 }
 
-/// Removes a server, and its key, once no connection uses it. One in the
+/// Removes a server, and its secrets, once no connection uses it. One in the
 /// trash still does.
 pub(crate) fn drop_unused(conn: &Connection, server_id: i64) -> Result<()> {
     let used: bool = conn.query_row(
@@ -233,6 +246,7 @@ pub(crate) fn drop_unused(conn: &Connection, server_id: i64) -> Result<()> {
     )?;
     if !used {
         write_key(conn, server_id, None)?;
+        write_password(conn, server_id, None)?;
         conn.execute("DELETE FROM api_servers WHERE id = ?1", params![server_id])?;
     }
     Ok(())
@@ -273,6 +287,68 @@ fn write_key(conn: &Connection, server_id: i64, key: Option<&str>) -> Result<()>
     Ok(())
 }
 
+fn check_password(password: &str) -> Result<Option<&str>> {
+    if password.len() > 4096 {
+        return Err(StoreError::Invalid(
+            "an admin password can be at most 4,096 characters".into(),
+        ));
+    }
+    Ok(Some(password).filter(|p| !p.is_empty()))
+}
+
+fn read_password(conn: &Connection, server_id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT password FROM api_server_passwords WHERE server_id = ?1",
+            params![server_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn write_password(conn: &Connection, server_id: i64, password: Option<&str>) -> Result<()> {
+    match password {
+        Some(password) => conn.execute(
+            "INSERT OR REPLACE INTO api_server_passwords (server_id, password, updated_at)
+             VALUES (?1, ?2, ?3)",
+            params![server_id, password, now_secs()],
+        )?,
+        None => conn.execute(
+            "DELETE FROM api_server_passwords WHERE server_id = ?1",
+            params![server_id],
+        )?,
+    };
+    Ok(())
+}
+
+fn set_load_model(conn: &Connection, id: i64, file: Option<&str>) -> Result<()> {
+    conn.execute(
+        "UPDATE connections SET load_model = ?2 WHERE id = ?1",
+        params![id, file],
+    )?;
+    Ok(())
+}
+
+/// The model's facts to keep for a connection that needs `file` when a check
+/// found `found`. While another model is loaded they are what the last load
+/// of `file` found, or what the connection had.
+fn facts_of_pick(
+    conn: &Connection,
+    base_url: &str,
+    file: Option<&str>,
+    found: Value,
+    before: Option<Value>,
+) -> Result<Value> {
+    let Some(file) = file else {
+        return Ok(found);
+    };
+    if model_loads::loaded(conn, base_url, &found)?.as_deref() == Some(file) {
+        return Ok(found);
+    }
+    let known = model_loads::known(conn, base_url, file)?.map(|k| split(&k).0);
+    Ok(known.or(before).unwrap_or(found))
+}
+
 pub struct NewConnection<'a> {
     pub name: &'a str,
     pub kind: &'a str,
@@ -284,13 +360,36 @@ pub fn create(conn: &Connection, user_id: i64, c: &NewConnection<'_>) -> Result<
     create_with_key(conn, user_id, c, None)
 }
 
-/// Adds a connection. It shares the server of one with the same address,
-/// kind, service and key.
 pub fn create_with_key(
     conn: &Connection,
     user_id: i64,
     c: &NewConnection<'_>,
     key: Option<&str>,
+) -> Result<ConnectionView> {
+    let with = With {
+        key,
+        ..With::default()
+    };
+    create_with(conn, user_id, c, &with)
+}
+
+/// What only some connections have.
+#[derive(Default)]
+pub struct With<'a> {
+    pub key: Option<&'a str>,
+    /// For KoboldCpp's admin calls.
+    pub admin_password: Option<&'a str>,
+    /// The file KoboldCpp has to load.
+    pub load_model: Option<&'a str>,
+}
+
+/// Adds a connection. It shares the server of one with the same address,
+/// kind, service and key.
+pub fn create_with(
+    conn: &Connection,
+    user_id: i64,
+    c: &NewConnection<'_>,
+    with: &With<'_>,
 ) -> Result<ConnectionView> {
     let name = check_name(c.name)?;
     let (model, facts) = split(c.caps);
@@ -298,15 +397,26 @@ pub fn create_with_key(
         kind: c.kind,
         base_url: c.base_url,
         facts: &facts,
-        key: key.map(check_key).transpose()?.flatten(),
+        key: with.key.map(check_key).transpose()?.flatten(),
     };
+    let password = with
+        .admin_password
+        .map(check_password)
+        .transpose()?
+        .flatten();
     let server_id = server_for(conn, user_id, &server)?;
-    let news = save_facts(conn, server_id, &facts)?;
+    let mut news = save_facts(conn, server_id, &facts)?;
+    if password.is_some() {
+        write_password(conn, server_id, password)?;
+        news = true;
+    }
+    let load = with.load_model.filter(|f| !f.is_empty());
+    let model = facts_of_pick(conn, c.base_url, load, model, None)?;
     let now = now_secs();
     conn.execute(
-        "INSERT INTO connections (user_id, server_id, name, caps, probed_at, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5)",
-        params![user_id, server_id, name, model.to_string(), now],
+        "INSERT INTO connections (user_id, server_id, name, caps, load_model, probed_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
+        params![user_id, server_id, name, model.to_string(), load, now],
     )?;
     let view = get(conn, user_id, conn.last_insert_rowid())?;
     emit(conn, user_id, &view, "created")?;
@@ -340,10 +450,16 @@ pub struct Change<'a> {
     pub probe: Option<Probe<'a>>,
     /// A new API key; an empty one removes it.
     pub key: Option<&'a str>,
+    /// A new password for KoboldCpp's admin calls; an empty one removes it.
+    pub admin_password: Option<&'a str>,
+    /// The file KoboldCpp has to load; an empty one for whatever is loaded.
+    pub load_model: Option<&'a str>,
 }
 
 /// Changes a connection. A new key, address or kind is for the server, so
 /// it counts for every connection to it. The name and the model are its own.
+/// Another address is another program: the admin password must not go there,
+/// and it has other files to load.
 pub fn update(
     conn: &Connection,
     user_id: i64,
@@ -365,6 +481,7 @@ pub fn update(
     }
     let name = change.name.map(check_name).transpose()?;
     let new_key = change.key.map(check_key).transpose()?;
+    let new_password = change.admin_password.map(check_password).transpose()?;
     let now = now_secs();
     conn.execute(
         "UPDATE connections SET name = coalesce(?2, name), rev = rev + 1, updated_at = ?3
@@ -374,10 +491,27 @@ pub fn update(
     let server_id = current.server_id;
     let mut shared_news = false;
     let mut facts = None;
+    let moved = (change.probe.as_ref())
+        .is_some_and(|p| p.kind != current.kind || p.base_url != current.base_url);
+    if moved {
+        write_password(conn, server_id, None)?;
+        conn.execute(
+            "UPDATE connections SET load_model = NULL WHERE server_id = ?1",
+            params![server_id],
+        )?;
+    }
+    let mut load = current.load_model.as_deref().filter(|_| !moved);
+    if let Some(file) = change.load_model {
+        load = Some(file).filter(|f| !f.is_empty());
+        set_load_model(conn, id, load)?;
+    }
     if let Some(p) = &change.probe {
         let (model, server) = split(p.caps);
+        let kept = load.is_some() && load == current.load_model.as_deref();
+        let before = kept.then(|| split(&current.caps).0);
+        let model = facts_of_pick(conn, p.base_url, load, model, before)?;
         save_model(conn, id, &model)?;
-        if p.kind != current.kind || p.base_url != current.base_url {
+        if moved {
             conn.execute(
                 "UPDATE api_servers SET kind = ?2, base_url = ?3 WHERE id = ?1",
                 params![server_id, p.kind, p.base_url],
@@ -401,6 +535,10 @@ pub fn update(
         shared_news = true;
     }
     let joined = join_same(conn, user_id, id)?;
+    if let Some(password) = new_password {
+        write_password(conn, joined, password)?;
+        shared_news = true;
+    }
     if joined != server_id {
         shared_news = true;
         if let Some(facts) = &facts {
@@ -428,7 +566,40 @@ pub fn key(conn: &Connection, user_id: i64, id: i64) -> Result<Option<String>> {
     read_key(conn, get(conn, user_id, id)?.server_id)
 }
 
-/// Takes the key from a connection that is being deleted forever, also when
+/// The password for KoboldCpp's admin calls, to send to that KoboldCpp only.
+pub fn admin_password(conn: &Connection, user_id: i64, id: i64) -> Result<Option<String>> {
+    read_password(conn, get(conn, user_id, id)?.server_id)
+}
+
+/// Keeps what a check before a reply found. Does nothing when it is what the
+/// connection had. `seen` is the connection the check was sent to.
+pub fn found(conn: &Connection, user_id: i64, seen: &ConnectionView, caps: &Value) -> Result<()> {
+    let now = get(conn, user_id, seen.id)?;
+    let (model, server) = split(caps);
+    let load = now.load_model.as_deref();
+    let (had, had_server) = split(&now.caps);
+    let model = facts_of_pick(conn, &now.base_url, load, model, Some(had.clone()))?;
+    if (&model, &server) == (&had, &had_server)
+        || (&now.kind, &now.base_url) != (&seen.kind, &seen.base_url)
+    {
+        return Ok(());
+    }
+    let probe = Probe {
+        kind: &now.kind,
+        base_url: &now.base_url,
+        caps,
+        seen: Some(seen),
+        others: &[],
+    };
+    let change = Change {
+        probe: Some(probe),
+        ..Change::default()
+    };
+    update(conn, user_id, seen.id, &change)?;
+    Ok(())
+}
+
+/// Takes the secrets from a connection that is being deleted forever, also when
 /// its row has to stay for the replies it wrote. Others on the server keep
 /// theirs. Returns its server, which no other connection uses now.
 pub(crate) fn detach(conn: &Connection, id: i64) -> Result<i64> {
@@ -444,6 +615,7 @@ pub(crate) fn detach(conn: &Connection, id: i64) -> Result<i64> {
     )?;
     if !shared {
         write_key(conn, old, None)?;
+        write_password(conn, old, None)?;
         return Ok(old);
     }
     conn.execute(

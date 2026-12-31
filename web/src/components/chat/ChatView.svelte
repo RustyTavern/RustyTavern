@@ -601,7 +601,7 @@
             <TypingIndicator names={chat.typing} />
           {/if}
           {#if gen?.status === 'waiting'}<div class="queued muted" role="status">{t('chat.view.needsAnswer')}</div>{/if}
-          {#if gen && gen.status === 'queued'}
+          {#if gen && gen.status === 'queued' && !gen.progress}
             <div class="queued muted">
               {queue.ahead(gen) === 0 ? t('chat.view.starting') : t('chat.view.waiting', { count: queue.ahead(gen) })}
               {#if queue.ahead(gen) > 0}<button class="icon" onclick={() => queue.move(gen)}>{t('chat.view.runNext')}</button>{/if}

@@ -363,7 +363,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         .read(move |c| {
             // One snapshot, so what is noted is what the prompt has.
             let c = &*c.unchecked_transaction()?;
-            let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
+            let conn_view = crate::connection::of_job(c, &gc)?;
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let pending = memory::pending(c, gc.user_id, chat_id, to)?;

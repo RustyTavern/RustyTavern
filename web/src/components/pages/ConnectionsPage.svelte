@@ -9,12 +9,14 @@
   import ModelPicker from '../ui/ModelPicker.svelte';
   import AddConnectionDialog from './AddConnectionDialog.svelte';
   import { canSwitchStyle } from '../../lib/api/backends';
-  import { capsSummary as summary, createBody, defaultModel } from '../../lib/connections/add';
+  import { ADMIN_FLAGS, capsSummary as summary, createBody, defaultModel, modelOptions, pickedModel } from '../../lib/connections/add';
   import { addressFor, preset, SERVICES } from '../../lib/connections/services';
   import { slots, t } from '../../lib/i18n/index.svelte';
 
   const CODES = { example: 'http://127.0.0.1:5001' } as const;
   const intro = $derived(slots('settings.connections.intro', ['example'], { example: '' }));
+
+  const flags = $derived(slots('settings.connections.startForModels', ['flags'], { flags: '' }));
 
   let list = $state<Connection[]>([]);
   let url = $state('');
@@ -23,9 +25,13 @@
   let name = $state('');
   let model = $state('');
   let apiKey = $state('');
+  let adminPassword = $state('');
   /** The connection whose key is being replaced, and the new key. */
   let keyFor = $state<number | null>(null);
   let newKey = $state('');
+  /** The same for the password of KoboldCpp's admin calls. */
+  let passwordFor = $state<number | null>(null);
+  let newPassword = $state('');
   let probed = $state<Probed | null>(null);
   let error = $state('');
   /** An address the server needs approved before it will contact it. */
@@ -66,6 +72,7 @@
     if (e) {
       kindHint = null;
       probed = null;
+      adminPassword = '';
     }
     busy = true;
     error = '';
@@ -73,6 +80,7 @@
     try {
       const body: ProbeConnection = { url };
       if (apiKey.trim()) body.api_key = apiKey.trim();
+      if (adminPassword) body.admin_password = adminPassword;
       const picked = preset(service);
       const kind = kindHint ?? picked?.kind;
       if (kind) body.kind = kind;
@@ -100,7 +108,7 @@
   async function add() {
     busy = true;
     error = '';
-    const body = createBody(newOpId(), { url, name, model, apiKey }, probed);
+    const body = createBody(newOpId(), { url, name, model, apiKey, adminPassword }, probed);
     try {
       const c = await http.post<Connection>('/api/connections', body);
       if (list.length === 0 || chosen === undefined) await app.setUserSetting('connection', c.id);
@@ -108,6 +116,7 @@
       service = '';
       name = '';
       apiKey = '';
+      adminPassword = '';
       kindHint = null;
       probed = null;
       await load();
@@ -125,6 +134,7 @@
   function cancelAdd() {
     probed = null;
     name = '';
+    adminPassword = '';
     error = '';
   }
 
@@ -164,6 +174,21 @@
     } catch (err) {
       // The server checks the connection with the change before saving it.
       app.toast(t(key ? 'settings.connections.keyNotSaved' : 'settings.connections.keyKept', { error: errText(err) }), 'error');
+    }
+    await load();
+  }
+
+  /** The same for the password of KoboldCpp's admin calls. */
+  async function setPassword(c: Connection, password: string) {
+    if (password === '' && !await askConfirm(t('settings.connections.removePasswordConfirm', { name: [c.name, sharing(c)].filter(Boolean).join(', ') }))) return;
+    const body: UpdateConnection = { op_id: newOpId(), base_rev: c.rev, admin_password: password };
+    try {
+      await http.post(`/api/connections/${c.id}/update`, body);
+      passwordFor = null;
+      newPassword = '';
+      app.toast(password ? t('settings.connections.passwordSaved') : t('settings.connections.passwordRemoved'));
+    } catch (err) {
+      app.toast(errText(err), 'error');
     }
     await load();
   }
@@ -220,10 +245,12 @@
       {probed}
       bind:model
       bind:name
+      bind:password={adminPassword}
       {busy}
       {error}
       onadd={add}
       onclose={cancelAdd}
+      onpassword={() => void probe()}
       returnFocus={() => urlInput}
       onstyle={(k) => {
         kindHint = k;
@@ -232,7 +259,7 @@
     />
   {/if}
 
-  <ul data-setting="connection connections.style">
+  <ul data-setting="connection connections.model connections.password connections.style">
     {#each list as c (c.id)}
       <li>
         <div class="main">
@@ -267,13 +294,40 @@
               <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>{t('settings.connections.addKey')}</button>
             {/if}
           </div>
+          {#if c.caps.admin === 'off'}
+            <div class="muted small">{#each flags as p, i (i)}{#if p.slot}<code>{ADMIN_FLAGS}</code>{:else}{p.text}{/if}{/each}</div>
+          {:else if c.kind === 'koboldcpp' && (c.has_admin_password || c.caps.admin === 'locked')}
+            <div class="small key">
+              {#if passwordFor === c.id}
+                <form
+                  class="inline"
+                  onsubmit={(e) => {
+                    e.preventDefault();
+                    if (newPassword) void setPassword(c, newPassword);
+                  }}
+                >
+                  <input type="password" bind:value={newPassword} placeholder={t('settings.connections.password')} autocomplete="off" aria-label={t('settings.connections.newPassword', { name: c.name })} />
+                  <button disabled={!newPassword}>{t('settings.connections.savePassword')}</button>
+                  <button type="button" onclick={() => ((passwordFor = null), (newPassword = ''))}>{t('common.action.cancel')}</button>
+                </form>
+              {:else if c.has_admin_password}
+                <span>{t('settings.connections.passwordSet')}</span>
+                <button class="link" onclick={() => ((passwordFor = c.id), (newPassword = ''))}>{t('settings.connections.replace')}</button>
+                <button class="link" onclick={() => setPassword(c, '')}>{t('settings.connections.removePassword')}</button>
+              {:else}
+                <span class="muted">{t('settings.connections.needsPassword')}</span>
+                <button class="link" onclick={() => ((passwordFor = c.id), (newPassword = ''))}>{t('settings.connections.addPassword')}</button>
+              {/if}
+            </div>
+          {/if}
           {#if sharing(c)}<div class="muted small">{t(canSwitchStyle(c.caps) ? 'settings.connections.sameServerStyle' : 'settings.connections.sameServer', { names: sharing(c) })}</div>{/if}
         </div>
         <div class="row">
-          {#if c.caps.models && c.caps.models.length > 12}
-            <ModelPicker models={c.caps.models} value={c.caps.model ?? ''} label={t('settings.connections.modelFor', { name: c.name })} onpick={(m) => switchModel(c, m)} />
-          {:else if c.caps.models && c.caps.models.length > 1}
-            <Select value={c.caps.model ?? ''} label={t('settings.connections.modelFor', { name: c.name })} options={c.caps.models.map((m) => ({ value: m, label: m }))} onchange={(v) => switchModel(c, v)} />
+          {const options = $derived(modelOptions(c.caps, pickedModel(c)))}
+          {#if options.length > 12}
+            <ModelPicker models={options} value={pickedModel(c)} label={t('settings.connections.modelFor', { name: c.name })} onpick={(m) => switchModel(c, m)} />
+          {:else if options.length}
+            <Select value={pickedModel(c)} label={t('settings.connections.modelFor', { name: c.name })} {options} onchange={(v) => switchModel(c, v)} />
           {/if}
           {#if chosen !== c.id}<button onclick={() => app.setUserSetting('connection', c.id)}>{t('settings.connections.useForReplies')}</button>{/if}
           <button onclick={() => refresh(c)}>{t('settings.connections.checkAgain')}</button>
