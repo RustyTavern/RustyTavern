@@ -2474,6 +2474,7 @@ mod panics;
 mod preset_prompts;
 mod preset_tools;
 mod preset_values;
+mod profiles;
 mod prompt_parts;
 mod recall;
 mod revise;
