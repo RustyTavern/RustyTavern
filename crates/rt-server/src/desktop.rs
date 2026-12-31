@@ -493,13 +493,23 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
             // The browser is always the fallback: keep serving.
             let url = &r.url;
             tracing::error!(error = %e, %url, "no desktop window; still serving for browsers");
-            rt_desktop::show_message(&format!(
-                "{e}\n\nRustyTavern is still running: open {url} in a browser. \
-                 Stop it with Ctrl+C in its terminal."
-            ));
+            // Scripted runs (no_focus) must not pop up a dialog that takes
+            // focus. Aside, because the user may be at their phone, and an
+            // open dialog must not hold up a stop.
+            if !options.no_focus {
+                rt_desktop::show_message_aside(format!(
+                    "{e}\n\nRustyTavern is still running: open {url} in a browser. \
+                     Stop it with Ctrl+C in its terminal."
+                ));
+            }
             let ended = rt.block_on(async {
+                let stop = crate::stop_signal()?;
+                // Asked to stop before that was listening.
+                if handle.is_requested() {
+                    return Ok(None);
+                }
                 anyhow::Ok(tokio::select! {
-                    () = crate::stop_signal()? => None,
+                    () = stop => None,
                     r = &mut r.serving => Some(r),
                 })
             })?;
@@ -510,7 +520,11 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
         }
         (Err(e), None) => {
             // Nothing runs here, so there is nothing to stay for.
-            rt_desktop::show_message(&e.to_string());
+            let mut text = e.to_string();
+            if let (rt_desktop::Error::Stopped(_), Some(server)) = (&e, &shell.chosen().server) {
+                text += &format!("\n\nStart RustyTavern again, or open {server} in a browser.");
+            }
+            rt_desktop::show_message(&text);
             Err(e.into())
         }
     }

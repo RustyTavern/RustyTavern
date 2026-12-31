@@ -5,6 +5,7 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -19,17 +20,18 @@ impl Drop for Server {
     }
 }
 
-/// Starts a headless server and returns once it listens.
-fn start(data_dir: &std::path::Path) -> Server {
+/// Starts the program with `setup` and returns once its log says `ready`.
+fn start(data_dir: &Path, setup: impl FnOnce(&mut Command), ready: &'static str) -> Server {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rustytavern"));
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("RUSTYTAVERN_") {
             command.env_remove(name);
         }
     }
+    setup(&mut command);
     let mut server = Server(
         command
-            .args(["--headless", "--port", "0", "--data-dir"])
+            .args(["--port", "0", "--data-dir"])
             .arg(data_dir)
             .env("RUST_LOG", "info")
             .env("NO_COLOR", "1")
@@ -40,24 +42,29 @@ fn start(data_dir: &std::path::Path) -> Server {
             .unwrap(),
     );
     let log = BufReader::new(server.0.stdout.take().unwrap());
-    let (listening, ready) = mpsc::channel();
+    let (said, heard) = mpsc::channel();
     // Reads to the end, so the server never blocks or fails on its log.
     std::thread::spawn(move || {
         for line in log.lines().map_while(Result::ok) {
-            if line.contains("RustyTavern listening") {
-                let _ = listening.send(());
+            if line.contains(ready) {
+                let _ = said.send(());
             }
         }
     });
-    ready
+    heard
         .recv_timeout(Duration::from_secs(60))
-        .expect("the server did not start");
+        .unwrap_or_else(|e| panic!("the log never said \"{ready}\": {e}"));
     server
 }
 
-fn stops_cleanly_on(signal: &str) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut server = start(dir.path());
+fn headless(data_dir: &Path) -> Server {
+    let setup = |c: &mut Command| {
+        c.arg("--headless");
+    };
+    start(data_dir, setup, "RustyTavern listening")
+}
+
+fn stops_cleanly_on(signal: &str, mut server: Server) {
     let sent = Command::new("kill")
         .args(["-s", signal, &server.0.id().to_string()])
         .status()
@@ -78,10 +85,36 @@ fn stops_cleanly_on(signal: &str) {
 
 #[test]
 fn sigterm_stops_the_server_cleanly() {
-    stops_cleanly_on("TERM");
+    let dir = tempfile::tempdir().unwrap();
+    stops_cleanly_on("TERM", headless(dir.path()));
 }
 
 #[test]
 fn ctrl_c_stops_the_server_cleanly() {
-    stops_cleanly_on("INT");
+    let dir = tempfile::tempdir().unwrap();
+    stops_cleanly_on("INT", headless(dir.path()));
+}
+
+/// Phones and browsers may still use the server (#1109).
+#[test]
+#[cfg(target_os = "linux")]
+fn the_server_outlives_a_window_that_crashes() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let window = dir.path().join("window");
+    std::fs::write(&window, "#!/bin/sh\necho ready; exit 1\n").unwrap();
+    std::fs::set_permissions(&window, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let setup = |c: &mut Command| {
+        c.args(["--webview=servo", "--no-focus"])
+            .env("RUSTYTAVERN_SERVO_HOST", &window)
+            .env("RUSTYTAVERN_WEBVIEW_HOST", dir.path().join("missing"));
+    };
+    let mut server = start(dir.path(), setup, "still serving for browsers");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        server.0.try_wait().unwrap(),
+        None,
+        "it ended with its window"
+    );
+    stops_cleanly_on("TERM", server);
 }

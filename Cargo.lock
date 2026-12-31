@@ -4720,6 +4720,7 @@ dependencies = [
  "reqwest",
  "rt-core",
  "rt-gen",
+ "rt-http",
  "rt-store",
  "semver",
  "serde",
@@ -4740,6 +4741,7 @@ dependencies = [
  "axum",
  "futures-util",
  "reqwest",
+ "rt-http",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -4751,8 +4753,14 @@ dependencies = [
 name = "rt-http"
 version = "0.5.0"
 dependencies = [
+ "rcgen",
  "reqwest",
  "rustls",
+ "rustls-platform-verifier",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
  "webpki-root-certs",
 ]
 

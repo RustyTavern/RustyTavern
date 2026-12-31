@@ -109,6 +109,10 @@ pub enum Problem {
     Certificate {
         address: String,
     },
+    /// This computer has no list of authorities to check certificates with.
+    NoAuthorities {
+        address: String,
+    },
     /// Something answered, but not with HTTPS.
     NoHttps {
         address: String,
@@ -241,6 +245,9 @@ fn refused(e: &reqwest::Error, address: String) -> Problem {
     tracing::info!(%address, error = ?e, "the server address did not answer the check");
     if e.is_timeout() {
         return Problem::Timeout { address };
+    }
+    if rt_http::is_no_authorities(e) {
+        return Problem::NoAuthorities { address };
     }
     let mut cause: Option<&dyn std::error::Error> = Some(e);
     while let Some(c) = cause {
@@ -521,6 +528,24 @@ mod tests {
         );
     }
 
+    /// A healthy server with a certificate nobody vouches for.
+    async fn secure() -> (Url, tempfile::TempDir) {
+        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (cert, key) = (dir.path().join("c.pem"), dir.path().join("k.pem"));
+        std::fs::write(&cert, made.cert.pem()).unwrap();
+        std::fs::write(&key, made.signing_key.serialize_pem()).unwrap();
+        let config = crate::tls::load_config(&cert, &key).unwrap();
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let l = crate::tls::TlsListener::new(l, config).unwrap();
+        tokio::spawn(async move {
+            axum::serve(l, Router::new().fallback(|| async { healthy() })).await
+        });
+        let url = Url::parse(&format!("https://localhost:{port}/")).unwrap();
+        (url, dir)
+    }
+
     #[tokio::test]
     async fn tells_connection_problems_apart() {
         let plain = answering(healthy).await;
@@ -536,23 +561,45 @@ mod tests {
             Problem::Unreachable { .. }
         ));
 
-        let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let (cert, key) = (dir.path().join("c.pem"), dir.path().join("k.pem"));
-        std::fs::write(&cert, made.cert.pem()).unwrap();
-        std::fs::write(&key, made.signing_key.serialize_pem()).unwrap();
-        let config = crate::tls::load_config(&cert, &key).unwrap();
-        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = l.local_addr().unwrap().port();
-        let l = crate::tls::TlsListener::new(l, config).unwrap();
-        tokio::spawn(async move {
-            axum::serve(l, Router::new().fallback(|| async { healthy() })).await
-        });
-        let untrusted = Url::parse(&format!("https://localhost:{port}/")).unwrap();
+        let (untrusted, _files) = secure().await;
         assert!(matches!(
             problem(&untrusted).await,
             Problem::Certificate { .. }
         ));
+    }
+
+    /// Without a list of authorities, no certificate can be checked. The list
+    /// is found through the environment, so this needs its own process.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn says_when_this_computer_has_no_authorities() {
+        const CHILD: &str = "RT_CONNECT_TEST_NO_LIST";
+        if std::env::var_os(CHILD).is_some() {
+            let (server, _files) = secure().await;
+            let said = check(&server).await.unwrap_err();
+            assert!(matches!(said, Problem::NoAuthorities { .. }), "{said:?}");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("list.pem");
+        std::fs::write(&list, "").unwrap();
+        let no_certs = dir.path().join("empty");
+        std::fs::create_dir(&no_certs).unwrap();
+        let test = std::thread::current().name().unwrap().to_string();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(CHILD, "1")
+            .env("NO_PROXY", "localhost")
+            .env("SSL_CERT_FILE", list)
+            .env("SSL_CERT_DIR", no_certs)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{said}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     #[derive(Default)]
