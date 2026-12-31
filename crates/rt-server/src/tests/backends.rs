@@ -221,7 +221,8 @@ async fn a_new_address_marks_the_connections_it_could_not_check() {
     let list = async || send(&h.app, get("/api/connections", None)).await.2;
 
     // When the server moves to one that lacks the model of the third
-    let body = json!({"op_id": "op-conn-u001", "base_rev": list().await[0]["rev"], "url": lacks_one});
+    let body =
+        json!({"op_id": "op-conn-u001", "base_rev": list().await[0]["rev"], "url": lacks_one});
     post(&update, body).await;
     // Then only that one is marked, without the old context size
     assert_eq!(
@@ -230,13 +231,18 @@ async fn a_new_address_marks_the_connections_it_could_not_check() {
     );
 
     // When it moves to one that answers only the first check
-    let body = json!({"op_id": "op-conn-u002", "base_rev": list().await[0]["rev"], "url": fails_later});
+    let body =
+        json!({"op_id": "op-conn-u002", "base_rev": list().await[0]["rev"], "url": fails_later});
     post(&update, body).await;
     // Then both others are marked
-    assert_eq!(caps().await, [(Some(33), false), (None, true), (None, true)]);
+    assert_eq!(
+        caps().await,
+        [(Some(33), false), (None, true), (None, true)]
+    );
 
     // When the address is one that answers again, and one is checked again
-    let body = json!({"op_id": "op-conn-u003", "base_rev": list().await[0]["rev"], "url": lacks_one});
+    let body =
+        json!({"op_id": "op-conn-u003", "base_rev": list().await[0]["rev"], "url": lacks_one});
     post(&update, body).await;
     assert_eq!(caps().await[2], (None, true));
     let again = format!("/api/connections/{}/refresh", ids[2]);
