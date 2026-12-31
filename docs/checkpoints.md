@@ -256,3 +256,7 @@ Needs `catalog/extensions.json` on `main`. The tests use a site on the same mach
 ## Message box text layers (#949)
 
 - [ ] On Windows, in the Servo window and the system webview: edit a message long enough to scroll that has actions, speech and em dashes. The caret stays on its letter at the start, middle and end.
+
+## File picker of the Servo window on Linux
+
+- [ ] On a normal Linux desktop, a USB stick that is plugged in shows on the left of the file picker, and a card on it can be imported. At a display scale other than 100% the picker is sharp and a click lands on the right row.
