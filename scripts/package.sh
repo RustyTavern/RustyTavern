@@ -53,8 +53,11 @@ mkdir -p "$out/docs" "$out/lib"
 cp "$server_dir/rustytavern$exe" "$out/"
 cp "$servo_dir/rustytavern-servo$exe" "$out/lib/"
 if [[ "$triple" == *linux* ]]; then cp "$server_dir/rustytavern-webview" "$out/lib/"; fi
-cp LICENSE README.md "$out/"
+cp LICENSE NOTICE README.md "$out/"
 cp docs/desktop.md docs/docker.md "$out/docs/"
+# Windows does not come with the Visual C++ runtime, and the programs do not
+# start without it.
+if [[ "$triple" == *windows* ]]; then node scripts/windows-libraries.mjs add "$out"; fi
 
 cd "$dist"
 if [[ "$triple" == *windows* ]]; then

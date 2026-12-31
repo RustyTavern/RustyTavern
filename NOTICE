@@ -5,4 +5,21 @@ Licensed under the GNU Affero General Public License v3.0 or later
 (AGPL-3.0-or-later); see LICENSE. The extension SDK in sdk/ is licensed
 under MIT OR Apache-2.0.
 
+Additional permission under GNU AGPL version 3 section 7
+
+If you convey RustyTavern, or a work based on it, in object code form for
+Windows, the copyright holders of RustyTavern give you permission to convey it
+together with unmodified copies of the Microsoft Visual C++ runtime libraries
+that it needs, such as vcruntime140.dll, vcruntime140_1.dll and msvcp140.dll.
+The Corresponding Source does not have to include the source code of those
+libraries.
+
+Microsoft Visual C++ runtime
+
+The Windows download contains vcruntime140.dll, vcruntime140_1.dll and
+msvcp140.dll. They are Copyright (c) Microsoft Corporation. They are not
+licensed under the AGPL: Microsoft's license terms for Visual Studio apply to
+them, see https://visualstudio.microsoft.com/license-terms/. You may use and
+pass them on only as part of RustyTavern or as those terms allow.
+
 RustyTavern is an independent project and is not affiliated with or endorsed by SillyTavern.

@@ -100,6 +100,10 @@ The window of the system webview on Linux has the same kind of test:
 xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
 ```
 
+## What Windows needs
+
+Nothing has to be installed. `vcruntime140.dll` and `vcruntime140_1.dll` in the release folder, and those two and `msvcp140.dll` in `lib`, are Microsoft's Visual C++ runtime, which Windows does not come with. `NOTICE` names their license. Keep them next to the programs: without them the programs only start when another program has installed that runtime. Up to 0.5.1 they were missing from the archive.
+
 ## Console and logs on Windows
 
 `rustytavern.exe` is a GUI-subsystem program, so starting it from Explorer opens no console window. Started from a terminal it attaches to that terminal, and `--help`, `--headless` and the subcommands print and prompt there. A terminal does not wait for a GUI-subsystem program: in `cmd` use `start /wait rustytavern.exe ...` when a script needs the exit code. A launch with the desktop window also writes `<data>/logs/rustytavern.log` (moved to `rustytavern.log.1` at the next start once past 5 MB).
