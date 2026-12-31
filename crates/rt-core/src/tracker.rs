@@ -534,25 +534,54 @@ fn join(base: &Values, mine: &Values, theirs: &Values) -> Values {
 /// The state an update starts from: `values`, and where a field for
 /// characters has nobody yet, the names in `cast` with nothing filled in.
 ///
-/// A model that sees the names answers under them, and in the right place. A
-/// field with somebody in it stays as it is: whoever is missing there may
-/// have been taken out.
+/// A model that sees the names answers under them, and in the right place.
+/// Only for a tracker without a state: in one that has a state, whoever is
+/// missing may have been taken out.
 pub fn with_cast(fields: &[Field], values: &Values, cast: &[String]) -> Values {
     let mut names = Values::new();
     // A name that is empty or too long cannot be stored.
     for who in cast.iter().filter_map(|who| name(who).ok()) {
-        if names.len() < MAX_CHARACTERS && !has(&names, &who) {
+        if !has(&names, &who) {
             names.insert(who, Values::new().into());
         }
     }
     let mut out = values.clone();
-    if names.is_empty() {
+    if names.is_empty() || names.len() > MAX_CAST {
         return out;
     }
     for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
         out.entry(f.key()).or_insert_with(|| names.clone().into());
     }
     out
+}
+
+/// An update of a state that a person changed while it ran, without the
+/// names that were only filled in again and that the person had taken out:
+/// `was` has them and `mine` does not.
+pub fn without_taken_out(
+    fields: &[Field],
+    mut theirs: Values,
+    was: &Values,
+    mine: &Values,
+) -> Values {
+    for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
+        let key = f.key();
+        let listed = |set: &Values, who: &str| {
+            let set = set.get(&key).and_then(Value::as_object);
+            set.is_some_and(|set| has(set, who))
+        };
+        let Some(Value::Object(set)) = theirs.get_mut(&key) else {
+            continue;
+        };
+        set.retain(|who, v| {
+            let empty = v.as_object().is_some_and(Map::is_empty);
+            !(empty && listed(was, who) && !listed(mine, who))
+        });
+        if set.is_empty() {
+            theirs.shift_remove(&key);
+        }
+    }
+    theirs
 }
 
 /// Whether a set of characters has this one.
@@ -640,7 +669,10 @@ fn misplaced<'a>(t: &Asked<'a>, changes: &Values) -> Option<(&'a Field, Values)>
         .iter()
         .filter(|(who, v)| {
             let listed = there.is_some_and(|set| has(set, who));
-            field(t.fields, who, By::Name).is_none()
+            // Such as "Character": the field itself, not somebody new.
+            let field_name = singular(who) == singular(&set.name);
+            (listed || !field_name)
+                && field(t.fields, who, By::Name).is_none()
                 && match v {
                     Value::Object(o) => known(&set.fields, o, By::Name) || (listed && o.is_empty()),
                     Value::Null => listed,
@@ -652,6 +684,11 @@ fn misplaced<'a>(t: &Asked<'a>, changes: &Values) -> Option<(&'a Field, Values)>
     (!found.is_empty()).then_some((set, found))
 }
 
+fn singular(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    name.strip_suffix('s').map(str::to_string).unwrap_or(name)
+}
+
 /// The changes with every character under the field for characters.
 fn in_place(t: &Asked, mut changes: Values) -> Values {
     let Some((set, found)) = misplaced(t, &changes) else {
@@ -660,7 +697,20 @@ fn in_place(t: &Asked, mut changes: Values) -> Values {
     changes.retain(|k, _| !found.contains_key(k));
     let key = changes.keys().find(|k| same(k, &set.name)).cloned();
     match key.and_then(|k| changes.get_mut(&k)) {
-        Some(Value::Object(o)) => o.extend(found),
+        Some(Value::Object(o)) => {
+            for (who, v) in found {
+                let k = o.keys().find(|k| same(k, &who)).cloned();
+                match (k.and_then(|k| o.get_mut(&k)), v) {
+                    (Some(Value::Object(there)), Value::Object(more)) => there.extend(more),
+                    (Some(there), v) => *there = v,
+                    (None, v) => {
+                        o.insert(who, v);
+                    }
+                }
+            }
+        }
+        // It cannot be empty and have somebody in it.
+        Some(v @ Value::Null) => *v = found.into(),
         // Something else is wrong with it, which the caller will say.
         Some(_) => {}
         None => {

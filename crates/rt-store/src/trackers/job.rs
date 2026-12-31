@@ -77,7 +77,7 @@ pub struct Plan {
     pub read: String,
     pub trackers: Vec<Ask>,
     /// The characters in the chat and the user, by name. A tracker that keeps
-    /// something for each character starts with them.
+    /// something for each character and has no state yet starts with them.
     pub cast: Vec<String>,
     /// Trackers that are behind too, but have read up to another message.
     pub then: Vec<i64>,
@@ -95,10 +95,13 @@ pub fn asked<'a>(trackers: &'a [Ask], start: &'a [Values]) -> Vec<Asked<'a>> {
     trackers.iter().zip(start).map(one).collect()
 }
 
-/// Each tracker's state with the names in `cast` filled in, as the model
-/// sees it.
+/// Each tracker's state as the model sees it: one that has none yet starts
+/// with the names in `cast`.
 pub fn start(trackers: &[Ask], cast: &[String]) -> Vec<Values> {
-    let one = |a: &Ask| rules::with_cast(&a.fields, &a.values, cast);
+    let one = |a: &Ask| match a.base {
+        Some(_) => a.values.clone(),
+        None => rules::with_cast(&a.fields, &a.values, cast),
+    };
     trackers.iter().map(one).collect()
 }
 
@@ -366,6 +369,8 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 let mine = rules::fit(&tracker.fields, &now.values);
                 let before = rules::fit(&tracker.fields, &now.before);
                 let from = rules::fit(&tracker.fields, &ask.values);
+                let edited = row.edited.as_ref().unwrap_or(&row.value);
+                let theirs = rules::without_taken_out(&tracker.fields, theirs, &row.value, edited);
                 rules::merge(&from, &mine, &theirs).map(|all| {
                     // Without the person's changes, so they are still known
                     // as theirs when the message is read once more.

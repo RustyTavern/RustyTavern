@@ -1129,7 +1129,7 @@ fn a_name_taken_out_while_the_first_message_is_read_again_stays_out() {
         w.update(wears(json!("a red dress")));
         let job = w.queue(w.plan(None, true).unwrap());
         w.edit(t, json!({"3": {"You": null}}))?;
-        w.end(&job, &json!({}));
+        w.end(&job, &wears(json!("a red dress")));
         assert_eq!(w.values(t), json!({"3": {"Mira": {"1": "a red dress"}}}));
         Ok(())
     });
