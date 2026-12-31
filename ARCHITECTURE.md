@@ -143,7 +143,8 @@ config.toml
 - `message_parts` (message_id, swipe_index, idx, kind text|reasoning|tool_call|tool_result|image, content)
 - `message_vectors` (search_id, piece, model, start, end, last, vector): search by meaning, for users who turned it on. A text is split into pieces the model reads whole (at most 126 tokens, about 80 words), each with its own vector, because one vector for a long message misses its end. A message is as close as its closest piece. Piece -1 is the one vector a message had before it had pieces. It is still searched, does not count as indexed, and goes when the message is indexed again. The table is made from the text and can be dropped and built again
 - `generations` (id, chat_id or null, message_id, connection_id, kind, owner, label, position, priority, request JSON, status, output, timings, error, detail JSON, used_at). `kind` and `status` have no `CHECK`: a new kind of job is a change in the engine, not a table rebuild
-- `connections` (id, user_id, kind, base_url, detected capabilities, default prompt format)
+- `api_servers` (id, user_id, kind, base_url, facts JSON) and `api_server_keys` (server_id, key): what connections to one server share. `facts` is what the last check found that holds for every model there. A server goes when its last connection is deleted for good
+- `connections` (id, user_id, server_id, name, caps JSON, rev): a server and one of its models. `caps` is what holds for that model (name, context size, vision, tools). Settings, chats and replies point at these ids. They become the connection profiles of #1196
 - `tags`, `tag_aliases`, `tag_rules`, `entity_tags`, `tag_embeddings` (section 9)
 - `memory_books`, `memory_entries`, `memory_jobs` (section 7)
 - `settings` (scope, key, value JSON, rev)
@@ -456,6 +457,11 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Prompt format (chat messages vs. an instruct template) is chosen automatically from what the backend supports and what the model is, with a single override.
 - Samplers shown are only the ones that backend accepts.
 - Connection profiles can be assigned per character, group or chat (character locks), and per background task.
+
+**Connections and profiles (decided 2026-12-31, #1196).** A connection is the API: address, kind and key. A profile is a connection, a model, a preset and any reply settings of its own, and is what a chat picks. The storage has this split already (`api_servers` and `connections`, section 4); the Connections page still shows one list. A key is for the server, so changing it on one entry changes it for all entries of that server. Another address or API style is another server, and only the entry it was set on moves there.
+
+- When a profile and the preset it picks both set a value, the profile wins. A preset picked closer to the chat still wins over the profile.
+- A profile can turn a tool off, never on.
 
 First backends: **KoboldCpp and Ollama**, then OpenAI-compatible, Anthropic, Gemini, OpenRouter, llama.cpp server. Mistral, DeepSeek, xAI, Groq, vLLM and TabbyAPI go through the OpenAI-compatible clients with a rule set each (`rt-gen/src/service.rs`: accepted settings, where the thinking is); NovelAI and the AI Horde have their own clients. The Horde cannot stream, so its client polls and cancels the job there when the reply is stopped.
 

@@ -32,8 +32,21 @@ async function openConnections(page: Page) {
   await expect(row(page, 'Alpha')).toBeVisible();
 }
 
-const row = (page: Page, name: string) => page.locator('.cn li').filter({ hasText: name });
-const remove = (page: Page, name: string) => row(page, name).getByRole('button', { name: 'Remove', exact: true }).click();
+// By the name alone: a row also names the others on its server.
+const row = (page: Page, name: string) => page.locator('.cn li').filter({ has: page.locator('b', { hasText: name }) });
+// Not the Remove next to the key.
+const remove = (page: Page, name: string) => row(page, name).locator('.danger').click();
+
+test('a key set on one connection counts for the other on the same server', async ({ page }) => {
+  await openConnections(page);
+  await expect(row(page, 'Alpha')).toContainText('Same server as Beta.');
+  await expect(row(page, 'Beta')).toContainText('No API key');
+  await row(page, 'Alpha').getByRole('button', { name: 'Add key' }).click();
+  await page.getByLabel('New API key for Alpha').fill('sk-e2e');
+  await page.getByRole('button', { name: 'Save key' }).click();
+  await expect(row(page, 'Alpha')).toContainText('Key set');
+  await expect(row(page, 'Beta')).toContainText('Key set');
+});
 
 test('Remove takes a connection off the list, and the trash can restore it', async ({ page }) => {
   await openConnections(page);

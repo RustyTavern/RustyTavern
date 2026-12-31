@@ -65,14 +65,20 @@ async fn sender() -> Sender {
     h.store
         .write(Durability::Full, move |tx| {
             tx.execute(
-                "INSERT INTO connections (user_id, name, kind, base_url, caps, probed_at,
-                    created_at, updated_at)
-                 VALUES (?1, 'Mine', 'openai', 'http://10.0.0.1', '{}', 1, 1, 1)",
+                "INSERT INTO api_servers (user_id, kind, base_url, facts, created_at, updated_at)
+                 VALUES (?1, 'openai', 'http://10.0.0.1', '{}', 1, 1)",
                 params![me],
             )?;
+            let server = tx.last_insert_rowid();
             tx.execute(
-                "INSERT INTO connection_keys (connection_id, key, updated_at) VALUES (?1, ?2, 1)",
-                params![tx.last_insert_rowid(), KEY],
+                "INSERT INTO connections (user_id, server_id, name, caps, probed_at, created_at,
+                    updated_at)
+                 VALUES (?1, ?2, 'Mine', '{}', 1, 1, 1)",
+                params![me, server],
+            )?;
+            tx.execute(
+                "INSERT INTO api_server_keys (server_id, key, updated_at) VALUES (?1, ?2, 1)",
+                params![server, KEY],
             )?;
             Ok(())
         })
@@ -268,6 +274,7 @@ async fn as_a_file_without_keys_or_accounts() {
     assert_eq!(v["phase"], "done", "{v}");
     assert_eq!(v["report"]["characters"], 1);
     assert_eq!(count(&b, "connections").await, 0);
+    assert_eq!(count(&b, "api_servers").await, 0);
     assert_eq!(count(&b, "users").await, 1);
     // After a restart the job is gone, and a retry still gets the answer.
     let app = router(AppState::new(b.store.clone(), AuthMode::Local));

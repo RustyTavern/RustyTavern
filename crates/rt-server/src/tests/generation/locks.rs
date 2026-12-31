@@ -421,7 +421,8 @@ async fn an_unreachable_lock_fails_the_reply_with_its_name_and_the_default() {
     g.h.store
         .write(Durability::Full, move |tx| {
             tx.execute(
-                "UPDATE connections SET base_url = 'http://127.0.0.1:9/' WHERE id = ?1 AND user_id = ?2",
+                "UPDATE api_servers SET base_url = 'http://127.0.0.1:9/'
+                 WHERE id = (SELECT server_id FROM connections WHERE id = ?1) AND user_id = ?2",
                 [dead, uid],
             )?;
             Ok(())

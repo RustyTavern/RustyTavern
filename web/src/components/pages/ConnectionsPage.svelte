@@ -147,9 +147,14 @@
     await load();
   }
 
+  /** The names of the other connections to the same server: they use its address and key too. */
+  function sharing(c: Connection): string {
+    return list.filter((o) => o.server_id === c.server_id && o.id !== c.id).map((o) => o.name).join(', ');
+  }
+
   /** Saves a new key, or removes the stored one with ''. The server checks the connection with it first. */
   async function setKey(c: Connection, key: string) {
-    if (key === '' && !await askConfirm(t('settings.connections.removeKeyConfirm', { name: c.name }))) return;
+    if (key === '' && !await askConfirm(t('settings.connections.removeKeyConfirm', { name: [c.name, sharing(c)].filter(Boolean).join(', ') }))) return;
     const body: UpdateConnection = { op_id: newOpId(), base_rev: c.rev, api_key: key };
     try {
       await http.post(`/api/connections/${c.id}/update`, body);
@@ -262,6 +267,7 @@
               <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>{t('settings.connections.addKey')}</button>
             {/if}
           </div>
+          {#if sharing(c)}<div class="muted small">{t('settings.connections.sameServer', { names: sharing(c) })}</div>{/if}
         </div>
         <div class="row">
           {#if c.caps.models && c.caps.models.length > 12}

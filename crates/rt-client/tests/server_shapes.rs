@@ -437,6 +437,7 @@ fn connection_view_parses() {
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,
+        server_id: 1,
         name: "k".into(),
         kind: "koboldcpp".into(),
         base_url: "http://127.0.0.1:5001".into(),

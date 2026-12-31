@@ -399,7 +399,7 @@ async fn one_of_several_is_not_sent_to_a_service_that_wants_a_person() {
             let none = serde_json::Map::new();
             let jobs = rt_engine::grammar::queue_repairs(tx, me, chat, &[(m, rev), other], &none)?;
             // The connection is changed before the engine gets to them.
-            tx.execute("UPDATE connections SET kind = 'novelai'", [])?;
+            tx.execute("UPDATE api_servers SET kind = 'novelai'", [])?;
             Ok(jobs)
         })
         .await

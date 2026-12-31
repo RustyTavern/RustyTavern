@@ -1,20 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The Connections list (GEN-03). Probing happens in the server before a
-//! write; this module only stores what the probe found. Deleting goes
-//! through the trash.
+//! The Connections list (GEN-03). A connection is a server and one of its
+//! models; `api_servers` holds what connections to one server share: the
+//! address, the kind of API, the key and what the server can do (#1196).
+//! Probing happens in the server before a write; this module only stores what
+//! the probe found. Deleting goes through the trash.
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::sync;
 
+/// The parts of a probe that hold for the model alone. The rest holds for
+/// every connection to the server. Migration 0068 splits the same way.
+const MODEL_FACTS: &[&str] = &[
+    "model",
+    "context_length",
+    "max_context_length",
+    "vision",
+    "tools",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConnectionView {
     pub id: i64,
+    /// Connections with the same one share the address and the key.
+    pub server_id: i64,
     pub name: String,
     pub kind: String,
     pub base_url: String,
@@ -28,45 +42,57 @@ pub struct ConnectionView {
     pub has_key: bool,
 }
 
-const COLUMNS: &str = "id, name, kind, base_url, caps, probed_at, rev, created_at, updated_at,
-     EXISTS (SELECT 1 FROM connection_keys k WHERE k.connection_id = connections.id)";
+const SELECT: &str = "SELECT c.id, c.server_id, c.name, s.kind, s.base_url, c.caps, s.facts,
+        c.probed_at, c.rev, c.created_at, c.updated_at,
+        EXISTS (SELECT 1 FROM api_server_keys k WHERE k.server_id = s.id)
+     FROM connections c JOIN api_servers s ON s.id = c.server_id
+     WHERE c.user_id = ?1 AND c.deleted_at IS NULL";
+
+fn object(json: &str) -> Map<String, Value> {
+    serde_json::from_str(json).unwrap_or_default()
+}
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionView> {
-    let caps: String = r.get(4)?;
+    let mut caps = object(&r.get::<_, String>(5)?);
+    caps.extend(object(&r.get::<_, String>(6)?));
     Ok(ConnectionView {
         id: r.get(0)?,
-        name: r.get(1)?,
-        kind: r.get(2)?,
-        base_url: r.get(3)?,
-        caps: serde_json::from_str(&caps).unwrap_or(Value::Null),
-        probed_at: r.get(5)?,
-        rev: r.get(6)?,
-        created_at: r.get(7)?,
-        updated_at: r.get(8)?,
-        has_key: r.get(9)?,
+        server_id: r.get(1)?,
+        name: r.get(2)?,
+        kind: r.get(3)?,
+        base_url: r.get(4)?,
+        caps: Value::Object(caps),
+        probed_at: r.get(7)?,
+        rev: r.get(8)?,
+        created_at: r.get(9)?,
+        updated_at: r.get(10)?,
+        has_key: r.get(11)?,
     })
 }
 
+/// What a probe found, as the model's part and the server's part.
+fn split(caps: &Value) -> (Value, Value) {
+    let (model, server): (Map<_, _>, Map<_, _>) = caps
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|(k, _)| MODEL_FACTS.contains(&k.as_str()));
+    (model.into(), server.into())
+}
+
 pub fn list(conn: &Connection, user_id: i64) -> Result<Vec<ConnectionView>> {
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {COLUMNS} FROM connections WHERE user_id = ?1 AND deleted_at IS NULL
-         ORDER BY name COLLATE NOCASE, id"
-    ))?;
+    let mut stmt =
+        conn.prepare_cached(&format!("{SELECT} ORDER BY c.name COLLATE NOCASE, c.id"))?;
     let rows = stmt.query_map(params![user_id], row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn get(conn: &Connection, user_id: i64, id: i64) -> Result<ConnectionView> {
-    conn.query_row(
-        &format!(
-            "SELECT {COLUMNS} FROM connections
-             WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL"
-        ),
-        params![id, user_id],
-        row,
-    )
-    .optional()?
-    .ok_or_else(|| StoreError::NotFound(format!("Connection {id}")))
+    conn.prepare_cached(&format!("{SELECT} AND c.id = ?2"))?
+        .query_row(params![user_id, id], row)
+        .optional()?
+        .ok_or_else(|| StoreError::NotFound(format!("Connection {id}")))
 }
 
 fn check_name(name: &str) -> Result<&str> {
@@ -91,6 +117,127 @@ fn emit(conn: &Connection, user_id: i64, c: &ConnectionView, op: &str) -> Result
     Ok(())
 }
 
+/// Tells other apps that something the connections to a server share has
+/// changed. Those in the trash say so when they are restored.
+fn touch_others(conn: &Connection, user_id: i64, server_id: i64, but: i64) -> Result<()> {
+    let ids: Vec<i64> = conn
+        .prepare_cached(
+            "UPDATE connections SET rev = rev + 1, updated_at = ?4
+             WHERE server_id = ?1 AND user_id = ?2 AND id <> ?3 AND deleted_at IS NULL
+             RETURNING id",
+        )?
+        .query_map(params![server_id, user_id, but, now_secs()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        emit(conn, user_id, &get(conn, user_id, id)?, "changed")?;
+    }
+    Ok(())
+}
+
+/// What makes two connections use one server.
+struct Server<'a> {
+    kind: &'a str,
+    base_url: &'a str,
+    facts: &'a Value,
+    key: Option<&'a str>,
+}
+
+/// The user's server like `s`, added when there is none.
+fn server_for(conn: &Connection, user_id: i64, s: &Server<'_>) -> Result<i64> {
+    let service = s.facts.get("service").and_then(Value::as_str);
+    let known = conn
+        .query_row(
+            "SELECT s.id FROM api_servers s LEFT JOIN api_server_keys k ON k.server_id = s.id
+             WHERE s.user_id = ?1 AND s.kind = ?2 AND s.base_url = ?3
+               AND json_extract(s.facts, '$.service') IS ?4 AND k.key IS ?5
+             ORDER BY s.id LIMIT 1",
+            params![user_id, s.kind, s.base_url, service, s.key],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = known {
+        return Ok(id);
+    }
+    let now = now_secs();
+    conn.execute(
+        "INSERT INTO api_servers (user_id, kind, base_url, facts, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        params![user_id, s.kind, s.base_url, s.facts.to_string(), now],
+    )?;
+    let id = conn.last_insert_rowid();
+    if let Some(key) = s.key {
+        write_key(conn, id, Some(key))?;
+    }
+    Ok(id)
+}
+
+/// Saves what a probe found about the server. True when that is news.
+fn save_facts(conn: &Connection, server_id: i64, facts: &Value) -> Result<bool> {
+    let old: String = conn.query_row(
+        "SELECT facts FROM api_servers WHERE id = ?1",
+        params![server_id],
+        |r| r.get(0),
+    )?;
+    if Value::Object(object(&old)) == *facts {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE api_servers SET facts = ?2, updated_at = ?3 WHERE id = ?1",
+        params![server_id, facts.to_string(), now_secs()],
+    )?;
+    Ok(true)
+}
+
+/// Removes a server, and its key, once no connection uses it. One in the
+/// trash still does.
+pub(crate) fn drop_unused(conn: &Connection, server_id: i64) -> Result<()> {
+    let used: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM connections WHERE server_id = ?1)",
+        params![server_id],
+        |r| r.get(0),
+    )?;
+    if !used {
+        write_key(conn, server_id, None)?;
+        conn.execute("DELETE FROM api_servers WHERE id = ?1", params![server_id])?;
+    }
+    Ok(())
+}
+
+fn check_key(key: &str) -> Result<Option<&str>> {
+    let key = key.trim();
+    if key.len() > 4096 {
+        return Err(StoreError::Invalid(
+            "an API key can be at most 4,096 characters".into(),
+        ));
+    }
+    Ok(Some(key).filter(|k| !k.is_empty()))
+}
+
+fn read_key(conn: &Connection, server_id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT key FROM api_server_keys WHERE server_id = ?1",
+            params![server_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn write_key(conn: &Connection, server_id: i64, key: Option<&str>) -> Result<()> {
+    match key {
+        Some(key) => conn.execute(
+            "INSERT OR REPLACE INTO api_server_keys (server_id, key, updated_at)
+             VALUES (?1, ?2, ?3)",
+            params![server_id, key, now_secs()],
+        )?,
+        None => conn.execute(
+            "DELETE FROM api_server_keys WHERE server_id = ?1",
+            params![server_id],
+        )?,
+    };
+    Ok(())
+}
+
 pub struct NewConnection<'a> {
     pub name: &'a str,
     pub kind: &'a str,
@@ -99,99 +246,164 @@ pub struct NewConnection<'a> {
 }
 
 pub fn create(conn: &Connection, user_id: i64, c: &NewConnection<'_>) -> Result<ConnectionView> {
+    create_with_key(conn, user_id, c, None)
+}
+
+/// Adds a connection. It shares the server of one with the same address,
+/// kind, service and key.
+pub fn create_with_key(
+    conn: &Connection,
+    user_id: i64,
+    c: &NewConnection<'_>,
+    key: Option<&str>,
+) -> Result<ConnectionView> {
     let name = check_name(c.name)?;
+    let (model, facts) = split(c.caps);
+    let server = Server {
+        kind: c.kind,
+        base_url: c.base_url,
+        facts: &facts,
+        key: key.map(check_key).transpose()?.flatten(),
+    };
+    let server_id = server_for(conn, user_id, &server)?;
+    let news = save_facts(conn, server_id, &facts)?;
     let now = now_secs();
     conn.execute(
-        "INSERT INTO connections (user_id, name, kind, base_url, caps, probed_at, created_at,
-            updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
-        params![user_id, name, c.kind, c.base_url, c.caps.to_string(), now],
+        "INSERT INTO connections (user_id, server_id, name, caps, probed_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5)",
+        params![user_id, server_id, name, model.to_string(), now],
     )?;
     let view = get(conn, user_id, conn.last_insert_rowid())?;
     emit(conn, user_id, &view, "created")?;
+    if news {
+        touch_others(conn, user_id, server_id, view.id)?;
+    }
     Ok(view)
 }
 
-/// Changes a connection. `probe` carries a fresh `(kind, base_url, caps)`
-/// when the address changed or the user asked to probe again.
+/// What a probe found, and what it was sent to.
+pub struct Probe<'a> {
+    pub kind: &'a str,
+    pub base_url: &'a str,
+    pub caps: &'a Value,
+    /// The connection as it was when the probe started, when no revision
+    /// guards the change: an answer from an old address must not bring that
+    /// address back.
+    pub seen: Option<&'a ConnectionView>,
+}
+
+#[derive(Default)]
+pub struct Change<'a> {
+    pub base_rev: Option<i64>,
+    pub name: Option<&'a str>,
+    /// Set when the address, kind or model changed or the user asked to
+    /// probe again.
+    pub probe: Option<Probe<'a>>,
+    /// A new API key; an empty one removes it.
+    pub key: Option<&'a str>,
+}
+
+/// Changes a connection. A new key is for the server, so every connection to
+/// it uses it. Another address or kind is another server: only this
+/// connection moves there, because the models of the others may not be there.
 pub fn update(
     conn: &Connection,
     user_id: i64,
     id: i64,
-    base_rev: Option<i64>,
-    name: Option<&str>,
-    probe: Option<(&str, &str, &Value)>,
+    change: &Change<'_>,
 ) -> Result<ConnectionView> {
     let current = get(conn, user_id, id)?;
-    if let Some(base) = base_rev {
+    if let Some(base) = change.base_rev {
         sync::check_rev(&format!("Connection {id}"), base, current.rev, || {
             serde_json::to_value(&current).ok()
         })?;
     }
-    let name = name.map(check_name).transpose()?;
+    if let Some(seen) = change.probe.as_ref().and_then(|p| p.seen)
+        && (seen.kind != current.kind || seen.base_url != current.base_url)
+    {
+        return Err(StoreError::Invalid(
+            "the address of this connection changed while it was checked; check it again".into(),
+        ));
+    }
+    let name = change.name.map(check_name).transpose()?;
+    let new_key = change.key.map(check_key).transpose()?;
     let now = now_secs();
     conn.execute(
         "UPDATE connections SET name = coalesce(?2, name), rev = rev + 1, updated_at = ?3
          WHERE id = ?1",
         params![id, name, now],
     )?;
-    if let Some((kind, base_url, caps)) = probe {
+    let mut shared_news = false;
+    let mut moved = false;
+    if let Some(p) = &change.probe {
+        let (model, facts) = split(p.caps);
         conn.execute(
-            "UPDATE connections SET kind = ?2, base_url = ?3, caps = ?4, probed_at = ?5
-             WHERE id = ?1",
-            params![id, kind, base_url, caps.to_string(), now],
+            "UPDATE connections SET caps = ?2, probed_at = ?3 WHERE id = ?1",
+            params![id, model.to_string(), now],
         )?;
+        let mut server_id = current.server_id;
+        if p.kind != current.kind || p.base_url != current.base_url {
+            moved = true;
+            let kept = read_key(conn, current.server_id)?;
+            let server = Server {
+                kind: p.kind,
+                base_url: p.base_url,
+                facts: &facts,
+                key: new_key.unwrap_or(kept.as_deref()),
+            };
+            server_id = server_for(conn, user_id, &server)?;
+            conn.execute(
+                "UPDATE connections SET server_id = ?2 WHERE id = ?1",
+                params![id, server_id],
+            )?;
+            drop_unused(conn, current.server_id)?;
+        }
+        shared_news = save_facts(conn, server_id, &facts)?;
+    }
+    if let Some(key) = new_key.filter(|_| !moved) {
+        write_key(conn, current.server_id, key)?;
+        shared_news = true;
     }
     let view = get(conn, user_id, id)?;
     emit(conn, user_id, &view, "changed")?;
+    if shared_news {
+        touch_others(conn, user_id, view.server_id, id)?;
+    }
     Ok(view)
 }
 
 /// The connection's API key, for calling the backend only.
 pub fn key(conn: &Connection, user_id: i64, id: i64) -> Result<Option<String>> {
-    get(conn, user_id, id)?;
-    Ok(conn
-        .query_row(
-            "SELECT key FROM connection_keys WHERE connection_id = ?1",
-            params![id],
-            |r| r.get(0),
-        )
-        .optional()?)
+    read_key(conn, get(conn, user_id, id)?.server_id)
 }
 
-/// Stores or (with an empty key) removes the connection's API key. Bumps
-/// the connection's revision so other apps see `has_key` change.
-pub fn set_key(conn: &Connection, user_id: i64, id: i64, key: &str) -> Result<ConnectionView> {
-    get(conn, user_id, id)?;
-    let key = key.trim();
-    if key.is_empty() {
-        conn.execute(
-            "DELETE FROM connection_keys WHERE connection_id = ?1",
-            params![id],
-        )?;
-    } else {
-        if key.len() > 4096 {
-            return Err(StoreError::Invalid(
-                "an API key can be at most 4,096 characters".into(),
-            ));
-        }
-        conn.execute(
-            "INSERT OR REPLACE INTO connection_keys (connection_id, key, updated_at) VALUES (?1, ?2, ?3)",
-            params![id, key, now_secs()],
-        )?;
+/// Takes the key from a connection that is being deleted forever, also when
+/// its row has to stay for the replies it wrote. Others on the server keep
+/// theirs. Returns its server, which no other connection uses now.
+pub(crate) fn detach(conn: &Connection, id: i64) -> Result<i64> {
+    let old: i64 = conn.query_row(
+        "SELECT server_id FROM connections WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    let shared: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM connections WHERE server_id = ?1 AND id <> ?2)",
+        params![old, id],
+        |r| r.get(0),
+    )?;
+    if !shared {
+        write_key(conn, old, None)?;
+        return Ok(old);
     }
     conn.execute(
-        "UPDATE connections SET rev = rev + 1, updated_at = ?2 WHERE id = ?1",
-        params![id, now_secs()],
+        "INSERT INTO api_servers (user_id, kind, base_url, facts, created_at, updated_at)
+         SELECT user_id, kind, base_url, facts, created_at, ?2 FROM api_servers WHERE id = ?1",
+        params![old, now_secs()],
     )?;
-    let view = get(conn, user_id, id)?;
-    sync::emit(
-        conn,
-        user_id,
-        "connection",
-        &format!("connection/{id}"),
-        Some(view.rev),
-        &json!({ "op": "updated", "connection": view }),
+    let own = conn.last_insert_rowid();
+    conn.execute(
+        "UPDATE connections SET server_id = ?2 WHERE id = ?1",
+        params![id, own],
     )?;
-    Ok(view)
+    Ok(own)
 }

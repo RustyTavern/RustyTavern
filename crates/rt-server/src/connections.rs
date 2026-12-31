@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use rt_gen::{BackendError, Caps, Kind, Service, Target};
-use rt_store::connections::{self as store, ConnectionView, NewConnection};
+use rt_store::connections::{self as store, Change, ConnectionView, NewConnection, Probe};
 use rt_store::users::User;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -236,7 +236,7 @@ pub async fn create(
         b.op_id,
         "connections/new".into(),
         move |tx| {
-            let mut view = store::create(
+            let view = store::create_with_key(
                 tx,
                 uid,
                 &NewConnection {
@@ -245,10 +245,8 @@ pub async fn create(
                     base_url: &p.base_url,
                     caps: &caps,
                 },
+                key.as_deref(),
             )?;
-            if let Some(k) = &key {
-                view = store::set_key(tx, uid, view.id, k)?;
-            }
             let rev = view.rev;
             Ok((view, Some(rev)))
         },
@@ -318,6 +316,7 @@ pub async fn update(
         Some(b.base_rev),
         b.name,
         probed,
+        None,
         b.api_key,
     )
     .await
@@ -365,6 +364,7 @@ pub async fn refresh(
         None,
         None,
         Some(probed),
+        Some(current),
         None,
     )
     .await
@@ -380,6 +380,7 @@ async fn save(
     base_rev: Option<i64>,
     name: Option<String>,
     probed: Option<Probed>,
+    seen: Option<ConnectionView>,
     api_key: Option<String>,
 ) -> ApiResult<Json<Value>> {
     let probe = match probed {
@@ -398,17 +399,18 @@ async fn save(
         op_id,
         format!("connection/{id}"),
         move |tx| {
-            let mut view = store::update(
-                tx,
-                uid,
-                id,
+            let change = Change {
                 base_rev,
-                name.as_deref(),
-                probe.as_ref().map(|(k, u, c)| (k.as_str(), u.as_str(), c)),
-            )?;
-            if let Some(k) = &api_key {
-                view = store::set_key(tx, uid, id, k)?;
-            }
+                name: name.as_deref(),
+                probe: probe.as_ref().map(|(kind, base_url, caps)| Probe {
+                    kind,
+                    base_url,
+                    caps,
+                    seen: seen.as_ref(),
+                }),
+                key: api_key.as_deref(),
+            };
+            let view = store::update(tx, uid, id, &change)?;
             let rev = view.rev;
             Ok((view, Some(rev)))
         },

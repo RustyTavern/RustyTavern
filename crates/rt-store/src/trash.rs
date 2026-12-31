@@ -337,14 +337,12 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             kind.label()
         )));
     }
-    if kind == Kind::Connection {
-        // Before the check below: deleting a connection forever must drop
-        // its key even when the record itself has to stay.
-        conn.execute(
-            "DELETE FROM connection_keys WHERE connection_id = ?1",
-            params![id],
-        )?;
-    }
+    // Before the check below: deleting a connection forever must drop its key
+    // even when the record itself has to stay.
+    let server = match kind {
+        Kind::Connection => Some(crate::connections::detach(conn, id)?),
+        _ => None,
+    };
     if in_use(conn, kind, id)? {
         return Ok(false);
     }
@@ -488,6 +486,9 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         &format!("DELETE FROM {} WHERE id = ?1", kind.table()),
         params![id],
     )?;
+    if let Some(server) = server {
+        crate::connections::drop_unused(conn, server)?;
+    }
     sync::emit(
         conn,
         user_id,

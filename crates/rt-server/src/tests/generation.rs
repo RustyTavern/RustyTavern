@@ -428,7 +428,7 @@ async fn a_dead_backend_ends_the_job_with_a_clear_error() {
     g.h.store
         .write(Durability::Full, move |tx| {
             tx.execute(
-                "UPDATE connections SET base_url = 'http://127.0.0.1:9/' WHERE user_id = ?1",
+                "UPDATE api_servers SET base_url = 'http://127.0.0.1:9/' WHERE user_id = ?1",
                 [uid],
             )?;
             Ok(())
