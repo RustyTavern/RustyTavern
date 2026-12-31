@@ -402,6 +402,11 @@ pub struct PromptPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_calls: Option<Vec<FirstCall>>,
+    /// Why this prompt is not sent: it has no room for the newest message.
+    /// Only in a preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub does_not_fit: Option<String>,
 }
 
 /// An earlier message in the prompt as an excerpt.

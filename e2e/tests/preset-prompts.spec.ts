@@ -133,3 +133,39 @@ test('it can be the active preset for every chat', { tag: '@phone' }, async ({ p
   await field.press('Tab');
   await expect.poll(async () => (await file()).temperature).toBe(0.42);
 });
+
+test('a preset that leaves no room still shows in the inspector', { tag: '@phone' }, async ({ page }) => {
+  const [main, ...others] = haiku.prompts;
+  const huge = { ...haiku, prompts: [{ ...main, content: 'HUGE entry. '.repeat(2500) }, ...others] };
+  await openSettings(page, 'Presets');
+  await page.getByTestId('preset-file').setInputFiles({ name: 'Huge.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(huge)) });
+  await expect(page.getByRole('heading', { name: /^Huge/ })).toBeVisible();
+
+  await page.goto(env.server.url);
+  // A phone opens the settings tab again instead of the list.
+  if (test.info().project.name === 'phone') await page.getByRole('button', { name: 'Chats', exact: true }).click();
+  await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
+  await page.getByTestId('chat-connection').click();
+  const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
+  await choose(dialog.getByRole('combobox', { name: 'Preset for This chat' }), 'Huge');
+  await expect(dialog.getByTestId('chat-connection-now')).toContainText('Preset: Huge (set on this chat).');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+
+  const before = model.requests.length;
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: /See and edit the prompt/ }).click();
+  const inspector = page.getByRole('dialog');
+  await expect(inspector.getByRole('alert')).toContainText('do not fit in the context');
+  const part = inspector.locator('details').filter({ has: page.getByText('preset: Main', { exact: true }) });
+  await part.locator('summary').click();
+  await expect(part.locator('pre').last()).toContainText('HUGE entry.');
+  await expect(inspector.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  expect(model.requests.length).toBe(before);
+
+  // An edited prompt is sent as written, so it can be made to fit here.
+  await inspector.getByRole('tab', { name: 'Edit' }).click();
+  await inspector.getByRole('textbox', { name: 'Prompt text' }).fill('SHORT prompt.');
+  await expect(inspector.getByRole('alert')).toHaveCount(0);
+  await inspector.getByRole('button', { name: 'Send edited prompt' }).click();
+  await expect.poll(() => model.requests.at(-1).prompt).toBe('SHORT prompt.');
+});

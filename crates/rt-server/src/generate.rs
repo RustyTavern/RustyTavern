@@ -161,6 +161,10 @@ pub struct Preview {
     /// when the reply starts, so their results are not in `body` yet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub first_calls: Vec<rt_engine::prompt::FirstCall>,
+    /// Why this prompt is not sent: it has no room for the newest message.
+    /// Only in a preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub does_not_fit: Option<String>,
 }
 
 impl Preview {
@@ -191,6 +195,7 @@ impl Preview {
             memories_left_out: sent.memories_left_out,
             recalled: sent.recalled,
             first_calls: Vec::new(),
+            does_not_fit: None,
         })
     }
 }
@@ -198,6 +203,8 @@ impl Preview {
 /// `POST /api/chats/{id}/prompt`: the exact request a reply would send,
 /// labeled by where each part came from, without queuing anything (PRM-05),
 /// and compared with the last request the chat sent (PRM-15).
+/// A prompt with no room for the newest message is shown too, with the
+/// reason a reply would fail (#862).
 /// To send an edited version, pass it as `prompt` to `generate`.
 pub async fn preview(
     State(state): State<AppState>,
@@ -276,7 +283,7 @@ pub async fn preview(
             })
         })
         .await?;
-    let job = crate::engine::of(&state).prepare(&g).await?;
+    let (job, refusal) = crate::engine::of(&state).preview(&g).await?;
     let exact_tokens = if b.exact {
         match state.tokens.exact(g.connection_id, &job.request.prompt) {
             Some(n) => Some(n),
@@ -299,6 +306,7 @@ pub async fn preview(
         .await?;
     let mut preview = Preview::new(job.sent(g.connection_id), exact_tokens, previous.as_ref())?;
     preview.first_calls = job.first_calls();
+    preview.does_not_fit = refusal.map(|e| e.message());
     Ok(Json(preview))
 }
 

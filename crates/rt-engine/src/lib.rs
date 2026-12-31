@@ -99,8 +99,9 @@ impl Engine {
         }
     }
 
-    /// Everything a reply would send, without queuing or storing it.
-    pub async fn prepare(&self, g: &GenView) -> Result<prompt::Job> {
-        prompt::prepare(self, g).await
+    /// Everything a reply would send, without queuing or storing it, and
+    /// why it would be refused instead when the prompt does not fit.
+    pub async fn preview(&self, g: &GenView) -> Result<(prompt::Job, Option<JobError>)> {
+        prompt::preview(self, g).await
     }
 }
