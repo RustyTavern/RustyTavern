@@ -255,7 +255,7 @@ pub async fn index_once(state: &AppState, max: usize) -> usize {
                     let pieces = m.split(&t.text);
                     (t, pieces)
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<Split>>()
         });
         let Ok(todo) = split.await else { break };
         // Every piece that is left, as places in `todo` and in its pieces.
@@ -281,11 +281,14 @@ pub async fn index_once(state: &AppState, max: usize) -> usize {
     done
 }
 
+/// A text to index and its pieces.
+type Split = (rt_store::search::Unembedded, Vec<Range<usize>>);
+
 /// Embeds and saves some pieces of `todo`; `false` when that failed.
 async fn index_batch(
     state: &AppState,
     model: &Arc<dyn crate::embed::Model>,
-    todo: &Arc<Vec<(rt_store::search::Unembedded, Vec<Range<usize>>)>>,
+    todo: &Arc<Vec<Split>>,
     batch: &[(usize, usize)],
 ) -> bool {
     let (m, texts, places) = (model.clone(), todo.clone(), batch.to_vec());
