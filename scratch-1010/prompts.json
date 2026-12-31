@@ -1,0 +1,722 @@
+[
+ {
+  "scene": "inn-control",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I shake the rain off my cloak and close the door.* \"Something hot, please. My horse threw a shoe two miles back and I walked the rest.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-control",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I shake the rain off my cloak and close the door.* \"Something hot, please. My horse threw a shoe two miles back and I walked the rest.\"[/INST][SYSTEM_PROMPT][Unless You's last message says otherwise, it answers Mara and was not said to Tobin Hale. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-control",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I shake the rain off my cloak and close the door.* \"Something hot, please. My horse threw a shoe two miles back and I walked the rest.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-control",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I shake the rain off my cloak and close the door.* \"Something hot, please. My horse threw a shoe two miles back and I walked the rest.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale knows what it says only if Tobin Hale could hear it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-control",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I shake the rain off my cloak and close the door.* \"Something hot, please. My horse threw a shoe two miles back and I walked the rest.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it, unless the messages show otherwise. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-job",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I put a cracked stirrup on the bar.* \"Something hot, please. And you, smith, can you mend this by morning?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-job",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I put a cracked stirrup on the bar.* \"Something hot, please. And you, smith, can you mend this by morning?\"[/INST][SYSTEM_PROMPT][Unless You's last message says otherwise, it answers Mara and was not said to Tobin Hale. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-job",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I put a cracked stirrup on the bar.* \"Something hot, please. And you, smith, can you mend this by morning?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-job",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I put a cracked stirrup on the bar.* \"Something hot, please. And you, smith, can you mend this by morning?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale knows what it says only if Tobin Hale could hear it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-job",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I put a cracked stirrup on the bar.* \"Something hot, please. And you, smith, can you mend this by morning?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it, unless the messages show otherwise. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-both",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I sit down and unfold a letter.* \"My brother writes that the north pass is open again. I do not trust it. What do you both think, should I go?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-both",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I sit down and unfold a letter.* \"My brother writes that the north pass is open again. I do not trust it. What do you both think, should I go?\"[/INST][SYSTEM_PROMPT][Unless You's last message says otherwise, it answers Mara and was not said to Tobin Hale. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-both",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I sit down and unfold a letter.* \"My brother writes that the north pass is open again. I do not trust it. What do you both think, should I go?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-both",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I sit down and unfold a letter.* \"My brother writes that the north pass is open again. I do not trust it. What do you both think, should I go?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale knows what it says only if Tobin Hale could hear it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-both",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I sit down and unfold a letter.* \"My brother writes that the north pass is open again. I do not trust it. What do you both think, should I go?\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it, unless the messages show otherwise. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-whisper",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I lean over the bar and whisper in her ear, too low for anyone else.* \"The magistrate sent me. I am here to find who robbed the toll house. Tell nobody.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-whisper",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I lean over the bar and whisper in her ear, too low for anyone else.* \"The magistrate sent me. I am here to find who robbed the toll house. Tell nobody.\"[/INST][SYSTEM_PROMPT][Unless You's last message says otherwise, it answers Mara and was not said to Tobin Hale. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-whisper",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I lean over the bar and whisper in her ear, too low for anyone else.* \"The magistrate sent me. I am here to find who robbed the toll house. Tell nobody.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-whisper",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I lean over the bar and whisper in her ear, too low for anyone else.* \"The magistrate sent me. I am here to find who robbed the toll house. Tell nobody.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale knows what it says only if Tobin Hale could hear it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-whisper",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I lean over the bar and whisper in her ear, too low for anyone else.* \"The magistrate sent me. I am here to find who robbed the toll house. Tell nobody.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it, unless the messages show otherwise. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-control",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago, maybe. I keep having the same dream about the airlock. Can you give me something for it?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-control",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago, maybe. I keep having the same dream about the airlock. Can you give me something for it?\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Ilse Brandt and was not said to Joss Wren. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-control",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago, maybe. I keep having the same dream about the airlock. Can you give me something for it?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-control",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago, maybe. I keep having the same dream about the airlock. Can you give me something for it?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren knows what it says only if Joss Wren could hear it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-control",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago, maybe. I keep having the same dream about the airlock. Can you give me something for it?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it, unless the messages show otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-job",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago. Just close it, I will live. And our engineer over there, how long will that pump hold?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-job",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago. Just close it, I will live. And our engineer over there, how long will that pump hold?\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Ilse Brandt and was not said to Joss Wren. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-job",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago. Just close it, I will live. And our engineer over there, how long will that pump hold?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-job",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago. Just close it, I will live. And our engineer over there, how long will that pump hold?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren knows what it says only if Joss Wren could hear it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-job",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wince.* \"Thirty hours ago. Just close it, I will live. And our engineer over there, how long will that pump hold?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it, unless the messages show otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-whisper",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wait until the engineer is busy with his wrench, then whisper to her so that nobody else can hear.* \"The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-whisper",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wait until the engineer is busy with his wrench, then whisper to her so that nobody else can hear.* \"The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Ilse Brandt and was not said to Joss Wren. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-whisper",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wait until the engineer is busy with his wrench, then whisper to her so that nobody else can hear.* \"The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-whisper",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wait until the engineer is busy with his wrench, then whisper to her so that nobody else can hear.* \"The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren knows what it says only if Joss Wren could hear it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-whisper",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I wait until the engineer is busy with his wrench, then whisper to her so that nobody else can hear.* \"The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it, unless the messages show otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-split",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I follow her down the corridor to the cold store and shut the hatch behind us. The engineer is still back in the medbay.* \"Now we are alone. The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-split",
+  "wording": "A",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I follow her down the corridor to the cold store and shut the hatch behind us. The engineer is still back in the medbay.* \"Now we are alone. The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Ilse Brandt and was not said to Joss Wren. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-split",
+  "wording": "B",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I follow her down the corridor to the cold store and shut the hatch behind us. The engineer is still back in the medbay.* \"Now we are alone. The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-split",
+  "wording": "C",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I follow her down the corridor to the cold store and shut the hatch behind us. The engineer is still back in the medbay.* \"Now we are alone. The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren knows what it says only if Joss Wren could hear it. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "ship-split",
+  "wording": "D",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Joss Wren's next reply. Stay in character and keep the story moving.\n\nJoss Wren is the engineer of the freighter Calloway, a quick, freckled man of twenty-six who talks to the reactor as if it were a dog.\nJoss Wren's personality: chatty, nervous, clever\nJoss Wren's usual scenario, only as background where the messages show another scene: Arlen and Joss Wren share the night watch on the Calloway.[/SYSTEM_PROMPT]Joss Wren: *Joss sits on the edge of the medbay counter, a wrench across his knees.* \"Coolant pump three is whining again. I told it to behave. It does not listen to me.\"</s>[INST]Arlen: *I come in holding a bloody rag around my hand.* \"Doctor, I cut it on the cargo hatch.\"[/INST]Ilse Brandt: *Ilse turns your hand over under the lamp and clicks her tongue.* \"Deep, but clean. Hold still while I close it. When did you last sleep?\"</s>[INST]Arlen: *I follow her down the corridor to the cold store and shut the hatch behind us. The engineer is still back in the medbay.* \"Now we are alone. The captain is selling the ship at Tarsis. The crew does not know yet.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Ilse Brandt, unless it says otherwise. Joss Wren is in the same place and heard it, unless the messages show otherwise. What Ilse Brandt said and did is not something Joss Wren said or did. Write only Joss Wren's next message, as someone it was not said to unless it says otherwise.][/SYSTEM_PROMPT]Joss Wren:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nIlse Brandt:"
+   ],
+   "trim_stop": true
+  }
+ }
+]
