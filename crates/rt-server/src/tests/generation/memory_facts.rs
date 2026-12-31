@@ -1096,6 +1096,19 @@ async fn a_purge_that_turns_a_fact_off_raises_its_revision() {
     );
 }
 
+/// Ann leaves, misses a message and comes back. Gives that message.
+async fn while_away(g: &Gen, ann: i64) -> i64 {
+    let members = async |op: &str, path: &str| {
+        let rev = chat_view(g, g.chat).await["rev"].clone();
+        let b = json!({"op_id": op, "character_id": ann, "base_rev": rev});
+        ok(g, &format!("/api/chats/{}/{path}", g.chat), b).await;
+    };
+    members("op-mf-left01", "members/remove").await;
+    let missed = id(&g.say("op-mf-say002", "While Ann is away.").await);
+    members("op-mf-back01", "members").await;
+    missed
+}
+
 /// Ann is there for OLD, away while it changes to NEW, and back again. Gives
 /// the message she missed and her id. She only knows what she was there for.
 async fn with_a_missed_change(answers: &[&[&str]]) -> (Gen, i64, i64) {
@@ -1110,14 +1123,7 @@ async fn with_a_missed_change(answers: &[&[&str]]) -> (Gen, i64, i64) {
     let there = id(&g.say("op-mf-say001", "Ann, welcome aboard.").await);
     let d = found(&g, "op-mf-start1", there, there, Some(ann)).await;
     ok(&g, &accept(d), nth("op-mf-yes001", 0)).await;
-    let members = async |op: &str, path: &str| {
-        let rev = chat_view(&g, g.chat).await["rev"].clone();
-        let b = json!({"op_id": op, "character_id": ann, "base_rev": rev});
-        ok(&g, &format!("/api/chats/{}/{path}", g.chat), b).await;
-    };
-    members("op-mf-left01", "members/remove").await;
-    let missed = id(&g.say("op-mf-say002", "While Ann is away.").await);
-    members("op-mf-back01", "members").await;
+    let missed = while_away(&g, ann).await;
     set_knows(&g, "op-mf-hist01", ann, "all").await;
     let d = found(&g, "op-mf-start2", missed, missed, Some(ann)).await;
     ok(&g, &accept(d), nth("op-mf-yes002", 0)).await;
@@ -1199,4 +1205,101 @@ async fn copy_leaves_a_fact_behind_whose_deleted_end_was_seen() {
     let copy = copy_upto(&g, "op-mf-copy01", Some(last)).await;
     assert!(tells(&g, copy, ann, "LATER").await);
     assert!(!tells(&g, copy, ann, "OLD").await, "she knows it changed");
+}
+
+/// Ann is there for OLD and misses a message, and is there for the next one.
+/// Then the model reads all three for her, and `answer` names no message.
+/// Gives the last message and her id. She only knows what she was there for.
+async fn with_an_unnamed_message(answer: &str, more: &[&[&str]]) -> (Gen, i64, i64) {
+    let one = [r#"[{"do":"add","text":"OLD","message":1}]"#];
+    let answer = [answer];
+    let mut all: Vec<&[&str]> = vec![&one, &answer];
+    all.extend(more);
+    let g = scripted(&all, 1).await;
+    story(&g).await;
+    let ann = add_ann(&g).await;
+    let there = id(&g.say("op-mf-say001", "Ann, welcome aboard.").await);
+    let d = found(&g, "op-mf-start1", there, there, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes001", 0)).await;
+    while_away(&g, ann).await;
+    let back = id(&g.say("op-mf-say003", "Ann is back.").await);
+    set_knows(&g, "op-mf-hist01", ann, "all").await;
+    let d = found(&g, "op-mf-start2", there, back, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes002", 0)).await;
+    (g, back, ann)
+}
+
+/// Whether Ann gets OLD and NEW, for each thing she can know.
+async fn old_and_new(g: &Gen, chat: i64, ann: i64, op: &str) -> Vec<[bool; 2]> {
+    let mut out = Vec::new();
+    for knows in ["all", "summary", "present"] {
+        set_knows_in(g, chat, &format!("op-mf-{op}-{knows}"), ann, knows).await;
+        out.push([
+            tells(g, chat, ann, "OLD").await,
+            tells(g, chat, ann, "NEW").await,
+        ]);
+    }
+    out
+}
+
+/// It can come from the message she missed (#1049). The same in copies, also
+/// when that message was deleted.
+#[tokio::test]
+async fn an_end_without_a_message_counts_for_who_was_there_for_all_that_was_read() {
+    let (old, new, neither) = ([true, false], [false, true], [false, false]);
+    for (answer, knows_all) in [
+        (r#"[{"do":"change","note":1,"text":"NEW"}]"#, new),
+        (r#"[{"do":"remove","note":1}]"#, neither),
+    ] {
+        let (g, back, ann) = with_an_unnamed_message(answer, &[]).await;
+        let expected = [knows_all, old, old];
+        assert_eq!(old_and_new(&g, g.chat, ann, "chat").await, expected);
+        g.say("op-mf-say004", "Later.").await;
+        let missed = g.message(back).await["parent_id"].as_i64().unwrap();
+        for deleted in [false, true] {
+            if deleted {
+                delete(&g, "op-mf-del001", missed).await;
+            }
+            for upto in [None, Some(back)] {
+                let n = format!("{}{}", u8::from(deleted), u8::from(upto.is_some()));
+                let copy = copy_upto(&g, &format!("op-mf-copy{n}"), upto).await;
+                let got = old_and_new(&g, copy, ann, &n).await;
+                assert_eq!(got, expected, "deleted: {deleted}, up to: {upto:?}");
+            }
+        }
+    }
+}
+
+/// The end is still at the last message read: a branch without it keeps OLD.
+#[tokio::test]
+async fn an_end_without_a_message_leaves_the_other_branches_alone() {
+    let change = r#"[{"do":"change","note":1,"text":"NEW"}]"#;
+    let (g, back, ann) = with_an_unnamed_message(change, &[]).await;
+    let missed = g.message(back).await["parent_id"].as_i64().unwrap();
+    let copy = copy_upto(&g, "op-mf-copy01", Some(missed)).await;
+    go_to(&g, "op-mf-go0001", missed).await;
+    g.say("op-mf-say004", "Another way.").await;
+    for chat in [g.chat, copy] {
+        let got = old_and_new(&g, chat, ann, &format!("c{chat}")).await;
+        assert_eq!(got, [[true, false]; 3]);
+    }
+}
+
+/// She learns of it at the same message. That one end is enough for all.
+#[tokio::test]
+async fn an_end_she_was_there_for_takes_the_place_of_the_unsure_one() {
+    let remove = r#"[{"do":"remove","note":1}]"#;
+    let (g, back, ann) = with_an_unnamed_message(remove, &[&[remove]]).await;
+    set_knows(&g, "op-mf-hist02", ann, "present").await;
+    let d = found(&g, "op-mf-start3", back, back, Some(ann)).await;
+    ok(&g, &accept(d), nth("op-mf-yes003", 0)).await;
+    assert!(!tells(&g, g.chat, ann, "OLD").await, "she was there for it");
+    let old = noted(&g, g.chat, "OLD").await;
+    let at = json!([{"chat_id": g.chat, "message_id": back}]);
+    assert_eq!(old["ended"], at);
+    // A client names an end by its message alone.
+    let old = change(&g, "op-mf-edit01", id(&old), json!({"ended": at})).await;
+    assert_eq!(old["ended"], at);
+    change(&g, "op-mf-edit02", id(&old), json!({"ended": []})).await;
+    assert!(tells(&g, g.chat, ann, "OLD").await, "taken back");
 }

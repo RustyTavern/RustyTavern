@@ -19,7 +19,7 @@ use rt_core::settings::Scope;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::books::{self, MemoryBook};
-use super::entries::{self, Changed, Memory, MemoryKind, MessageRef, Mode, NewMemory, Place};
+use super::entries::{self, Changed, End, Memory, MemoryKind, Mode, NewMemory, Place};
 use super::{Range, Source, Told, up};
 use crate::error::{Result, StoreError};
 use crate::generations::HistoryTurn;
@@ -201,7 +201,8 @@ pub(super) fn may_move_to(conn: &Connection, book_id: i64, scope: Scope) -> Resu
 ///
 /// When its character only knows what they were there for (`limited`), an end
 /// in this chat that they missed is no end to them: they never learned of it,
-/// and do not get what took its place either.
+/// and do not get what took its place either. When nobody knows which of the
+/// messages read ended it (`End::read`), one they missed may be the one.
 pub(super) fn holds(
     conn: &Connection,
     m: &Memory,
@@ -216,12 +217,21 @@ pub(super) fn holds(
     if m.ended.iter().any(|e| e.chat_id != chat_id) {
         return Ok(false);
     }
-    let mut ends: Vec<i64> = m.ended.iter().map(|e| e.message_id).collect();
-    ends.retain(|id| path.contains(id));
-    match m.character_id {
-        Some(who) if limited => Ok(crate::presence::seen_by(conn, who, &ends)?.is_empty()),
-        _ => Ok(ends.is_empty()),
+    let mut ends = m.ended.iter().filter(|e| path.contains(&e.message_id));
+    let Some(who) = m.character_id.filter(|_| limited) else {
+        return Ok(ends.next().is_none());
+    };
+    for e in ends {
+        let mut from = e.read.clone();
+        from.push(e.message_id);
+        // As for what took its place, only messages on the branch count.
+        from.retain(|id| path.contains(id));
+        let seen = crate::presence::seen_by(conn, who, &from)?;
+        if from.iter().all(|id| seen.contains(id)) {
+            return Ok(false);
+        }
     }
+    Ok(true)
 }
 
 /// An item that a job may read.
@@ -367,19 +377,25 @@ pub fn as_read(conn: &Connection, user_id: i64, chat_id: i64, id: i64, rev: i64)
     }
 }
 
+/// Adds an end, unless the item has one at that message that counts for
+/// everybody this one does. It takes the place of those it makes needless.
+fn add_end(ended: &mut Vec<End>, new: End) {
+    let within =
+        |a: &End, b: &End| a.place() == b.place() && a.read.iter().all(|id| b.read.contains(id));
+    if !ended.iter().any(|e| within(e, &new)) {
+        ended.retain(|e| !within(&new, e));
+        ended.push(new);
+    }
+}
+
 /// Ends an item at a message: it no longer counts on a branch with it. On the
 /// others nothing happened, so there it stays.
-pub fn end(
-    conn: &Connection,
-    user_id: i64,
-    (id, rev): (i64, i64),
-    at: MessageRef,
-) -> Result<Memory> {
+pub fn end(conn: &Connection, user_id: i64, (id, rev): (i64, i64), at: End) -> Result<Memory> {
     let mut m = as_read(conn, user_id, at.chat_id, id, rev)?;
     if !m.kind.is_item() {
         return invalid("this memory is not a fact or relationship");
     }
-    m.ended.push(at);
+    add_end(&mut m.ended, at);
     let changed = Changed {
         text: false,
         checked: false,
@@ -394,15 +410,13 @@ pub(crate) fn add_ends(
     conn: &Connection,
     user_id: i64,
     mut m: Memory,
-    ends: &[MessageRef],
+    ends: Vec<End>,
 ) -> Result<Option<i64>> {
-    let before = m.ended.len();
+    let before = m.ended.clone();
     for end in ends {
-        if !m.ended.contains(end) {
-            m.ended.push(*end);
-        }
+        add_end(&mut m.ended, end);
     }
-    if m.ended.len() == before {
+    if m.ended == before {
         return Ok(None);
     }
     let changed = Changed {
@@ -432,7 +446,7 @@ pub fn replace(
     conn: &Connection,
     user_id: i64,
     id_rev: (i64, i64),
-    at: MessageRef,
+    at: End,
     r: Rewrite,
 ) -> Result<Memory> {
     let old = end(conn, user_id, id_rev, at)?;

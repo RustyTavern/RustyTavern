@@ -1458,7 +1458,7 @@ async fn an_item_goes_along_with_its_character_and_messages() {
                 chat_id: chat,
                 message_id: last,
             };
-            memory::item::end(c, u, (m.id, m.rev), at)?;
+            memory::item::end(c, u, (m.id, m.rev), at.into())?;
             c.execute(
                 "UPDATE messages SET status = 'streaming' WHERE id = ?1",
                 params![last],
@@ -1507,7 +1507,7 @@ async fn an_item_goes_along_with_its_character_and_messages() {
             |r| r.get(0),
         )?;
         assert_eq!(text, "I cannot swim.");
-        let ended = m.ended[0];
+        let ended = &m.ended[0];
         assert_eq!(ended.chat_id, from.chat_id);
         let before: i64 = c.query_row(
             "SELECT count(*) FROM messages WHERE chat_id = ?1 AND id < ?2",
@@ -1815,7 +1815,7 @@ async fn copying_again_does_not_leave_the_old_fact_beside_the_new() {
                 chat_id: chat,
                 message_id: at,
             };
-            memory::item::replace(c, u, (id, rev), end, r)?;
+            memory::item::replace(c, u, (id, rev), end.into(), r)?;
             Ok(())
         })
         .await;
@@ -1903,15 +1903,18 @@ async fn a_fact_changed_on_the_other_server_ends_here_too() {
     b.receive(sent).await.unwrap();
     let there = b.by_uid(uid).await;
     b.w(move |c, u| {
+        let missed = say(c, u, there, "I took lessons.", None);
         let at = say(c, u, there, "I learned to swim.", None);
         let old: (i64, i64) = c.query_row(
             "SELECT id, rev FROM memory_entries WHERE content = 'cannot swim'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let at = memories::MessageRef {
+        // The model did not say which of the two it was.
+        let at = memories::End {
             chat_id: there,
             message_id: at,
+            read: vec![missed],
         };
         memory::item::end(c, u, old, at)?;
         Ok(())
@@ -1926,6 +1929,16 @@ async fn a_fact_changed_on_the_other_server_ends_here_too() {
         .w(move |c, u| {
             let m = memories::memory(c, u, id)?;
             assert_eq!((m.ended.len(), m.ended[0].chat_id), (1, chat));
+            let text = |id: i64| -> rusqlite::Result<String> {
+                c.query_row(
+                    "SELECT content FROM message_parts WHERE message_id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+            };
+            assert_eq!(text(m.ended[0].message_id)?, "I learned to swim.");
+            assert_eq!(m.ended[0].read.len(), 1);
+            assert_eq!(text(m.ended[0].read[0])?, "I took lessons.");
             Ok(())
         })
         .await;

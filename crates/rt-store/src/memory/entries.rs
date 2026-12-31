@@ -126,6 +126,48 @@ pub struct MessageRef {
     pub message_id: i64,
 }
 
+/// Where an item stopped holding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct End {
+    pub chat_id: i64,
+    pub message_id: i64,
+    /// The other messages that were read, when the model named none: the
+    /// change can be from any of them, and `message_id` is only the last.
+    /// Empty when it was named, and for ends stored before this was noted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read: Vec<i64>,
+}
+
+impl End {
+    pub fn place(&self) -> MessageRef {
+        MessageRef {
+            chat_id: self.chat_id,
+            message_id: self.message_id,
+        }
+    }
+}
+
+impl From<MessageRef> for End {
+    fn from(at: MessageRef) -> End {
+        End {
+            chat_id: at.chat_id,
+            message_id: at.message_id,
+            read: Vec::new(),
+        }
+    }
+}
+
+/// Clients are told where an item ended, once for each message.
+fn places<S: serde::Serializer>(ended: &[End], s: S) -> std::result::Result<S::Ok, S::Error> {
+    let mut out: Vec<MessageRef> = Vec::with_capacity(ended.len());
+    for at in ended.iter().map(End::place) {
+        if !out.contains(&at) {
+            out.push(at);
+        }
+    }
+    out.serialize(s)
+}
+
 /// A memory another one was made from, and the revision that was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -177,7 +219,9 @@ pub struct Memory {
     pub learned_from: Option<MessageRef>,
     /// Where an item stopped holding: it does not count on a branch with one
     /// of these messages, and goes on counting on the others.
-    pub ended: Vec<MessageRef>,
+    #[serde(serialize_with = "places")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<MessageRef>))]
+    pub ended: Vec<End>,
     pub source: Source,
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
@@ -228,7 +272,7 @@ pub struct NewMemory {
     pub tells_of: Vec<Told>,
     /// For an item.
     pub character_id: Option<i64>,
-    pub ended: Vec<MessageRef>,
+    pub ended: Vec<End>,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
@@ -295,7 +339,7 @@ struct Extra {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     character_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    ended: Vec<MessageRef>,
+    ended: Vec<End>,
 }
 
 fn extra(r: &Row<'_>, at: usize) -> rusqlite::Result<Extra> {
@@ -314,7 +358,7 @@ pub(crate) fn told(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Told>> {
 pub(crate) fn extra_column(
     tells_of: &[Told],
     character_id: Option<i64>,
-    ended: &[MessageRef],
+    ended: &[End],
 ) -> Result<Option<String>> {
     (!tells_of.is_empty() || character_id.is_some() || !ended.is_empty())
         .then(|| {
@@ -847,12 +891,15 @@ pub fn update(
         }
     }
     if let Some(ended) = &p.ended {
-        if ended.iter().any(|e| !m.ended.contains(e)) {
+        if ended
+            .iter()
+            .any(|e| m.ended.iter().all(|had| had.place() != *e))
+        {
             return Err(invalid(
                 "a fact or relationship ends where a suggestion was accepted; this can only take that back".into(),
             ));
         }
-        m.ended.clone_from(ended);
+        m.ended.retain(|e| ended.contains(&e.place()));
     }
     if m.kind.is_item() {
         item::check(conn, user_id, &before, &mut m)?;
