@@ -235,22 +235,25 @@ class Vm:
         except subprocess.TimeoutExpired:
             raise Failed("the virtual machine did not shut down") from None
 
-    def screenshot(self, path, kind="png"):
+    def control(self, command, **arguments):
+        """Sends one command to QEMU."""
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(30)
             s.connect(f"{self.tmp}/qmp")
             lines = s.makefile("rw")
             lines.readline()
-            shot = {"execute": "screendump", "arguments": {"filename": str(path), "format": kind}}
-            for command in ({"execute": "qmp_capabilities"}, shot):
-                lines.write(json.dumps(command) + "\n")
+            for one in ({"execute": "qmp_capabilities"}, {"execute": command, "arguments": arguments}):
+                lines.write(json.dumps(one) + "\n")
                 lines.flush()
                 while True:
                     answer = json.loads(lines.readline())
                     if "error" in answer:
-                        raise Failed(f"screenshot: {answer['error']['desc']}")
+                        raise Failed(f"{command}: {answer['error']['desc']}")
                     if "return" in answer:
                         break
+
+    def screenshot(self, path, kind="png"):
+        self.control("screendump", filename=str(path), format=kind)
 
     def colors(self):
         """How many different colors are on the screen. A blank window has a few."""

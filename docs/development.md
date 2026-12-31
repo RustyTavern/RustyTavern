@@ -212,6 +212,22 @@ A good upgrade is the next starting point. After a failed one the machine is lef
 
 A kept machine is a full copy in `~/rt-vms/kept/`, 2 to 4 GB each, so deleting `prepared/` does not harm it. It has the desktop and WebKitGTK. Any local account can open its screen without a password while it runs. Use scratch data only.
 
+### The Windows release in a virtual machine
+
+`scripts/vm-test-windows` does the same for the Windows archive, in a Windows 11 machine with Secure Boot and TPM 2.0. It needs KVM, QEMU with its UEFI firmware (`edk2-ovmf`), `swtpm`, `ssh` and `genisoimage`, and no root.
+
+```
+gh release download v0.5.1 -p '*windows-msvc.zip'
+scripts/vm-test-windows rustytavern-v0.5.1-x86_64-pc-windows-msvc.zip
+scripts/vm-test-windows --prepare     # only build the machine
+```
+
+The first run downloads Microsoft's evaluation of Windows 11 Enterprise (7 GB) and installs it without questions. On the Fedora PC the installation took 10 minutes and 12 GB of disk, and a test after that under 2 minutes. Every test runs on a copy that is deleted afterwards, in two stages: `clean` is Windows as installed, `runtime` adds Microsoft's Visual C++ runtime, which many programs bring along. The checks are those of the Linux machines. A window check fails when the window is blank or the other engine opened it. Results are in `~/rt-vms/results/`, with a screenshot and a log for each window.
+
+- **The evaluation lasts 90 days.** Windows then shuts down every hour, so the script builds a new machine after 85 days.
+- **There is no graphics card in it.** Windows draws with its basic driver, which has no OpenGL that Servo can use, so `window-servo` fails there (#1169). Everything else about the window is checked with the system webview.
+- The answers for Windows Setup and the scripts that run inside are in `scripts/vm-windows/`. A change to them builds a new machine.
+
 ## What cannot be checked here
 
 Say so in the PR under "How to test" when a change touches one of these, and add it to [checkpoints.md](checkpoints.md) if it is not there:
