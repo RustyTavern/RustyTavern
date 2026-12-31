@@ -113,7 +113,16 @@ impl Level {
         match self {
             Level::Quiet => (n / 50).max(8),
             Level::Balanced => (n / 40).max(12),
-            Level::Eager => (n / 20).max(12),
+            Level::Eager => (n / 20).max(24),
+        }
+    }
+
+    /// The same as a part of the whole chat, of `n` messages. In a short one
+    /// this is less than [`Level::few`].
+    fn most(self, n: usize) -> usize {
+        match self {
+            Level::Quiet | Level::Balanced => (n / 8).max(5),
+            Level::Eager => (n / 5).max(8),
         }
     }
 
@@ -495,12 +504,20 @@ impl<'a> Query<'a> {
             return Vec::new();
         }
         let n = lines.len();
-        // A word in more messages than this says nothing in this chat.
+        let n_out = lines.iter().filter(|l| !l.in_prompt).count();
+        // A word in more messages than this says nothing in this chat. Of a
+        // telling one those in the prompt do not count: a scene about someone
+        // is when what was said of them earlier matters.
         let most = (n / 8).max(5);
+        let most_telling = self.level.most(n);
         let mut in_lines = vec![0usize; self.words.len()];
         // The same without the messages in the prompt.
         let mut outside = vec![0usize; self.words.len()];
-        let n_out = lines.iter().filter(|l| !l.in_prompt).count();
+        let tells: Vec<Tells> = self.words.iter().map(|w| w.tells).collect();
+        let too_common = |w: usize, all: usize, outside: usize| match tells[w] {
+            Tells::Much => outside > most_telling,
+            _ => all > most,
+        };
         // How often each word is in each message, in the order of `lines`.
         let mut found: Vec<(usize, usize, u32)> = Vec::new();
         // Where each word was last put there.
@@ -527,15 +544,16 @@ impl<'a> Query<'a> {
                 }
             });
             lengths.push(f64::from(length));
-            let mut too_common = false;
+            let mut drop_some = false;
             for (_, w, _) in &found[from..] {
                 in_lines[*w] += 1;
                 outside[*w] += usize::from(!line.in_prompt);
-                too_common |= in_lines[*w] > most;
+                drop_some |= too_common(*w, in_lines[*w], outside[*w]);
             }
             // Not looked for in the rest of a long chat.
-            if too_common {
-                self.by_key.retain(|_, w| in_lines[*w] <= most);
+            if drop_some {
+                self.by_key
+                    .retain(|_, w| !too_common(*w, in_lines[*w], outside[*w]));
             }
             if line.in_prompt {
                 found.truncate(from);
@@ -549,13 +567,12 @@ impl<'a> Query<'a> {
         };
         for (w, word) in self.words.iter_mut().enumerate() {
             let df = in_lines[w];
-            if df > most {
+            if too_common(w, df, outside[w]) {
                 continue;
             }
             word.value = word.tells.weight() * idf(w);
             // The newest messages count too, so an ordinary word the scene is
-            // about now is not rare. A name stays one: a scene about someone
-            // is when what was said of them earlier matters.
+            // about now is not rare. A name stays one.
             word.rare = match word.tells {
                 Tells::Much => outside[w] <= self.level.few(n_out),
                 Tells::Some => df <= (n / 100).max(5),
@@ -569,7 +586,7 @@ impl<'a> Query<'a> {
             }
         }
         let mut used: Vec<usize> = (0..self.words.len())
-            .filter(|&w| (1..=most).contains(&in_lines[w]))
+            .filter(|&w| in_lines[w] > 0 && !too_common(w, in_lines[w], outside[w]))
             .collect();
         let worth = |w: usize| self.words[w].weight * self.words[w].value;
         used.sort_by(|&a, &b| worth(b).total_cmp(&worth(a)).then(a.cmp(&b)));
@@ -953,6 +970,54 @@ mod tests {
         for level in [Level::Quiet, Level::Balanced, Level::Eager] {
             let got = at(level, "What became of Aldric?", &l);
             assert!(!got.is_empty() && got.iter().all(|n| *n <= 220), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_many_messages_is_found_the_longest_on_eager() {
+        const LEVELS: [Level; 3] = [Level::Quiet, Level::Balanced, Level::Eager];
+        // How many messages can have a name, in chats of 60 to 200 messages
+        // with the last 40 in the prompt.
+        for (n, most) in [(60, [7, 7, 12]), (100, [8, 12, 20]), (200, [8, 12, 24])] {
+            for (level, most) in LEVELS.into_iter().zip(most) {
+                for (has, finds) in [(most, true), (most + 1, false)] {
+                    let mut l = prose();
+                    l.truncate(n);
+                    l[n - 40..].iter_mut().for_each(|l| l.in_prompt = true);
+                    for line in &mut l[..has] {
+                        line.text.push_str(" Aldric laughed.");
+                    }
+                    let got = at(level, "What became of Aldric?", &l);
+                    assert_eq!(!got.is_empty(), finds, "{level:?}, {has} of {n}: {got:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_scene_about_a_name_does_not_end_it() {
+        for n in [60, 100, 200] {
+            let mut l = prose();
+            l.truncate(n);
+            l[3].text = "Aldric swore he would return to the mill before winter.".into();
+            // Everything the prompt has is about him.
+            for line in &mut l[n - 40..] {
+                line.text.push_str(" We spoke of Aldric.");
+                line.in_prompt = true;
+            }
+            for level in [Level::Quiet, Level::Balanced, Level::Eager] {
+                assert_eq!(
+                    at(level, "What became of Aldric?", &l),
+                    [4],
+                    "{level:?}, {n}"
+                );
+            }
+            // An ordinary word the scene is about is still not rare.
+            l[3].text = "The ring was a present from the king.".into();
+            for line in &mut l[n - 40..] {
+                line.text.push_str(" We spoke of the ring.");
+            }
+            assert_eq!(at(Level::Eager, "The ring?", &l), [0usize; 0]);
         }
     }
 
