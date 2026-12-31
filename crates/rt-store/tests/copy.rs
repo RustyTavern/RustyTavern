@@ -179,6 +179,7 @@ fn say(c: &Connection, user: i64, chat: i64, text: &str, persona: Option<i64>) -
             author_name: "Alice",
             text,
             parent_id: None,
+            heard_by: &[],
             extra: persona.map(|p| json!({ "persona_id": p })),
         },
     )
@@ -328,6 +329,7 @@ async fn world() -> World {
                     author_name: "Mira",
                     text: "Another way",
                     parent_id: Some(first),
+                    heard_by: &[],
                     extra: None,
                 },
             )?
@@ -523,7 +525,7 @@ fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
                     "current_version" | "version" => "version",
                     "parent" if is_version => "version",
                     "parent" | "head" | "joined" | "left" | "first" | "last" => "message",
-                    "author" | "character" | "present" => "character",
+                    "author" | "character" | "present" | "heard_by" => "character",
                     "group" => "group",
                     "chat" => "chat",
                     "folder" => "folder",
@@ -1118,6 +1120,7 @@ async fn a_copy_made_while_a_covered_reply_is_written_is_marked() {
                     author_name: "Mira",
                     text: "Reply.",
                     parent_id: None,
+                    heard_by: &[],
                     extra: None,
                 };
                 let reply = conv::append(c, u, chat, &turn)?.message.id;
@@ -1458,7 +1461,7 @@ async fn an_item_goes_along_with_its_character_and_messages() {
                 chat_id: chat,
                 message_id: last,
             };
-            memory::item::end(c, u, (m.id, m.rev), at)?;
+            memory::item::end(c, u, (m.id, m.rev), at.into())?;
             c.execute(
                 "UPDATE messages SET status = 'streaming' WHERE id = ?1",
                 params![last],
@@ -1507,7 +1510,7 @@ async fn an_item_goes_along_with_its_character_and_messages() {
             |r| r.get(0),
         )?;
         assert_eq!(text, "I cannot swim.");
-        let ended = m.ended[0];
+        let ended = &m.ended[0];
         assert_eq!(ended.chat_id, from.chat_id);
         let before: i64 = c.query_row(
             "SELECT count(*) FROM messages WHERE chat_id = ?1 AND id < ?2",
@@ -1815,7 +1818,7 @@ async fn copying_again_does_not_leave_the_old_fact_beside_the_new() {
                 chat_id: chat,
                 message_id: at,
             };
-            memory::item::replace(c, u, (id, rev), end, r)?;
+            memory::item::replace(c, u, (id, rev), end.into(), r)?;
             Ok(())
         })
         .await;
@@ -1903,15 +1906,18 @@ async fn a_fact_changed_on_the_other_server_ends_here_too() {
     b.receive(sent).await.unwrap();
     let there = b.by_uid(uid).await;
     b.w(move |c, u| {
+        let missed = say(c, u, there, "I took lessons.", None);
         let at = say(c, u, there, "I learned to swim.", None);
         let old: (i64, i64) = c.query_row(
             "SELECT id, rev FROM memory_entries WHERE content = 'cannot swim'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let at = memories::MessageRef {
+        // The model did not say which of the two it was.
+        let at = memories::End {
             chat_id: there,
             message_id: at,
+            read: vec![missed],
         };
         memory::item::end(c, u, old, at)?;
         Ok(())
@@ -1926,6 +1932,16 @@ async fn a_fact_changed_on_the_other_server_ends_here_too() {
         .w(move |c, u| {
             let m = memories::memory(c, u, id)?;
             assert_eq!((m.ended.len(), m.ended[0].chat_id), (1, chat));
+            let text = |id: i64| -> rusqlite::Result<String> {
+                c.query_row(
+                    "SELECT content FROM message_parts WHERE message_id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+            };
+            assert_eq!(text(m.ended[0].message_id)?, "I learned to swim.");
+            assert_eq!(m.ended[0].read.len(), 1);
+            assert_eq!(text(m.ended[0].read[0])?, "I took lessons.");
             Ok(())
         })
         .await;
@@ -2597,4 +2613,77 @@ async fn a_scene_that_is_on_beside_its_arc_stays_on() {
     t.again().await;
     assert_eq!(t.here().await, ["Arc.", "Scene 1."]);
     assert_eq!(t.there().await, ["Arc.", "Scene 1."]);
+}
+
+/// Who hears a message (#1155) goes along, and a memory of it does not become
+/// public on a server that does not have the message.
+#[tokio::test]
+async fn who_hears_a_message_goes_along() {
+    let a = world().await;
+    let (chat, mira) = (a.group_chat, a.mira);
+    let borin = a
+        .server
+        .w(move |c, u| {
+            let members = conv::members(c, chat)?;
+            let borin = members.iter().find(|m| m.character_id != mira);
+            let borin = borin.unwrap().character_id;
+            let secret = say(c, u, chat, "The locket opens the crypt.", None);
+            let list = Edit {
+                heard_by: Some(vec![borin]),
+                ..Edit::default()
+            };
+            conv::edit(c, u, secret, 1, &list)?;
+            for who in [mira, borin] {
+                let scope = SettingScope::Character(who);
+                let book = memory_books::create(c, u, "Notes", scope, 0)?.id;
+                let range = Range {
+                    first: secret,
+                    last: secret,
+                };
+                memory(c, u, book, "The crypt has a lock.", &[range]);
+            }
+            Ok(borin)
+        })
+        .await;
+    let notes = |r: &Records| {
+        let all = r.memory_books.iter().filter(|b| b.name == "Notes");
+        all.map(|b| b.memories[0].enabled).collect::<Vec<_>>()
+    };
+    let sent = a
+        .server
+        .send(Pick {
+            chats: vec![chat],
+            ..Pick::default()
+        })
+        .await;
+    assert!(sent.1.has_private());
+    assert_eq!(notes(&sent.1), [true, true]);
+    let who = sent.1.characters.iter().find(|c| c.meta.id == borin);
+    let who = who.unwrap().meta.uid.clone();
+    let there = sent.1.chats[0].meta.uid.clone();
+    let b = Server::new().await;
+    b.receive(sent).await.unwrap();
+    let (who, there) = (b.by_uid(who).await, b.by_uid(there).await);
+    let secret = b.head(there).await.0;
+    b.w(move |c, u| {
+        assert_eq!(conv::message(c, u, secret)?.heard_by, [who]);
+        Ok(())
+    })
+    .await;
+
+    // Without the chat, each has only their own notes.
+    let sent = a
+        .server
+        .send(Pick {
+            characters: vec![mira, borin],
+            ..Pick::default()
+        })
+        .await;
+    assert!(!sent.1.has_private());
+    let own = |who: i64| {
+        let mut books = sent.1.memory_books.iter();
+        let book = books.find(|b| b.name == "Notes" && b.scope == copy::Scope::Character(who));
+        book.unwrap().memories[0].enabled
+    };
+    assert_eq!((own(mira), own(borin)), (false, true));
 }

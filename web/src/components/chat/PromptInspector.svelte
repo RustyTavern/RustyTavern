@@ -60,6 +60,10 @@
   const messages = $derived(preview?.messages ?? null);
   const used = $derived(preview ? (preview.exact_tokens ?? preview.tokens) : 0);
   const budget = $derived(preview ? Math.max(1, preview.context_length - preview.max_tokens) : 1);
+  /** Why this prompt would not be sent. An edited one is sent as it is, but
+      what it was built without stays missing, so that is still said. */
+  const refused = $derived(edited === null ? preview?.does_not_fit : undefined);
+  const notice = $derived(refused ?? (preview?.does_not_fit ? t('chat.prompt.editedFromTooLong') : undefined));
   const pct = $derived(Math.min(100, Math.round((used / budget) * 100)));
 
   /** One row per segment in send order; removed segments sit where they were. */
@@ -180,13 +184,17 @@
         <div class="muted small">
           {t(preview.exact_tokens === null ? 'chat.prompt.tokensEstimate' : 'chat.prompt.tokens', { used, budget })}
           {t('chat.prompt.room', { context: preview.context_length, reply: preview.max_tokens })}
-          {#if preview.dropped}{t('chat.prompt.dropped', { count: preview.dropped })}{/if}
+          {#if preview.dropped && !preview.does_not_fit}{t('chat.prompt.dropped', { count: preview.dropped })}{/if}
           {#if preview.exact_tokens === null && which === 'next'}<button class="link" onclick={() => load(true)} disabled={loading}>{t('chat.prompt.countExactly')}</button>{/if}
         </div>
       </div>
-      {#if preview.left_out && (preview.left_out.messages || preview.left_out.summary)}
+      {#if notice}
+        <p class="error refused" role="alert">{notice}</p>
+      {/if}
+      {#if preview.left_out && (preview.left_out.messages || preview.left_out.unheard || preview.left_out.summary)}
         <p class="muted small left-out">
           {#if preview.left_out.messages}{t('chat.prompt.leftOut', { name: preview.left_out.name, count: preview.left_out.messages })}{/if}
+          {#if preview.left_out.unheard}{t('chat.prompt.unheard', { name: preview.left_out.name, count: preview.left_out.unheard })}{/if}
           {#if preview.left_out.summary}{t('chat.prompt.summaryLeftOut', { name: preview.left_out.name })}{/if}
         </p>
       {/if}
@@ -274,7 +282,7 @@
       <span class="muted small">{edited !== null ? t('chat.prompt.editedOnce') : ''}</span>
       <button onclick={onclose}>{t('common.action.close')}</button>
       {#if which === 'next'}
-        <button class="primary" disabled={!preview || loading} onclick={() => onsend(kind, edited ?? undefined)}>
+        <button class="primary" disabled={!preview || loading || !!refused} onclick={() => onsend(kind, edited ?? undefined)}>
           {edited !== null ? t('chat.prompt.sendEdited') : t('chat.prompt.send')}
         </button>
       {/if}
@@ -302,7 +310,7 @@
   .msg.user { border-left-color: var(--accent); }
   .msg .role { font-weight: 600; }
   :global(.select.which) { width: 100%; min-width: 0; }
-  .sentline { margin: 0; }
+  .sentline, .refused { margin: 0; }
   .recalled ul { margin: 2px 0 0; padding-left: 18px; max-height: 20vh; overflow-y: auto; overflow-wrap: anywhere; }
   .partsbar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 2px 0 4px; }
   .only { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }

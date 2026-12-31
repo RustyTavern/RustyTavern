@@ -46,6 +46,7 @@ An extension without the right to read the chat knows the names only as `{{user}
 - **Two devices.** Events for sent and received messages reach the extension on the device that asked for the reply, so a task check or a tracker is made once. When its settings change on another device, the extension starts again with them.
 - **A closed page.** The extension runs in the page. While no page is open the chat goes on without it, with the text it added to the prompt last. A call to one of its tools then fails, and the model is told that RustyTavern is not open.
 - **The prompt.** The server builds it. An extension can add text at a depth in the chat (`IN_CHAT`) or after a message, and a reply waits at most two seconds for it. Other positions (`IN_PROMPT`, `BEFORE_PROMPT`) add nothing.
+- **Private messages in a group.** The prompt an extension reads, or adds to its own request, has only what every member heard. Its text after a message that comes after a private one stays out of the prompt of a member who did not hear that one. Text at a depth goes to every member, also when the extension read a private message in the chat itself.
 - **Requests with a connection.** Structured output is asked for in words, so it works on every backend, and depends on how well the model follows it. Streaming is refused.
 - **The card, lore and presets** are part of the prompt the server builds. The functions that read them alone answer with empty values.
 - **Addresses.** Islands do not start when RustyTavern is opened by an IPv6 address. A name or an IPv4 address works.

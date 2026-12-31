@@ -132,6 +132,7 @@ pub async fn send(
         persona_id: None,
         character_id: None,
         images: Vec::new(),
+        heard_by: Vec::new(),
     };
     chats::send(State(state), user, Path(chat), headers, Json(body)).await
 }
@@ -161,6 +162,7 @@ pub async fn edit(
         text: Some(b.text),
         reasoning: None,
         hidden: None,
+        heard_by: None,
     };
     chats::edit(State(state), user, Path(message), headers, Json(body)).await
 }

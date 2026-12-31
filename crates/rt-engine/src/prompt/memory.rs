@@ -17,7 +17,7 @@ use rt_store::rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{JobContext, PromptContext, keep_newest, setting};
+use super::{Hears, JobContext, PromptContext, keep_newest, setting};
 
 /// What applies, and what the speaker's setting has kept out so far.
 pub(super) struct Loaded {
@@ -26,6 +26,8 @@ pub(super) struct Loaded {
     /// What was left out below a combined memory still in use, by its id.
     /// It is news only once that one gives way.
     held: HashMap<i64, Vec<MemoryLeftOut>>,
+    /// Those that tell of a message the speaker did not hear, in any chat.
+    unheard: HashSet<i64>,
 }
 
 /// A memory that applied but is not in the prompt, for the inspector. One
@@ -46,6 +48,8 @@ pub enum MemoryLeftOutWhy {
     Budget,
     /// It tells of messages the speaker was not there for (GRP-07).
     NotThere,
+    /// It tells of messages the speaker did not hear (#1155).
+    NotHeard,
 }
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
@@ -61,7 +65,16 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         )?,
         left_out: Vec::new(),
         held: HashMap::new(),
+        unheard: HashSet::new(),
     };
+    let who = match cx.hears {
+        Hears::Everything => None,
+        Hears::Character(id) => Some(Some(id)),
+        Hears::WhatAllDo => Some(None),
+    };
+    if let Some(who) = who {
+        find_unheard(c, who, &loaded.memories, &mut loaded.unheard)?;
+    }
     if let Some(id) = cx.speaker.id.filter(|_| limited) {
         // An item has a stricter rule than [`Loaded::limit`]: what came before
         // the speaker joined always counts.
@@ -79,6 +92,21 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         loaded.left_out.reverse();
     }
     Ok(loaded)
+}
+
+fn find_unheard(
+    c: &Connection,
+    who: Option<i64>,
+    list: &[ForPrompt],
+    found: &mut HashSet<i64>,
+) -> rt_store::Result<()> {
+    for f in list {
+        if rt_store::memory::tells_unheard(c, who, &f.memory)? {
+            found.insert(f.memory.id);
+        }
+        find_unheard(c, who, &f.instead, found)?;
+    }
+    Ok(())
 }
 
 /// The memory's title, else how it starts. The title of a relationship says
@@ -141,6 +169,15 @@ impl Loaded {
         self.memories.clear();
         self.left_out.clear();
         self.held.clear();
+    }
+
+    /// Leaves out each memory that tells of a message the speaker did not
+    /// hear: one of `messages`, which are of this chat, or one of another.
+    pub(super) fn leave_out_unheard(&mut self, messages: &HashSet<i64>) {
+        let unheard = std::mem::take(&mut self.unheard);
+        self.sift(Some(MemoryLeftOutWhy::NotHeard), |f| {
+            !unheard.contains(&f.memory.id) && !f.tells_of.iter().any(|id| messages.contains(id))
+        });
     }
 
     /// Leaves out each memory that tells of messages of this chat that

@@ -10,6 +10,7 @@ use rt_store::library::{self, NewVersion};
 use rt_store::memory::books::{self, BookPatch};
 use rt_store::memory::entries::{self, MadeFrom, Memory, MemoryPatch, Mode, NewMemory, Place};
 use rt_store::memory::{self, NewSummary, Range, Source, Told, books_for_prompt, combine, topic};
+use rt_store::presence;
 use rt_store::rusqlite::{Connection, Transaction, params};
 use rt_store::trash::{self, Kind};
 use rt_store::users::{self, Role};
@@ -69,6 +70,7 @@ fn say_after(c: &Connection, user: i64, chat: i64, text: &str, parent: Option<i6
         author_name: "Alice",
         text,
         parent_id: parent,
+        heard_by: &[],
         extra: None,
     };
     conv::append(c, user, chat, &turn).unwrap().message.id
@@ -681,6 +683,132 @@ async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
         };
         let arc = combine::create(c, u, book, &read, text("Arc", Vec::new()))?;
         assert_eq!(arc.tells_of, [told]);
+        Ok(())
+    })
+    .await;
+}
+
+/// A copy up to a message has the deleted ones above it, still deleted. Of the
+/// rest of the chat that an entry about a topic tells of it gets only a few,
+/// which say who missed something (#1059, #1060).
+#[tokio::test]
+async fn copy_up_to_a_message_gets_few_of_those_a_topic_tells_of() {
+    with(|c, u, _, sera, chat| {
+        let ann = character(c, u, "Ann");
+        let ids: Vec<i64> = (0..40)
+            .map(|i| say(c, u, chat, &format!("Line {i}")))
+            .collect();
+        say_after(c, u, chat, "Other", Some(ids[0]));
+        conv::delete_messages(c, u, chat, &[(ids[1], 1)])?;
+        for &id in &ids[10..20] {
+            c.execute(
+                "INSERT INTO message_presence (message_id, character_id) VALUES (?1, ?2)",
+                params![id, ann],
+            )?;
+        }
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let mut entry = text("entry", vec![]);
+        entry.kind = entries::MemoryKind::Topic;
+        entry.title = "map".into();
+        entry.keywords = vec!["map".into()];
+        entry.mode = Mode::Keyword;
+        entry.tells_of = [(1, 2), (5, 14), (16, 30)]
+            .map(|(first, last)| Told {
+                chat_id: chat,
+                range: Range {
+                    first: ids[first],
+                    last: ids[last],
+                },
+                source: false,
+            })
+            .to_vec();
+        entries::create(c, u, book, &entry)?;
+        let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
+        let rows: Vec<(i64, String, bool, Option<i64>)> = c
+            .prepare(
+                "SELECT m.id, p.content, m.deleted_at IS NOT NULL, m.parent_id
+                 FROM messages m JOIN message_parts p ON p.message_id = m.id
+                 WHERE m.chat_id = ?1 AND p.content LIKE 'Line%' ORDER BY m.id",
+            )?
+            .query_map([copy], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rt_store::rusqlite::Result<_>>()?;
+        let found: Vec<_> = rows.iter().map(|r| (&*r.1, r.2)).collect();
+        let expected = [
+            ("Line 0", false),
+            ("Line 1", true),
+            ("Line 2", false),
+            // The first that all and that only Ann was there for, and the
+            // last of each that the entry tells of.
+            ("Line 3", true),
+            ("Line 10", true),
+            ("Line 19", true),
+            ("Line 30", true),
+        ];
+        assert_eq!(found, expected);
+        for pair in rows.windows(2) {
+            assert_eq!(pair[1].3, Some(pair[0].0), "{}", pair[1].1);
+        }
+        let found = books::in_scope(c, u, Scope::Chat(copy))?;
+        let kept = &books::full(c, u, found[0].id)?.memories[0];
+        let told = memory::told_ids(c, copy, &kept.tells_of)?;
+        let missed = told.len() - presence::seen_by(c, sera, &told)?.len();
+        assert_eq!((told.len(), missed), (5, 2));
+        Ok(())
+    })
+    .await;
+}
+
+/// A combined memory that ends at a message deleted from the end stays
+/// behind. What it was made from is used in the copy, and still knows which
+/// deleted messages it tells of (#1059).
+#[tokio::test]
+async fn copy_uses_the_sources_of_an_arc_that_ends_beside_the_branch() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let mut first = text("first", covers(ids[0], ids[0]));
+        first.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[2],
+                last: ids[2],
+            },
+            source: false,
+        }];
+        let first = entries::create(c, u, book, &first)?.id;
+        let second = entries::create(c, u, book, &text("second", covers(ids[1], ids[2])))?.id;
+        let arc = entries::create(c, u, book, &text("arc", covers(ids[0], ids[2])))?.id;
+        let from = [first, second].map(|id| MadeFrom {
+            id,
+            rev: 1,
+            turned_off: true,
+        });
+        c.execute(
+            "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
+            params![arc, serde_json::to_string(&from).unwrap()],
+        )?;
+        c.execute(
+            "UPDATE memory_entries SET enabled = 0 WHERE id IN (?1, ?2)",
+            params![first, second],
+        )?;
+        conv::delete_messages(c, u, chat, &[(ids[2], 1)])?;
+        let later = say(c, u, chat, "Later");
+
+        let copy = conv::duplicate(c, u, chat, Some(later))?.chat_id;
+        let found = books::in_scope(c, u, Scope::Chat(copy))?;
+        let kept = books::full(c, u, found[0].id)?.memories;
+        let texts: Vec<_> = kept.iter().map(|m| (&*m.content, m.enabled)).collect();
+        assert_eq!(texts, [("first", true)]);
+        let told = &kept[0].tells_of[0];
+        assert_eq!(told.chat_id, copy);
+        let (said, deleted): (String, bool) = c.query_row(
+            "SELECT p.content, m.deleted_at IS NOT NULL
+             FROM messages m JOIN message_parts p ON p.message_id = m.id
+             WHERE m.id = ?1 AND m.chat_id = ?2",
+            params![told.range.last, copy],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!((said.as_str(), deleted), ("Three", true));
         Ok(())
     })
     .await;

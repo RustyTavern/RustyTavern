@@ -22,7 +22,10 @@ use crate::error::{ApiError, ApiResult};
 
 const FORMAT: &str = "rustytavern.copy";
 /// Raised when an older RustyTavern could not read the file any more.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// For a copy without messages that only some members hear. A server from
+/// before those would show them to everybody, so it must refuse the others.
+const VERSION_ALL_HEAR: u32 = 1;
 /// Largest `records.json` read, so a tiny file cannot unpack to fill the
 /// memory. Half a million messages stay well below it.
 const MAX_RECORDS: u64 = 512 << 20;
@@ -118,7 +121,11 @@ fn write(
         &mut zip,
         &Manifest {
             format: FORMAT.into(),
-            version: VERSION,
+            version: if records.has_private() {
+                VERSION
+            } else {
+                VERSION_ALL_HEAR
+            },
             app: rt_core::VERSION.into(),
             server,
         },

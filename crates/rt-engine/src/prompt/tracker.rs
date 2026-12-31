@@ -21,6 +21,12 @@ pub(super) struct State {
     message_id: i64,
 }
 
+impl State {
+    pub(super) fn tells_of(&self, id: i64) -> bool {
+        id <= self.message_id
+    }
+}
+
 pub(super) type Loaded = Vec<State>;
 
 pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> {
@@ -43,7 +49,7 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 
 /// Leaves out each state that tells of something the speaker may not know.
 pub(super) fn limit(loaded: &mut Loaded, may_know: impl Fn(&dyn Fn(i64) -> bool) -> bool) {
-    loaded.retain(|s| may_know(&|id| id <= s.message_id));
+    loaded.retain(|s| may_know(&|id| s.tells_of(id)));
 }
 
 pub(super) fn add(loaded: Loaded, cx: &PromptContext, input: &mut Input) {

@@ -93,6 +93,17 @@ pub fn book(conn: &Connection, user_id: i64, id: i64) -> Result<MemoryBook> {
     .ok_or_else(|| StoreError::NotFound(format!("Memory book {id}")))
 }
 
+/// The scope of a book, also of one in the trash.
+pub(super) fn scope_anywhere(conn: &Connection, user_id: i64, id: i64) -> Result<Option<Scope>> {
+    Ok(conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM memory_books b WHERE b.id = ?1 AND b.user_id = ?2"
+        ))?
+        .query_row(params![id, user_id], row)
+        .optional()?
+        .map(|b| b.scope))
+}
+
 pub fn full(conn: &Connection, user_id: i64, id: i64) -> Result<FullBook> {
     Ok(FullBook {
         book: book(conn, user_id, id)?,

@@ -49,7 +49,7 @@ jobs:
         run: node --test scripts/*.test.mjs
       # Here because this job is required.
       - name: How the release workflows are used
-        uses: AbyssinianSystems/release-workflows/check-project@01a2267ba25880e5e8275a3accefd6fbc5179844 # v1.3.0
+        uses: AbyssinianSystems/release-workflows/check-project@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
       # The title becomes the squash commit, so the commits in the branch are
       # not checked: without force-pushes a bad message could not be fixed.
       # Here and not in a job of its own so that a required check enforces it

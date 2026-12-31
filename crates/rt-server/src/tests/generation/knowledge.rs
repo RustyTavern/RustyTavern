@@ -11,7 +11,7 @@ async fn rev(g: &Gen, chat: i64) -> i64 {
     chat_view(g, chat).await["rev"].as_i64().unwrap()
 }
 
-async fn member(g: &Gen, chat: i64, path: &str, op: &str, body: Value) {
+pub(super) async fn member(g: &Gen, chat: i64, path: &str, op: &str, body: Value) {
     let mut body = body;
     body["op_id"] = json!(op);
     body["base_rev"] = json!(rev(g, chat).await);
@@ -23,7 +23,7 @@ async fn member(g: &Gen, chat: i64, path: &str, op: &str, body: Value) {
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
-async fn say_in(g: &Gen, chat: i64, op: &str, text: &str) -> i64 {
+pub(super) async fn say_in(g: &Gen, chat: i64, op: &str, text: &str) -> i64 {
     let (s, _, j) = send(
         &g.h.app,
         post_local(
@@ -36,7 +36,7 @@ async fn say_in(g: &Gen, chat: i64, op: &str, text: &str) -> i64 {
     j["message"]["id"].as_i64().unwrap()
 }
 
-async fn preview_for(g: &Gen, chat: i64, who: i64) -> Value {
+pub(super) async fn preview_for(g: &Gen, chat: i64, who: i64) -> Value {
     let (s, _, p) = send(
         &g.h.app,
         post_local(
@@ -49,7 +49,7 @@ async fn preview_for(g: &Gen, chat: i64, who: i64) -> Value {
     p
 }
 
-async fn save_summary(g: &Gen, op: &str, base: i64, text: &str, last: i64) -> i64 {
+pub(super) async fn save_summary(g: &Gen, op: &str, base: i64, text: &str, last: i64) -> i64 {
     let (s, _, j) = send(
         &g.h.app,
         post_local(
@@ -201,7 +201,7 @@ async fn hide(g: &Gen, id: i64) {
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
-async fn memory_of(g: &Gen, book: i64, op: &str, text: &str, from: i64, to: i64) {
+pub(super) async fn memory_of(g: &Gen, book: i64, op: &str, text: &str, from: i64, to: i64) {
     let (s, _, j) = send(
         &g.h.app,
         post_local(
@@ -302,7 +302,7 @@ async fn hidden_messages_still_count_as_missed() {
     );
 }
 
-async fn delete(g: &Gen, id: i64) {
+pub(super) async fn delete(g: &Gen, id: i64) {
     let rev = g.message(id).await["rev"].clone();
     let (s, _, j) = send(
         &g.h.app,
@@ -640,4 +640,222 @@ async fn a_limited_member_who_saw_the_deleted_message_keeps_the_summary() {
     say_in(g, chat, "op-kn-say003", "Dawn.").await;
     assert!(m.told_in(chat, bo, "POT-SUMMARY").await);
     assert!(!m.told_in(chat, m.ann, "POT-SUMMARY").await);
+}
+
+/// A text saved by hand after Clear can be the old one with changes, so it
+/// stays from who missed a deleted message, also when none of the messages it
+/// covered is left (#1054).
+#[tokio::test]
+async fn a_summary_started_over_by_hand_stays_from_who_missed_a_deleted_message() {
+    // The second has a note from an earlier save already.
+    for saved_between in [false, true] {
+        let m = Missed::new().await;
+        let (g, chat) = (&m.g, m.g.chat);
+        let greeting = chat_view(g, chat).await["messages"][0]["id"]
+            .as_i64()
+            .unwrap();
+        let mut rev = save_summary(g, "op-kc-sum001", 0, "OLD-SUMMARY", m.gap).await;
+        let mut end = m.gap;
+        delete(g, m.gap).await;
+        if saved_between {
+            rev = save_summary(g, "op-kc-sum002", rev, "OLD-SUMMARY", m.gap).await;
+            end = m.there;
+        }
+        delete(g, m.there).await;
+        delete(g, greeting).await;
+        say_in(g, chat, "op-kc-say003", "Dawn.").await;
+        let clear = json!({"op_id": "op-kc-clear1", "base_rev": rev});
+        ok(g, &format!("/api/chats/{chat}/summary/clear"), clear).await;
+        save_summary(g, "op-kc-sum003", rev + 1, "NEW-SUMMARY", end).await;
+        assert_eq!(m.told("NEW-SUMMARY").await, ONLY_SERA, "{saved_between}");
+    }
+}
+
+pub(super) async fn copy_upto(g: &Gen, op: &str, upto: i64) -> i64 {
+    let path = format!("/api/chats/{}/duplicate", g.chat);
+    let copy = ok(g, &path, json!({"op_id": op, "upto": upto})).await;
+    copy["chat_id"].as_i64().unwrap()
+}
+
+/// How many messages a chat shows, and whether any of it has the text.
+async fn shows(g: &Gen, chat: i64, text: &str) -> (usize, bool) {
+    let view = chat_view(g, chat).await;
+    let messages = view["messages"].as_array().unwrap().len();
+    (messages, view.to_string().contains(text))
+}
+
+/// A copy up to a message knows who missed a deleted one, as the chat does
+/// (#1059).
+#[tokio::test]
+async fn copy_up_to_a_message_keeps_deleted_ones_from_who_missed_them() {
+    let g = setup(&["Aye."], 1).await;
+    let chat = g.chat;
+    let view = chat_view(&g, chat).await;
+    let sera = view["members"][0]["character_id"].as_i64().unwrap();
+    let greeting = view["messages"][0]["id"].as_i64().unwrap();
+    let before = say_in(&g, chat, "op-kp-say001", "The map is under the floor.").await;
+    let ann = named_character(&g.h.store, g.me, "Ann", "A sailor.").await;
+    member(&g, chat, "", "op-kp-mem001", json!({"character_id": ann})).await;
+    let there = say_in(&g, chat, "op-kp-say002", "Welcome aboard.").await;
+    let body = json!({"op_id": "op-kp-book01", "name": "Scenes", "scope": format!("chat:{chat}")});
+    let book = ok(&g, "/api/memory/books", body).await["id"]
+        .as_i64()
+        .unwrap();
+    memory_of(&g, book, "op-kp-note01", "MAP-SCENE", greeting, there).await;
+    save_summary(&g, "op-kp-sum001", 0, "MAP-SUMMARY", there).await;
+    delete(&g, greeting).await;
+    delete(&g, before).await;
+    for (n, (history, hers)) in [("present", false), ("all", true)].into_iter().enumerate() {
+        let set = json!({"character_id": ann, "history": history});
+        member(&g, chat, "/update", &format!("op-kp-set{n:03}"), set).await;
+        let copy = copy_upto(&g, &format!("op-kp-copy{n:02}"), there).await;
+        assert_eq!(shows(&g, copy, "under the floor").await, (1, false));
+        for (place, c) in [("chat", chat), ("copy", copy)] {
+            for (who, expected) in [(ann, hers), (sera, true)] {
+                let p = preview_for(&g, c, who).await;
+                let prompt = p["prompt"].as_str().unwrap();
+                for text in ["MAP-SCENE", "MAP-SUMMARY"] {
+                    let why = format!("{text} in the {place}, {history}, for {who}");
+                    assert_eq!(prompt.contains(text), expected, "{why}");
+                }
+                assert!(!prompt.contains("under the floor"), "{place}");
+            }
+        }
+    }
+}
+
+/// The same when the deleted message was the last one, so that the next one
+/// does not follow it, and when it is back since, on a branch of its own.
+#[tokio::test]
+async fn copy_up_to_a_message_keeps_those_deleted_from_the_end_from_who_missed_them() {
+    for restored in [false, true] {
+        let m = Missed::new().await;
+        let (g, chat) = (&m.g, m.g.chat);
+        let body = json!({"op_id": "op-kc-scene1", "range": {"first": m.there, "last": m.gap}});
+        let job = ok(g, &format!("/api/chats/{chat}/memory/drafts"), body).await;
+        let id = job["id"].as_i64().unwrap();
+        g.finished(id).await;
+        let rev = save_summary(g, "op-kc-sum001", 0, "KEY-SUMMARY", m.gap).await;
+        delete(g, m.gap).await;
+        save_summary(g, "op-kc-sum002", rev, "KEY-SUMMARY", m.gap).await;
+        let body = json!({"op_id": "op-kc-save01", "content": "KEY-SCENE", "changed_ok": true});
+        ok(g, &format!("/api/memory/drafts/{id}/save"), body).await;
+        let dawn = say_in(g, chat, "op-kc-say003", "Dawn.").await;
+        if restored {
+            let back = json!({"op_id": "op-kc-undel1", "ids": [m.gap]});
+            ok(g, &format!("/api/chats/{chat}/messages/restore"), back).await;
+        }
+        for (op, upto, messages) in [("op-kc-copy01", dawn, 3), ("op-kc-copy02", m.there, 2)] {
+            let copy = copy_upto(g, op, upto).await;
+            assert_eq!(shows(g, copy, "in the bell").await, (messages, false));
+            let view = chat_view(g, copy).await;
+            for message in view["messages"].as_array().unwrap() {
+                assert_eq!(message["siblings"], 1, "{message}");
+            }
+            for text in ["KEY-SUMMARY", "KEY-SCENE"] {
+                assert_eq!(m.told(text).await, ONLY_SERA, "{text}: chat");
+                let why = format!("{text}, {op}, restored: {restored}");
+                assert!(!m.told_in(copy, m.ann, text).await, "{why}");
+                assert!(m.told_in(copy, m.sera, text).await, "{why}");
+            }
+        }
+    }
+}
+
+/// A memory that ends at a message deleted from the end is not used in the
+/// chat any more, and a copy must not cut it to what is left.
+#[tokio::test]
+async fn copy_leaves_a_memory_behind_that_ends_beside_the_branch() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    let body = json!({"op_id": "op-kc-book01", "name": "Scenes", "scope": format!("chat:{chat}")});
+    let book = ok(g, "/api/memory/books", body).await["id"]
+        .as_i64()
+        .unwrap();
+    memory_of(g, book, "op-kc-note01", "BELL-SCENE", m.there, m.gap).await;
+    delete(g, m.gap).await;
+    let dawn = say_in(g, chat, "op-kc-say003", "Dawn.").await;
+    assert_eq!(m.told("BELL-SCENE").await, [false, false]);
+    for (op, upto) in [("op-kc-copy01", dawn), ("op-kc-copy02", m.there)] {
+        let copy = copy_upto(g, op, upto).await;
+        for who in [m.ann, m.sera] {
+            assert!(!m.told_in(copy, who, "BELL-SCENE").await, "{op}");
+        }
+    }
+}
+
+/// A tracker's state tells of everything up to its message.
+#[tokio::test]
+async fn copy_up_to_a_message_keeps_a_tracker_from_who_missed_a_deleted_one() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    let dawn = say_in(g, chat, "op-kc-say003", "Dawn.").await;
+    let fields = json!([{"name": "Key", "kind": "text"}]);
+    let make = json!({"op_id": "op-kc-track1", "name": "Scene", "fields": fields});
+    let id = ok(g, "/api/trackers", make).await["id"].as_i64().unwrap();
+    let path = format!("/api/chats/{chat}/trackers/{id}");
+    let turn = json!({"op_id": "op-kc-track2", "on": true, "base_rev": 0});
+    ok(g, &format!("{path}/turn"), turn).await;
+    let edit = json!({"op_id": "op-kc-track3", "values": {"1": "BELL-KEY"}});
+    ok(g, &format!("{path}/state"), edit).await;
+    assert_eq!(m.told("BELL-KEY").await, ONLY_SERA);
+    delete(g, m.gap).await;
+    assert_eq!(m.told("BELL-KEY").await, ONLY_SERA);
+    let copy = copy_upto(g, "op-kc-copy01", dawn).await;
+    assert!(!m.told_in(copy, m.ann, "BELL-KEY").await);
+    assert!(m.told_in(copy, m.sera, "BELL-KEY").await);
+}
+
+/// An entry about a topic tells of what its scenes covered, also once that is
+/// deleted from the end of the chat or on another branch (#1060).
+#[tokio::test]
+async fn a_topic_stays_from_who_missed_a_message_off_the_branch() {
+    for deleted in [true, false] {
+        let m = Missed::new().await;
+        let (g, chat) = (&m.g, m.g.chat);
+        let scope = format!("chat:{chat}");
+        for (n, (of, name)) in [(m.gap, "BELL-TOPIC"), (m.there, "ANN-TOPIC")]
+            .into_iter()
+            .enumerate()
+        {
+            let body =
+                json!({"op_id": format!("op-kt-book{n:02}"), "name": "Scenes", "scope": scope});
+            let book = ok(g, "/api/memory/books", body).await["id"]
+                .as_i64()
+                .unwrap();
+            memory_of(g, book, &format!("op-kt-note{n:02}"), "A scene.", of, of).await;
+            let body =
+                json!({"op_id": format!("op-kt-topic{n}"), "book_id": book, "topic": "The bell"});
+            let job = ok(g, &format!("/api/chats/{chat}/memory/topics"), body).await;
+            let id = job["id"].as_i64().unwrap();
+            g.finished(id).await;
+            let body = json!({"op_id": format!("op-kt-save{n:02}"), "title": "The bell",
+                              "content": name, "mode": "always"});
+            ok(g, &format!("/api/memory/drafts/{id}/save"), body).await;
+        }
+        assert_eq!(m.told("BELL-TOPIC").await, ONLY_SERA, "control");
+        if deleted {
+            delete(g, m.gap).await;
+        } else {
+            super::memory_combine::go_to(g, "op-kt-go0001", m.there).await;
+        }
+        let dawn = say_in(g, chat, "op-kt-say003", "Dawn.").await;
+        for (n, history) in ["present", "summary"].into_iter().enumerate() {
+            m.knows(&format!("op-kt-set{n:03}"), history).await;
+            let mut chats = vec![("chat", chat)];
+            // One that ends before what was missed gets the topic as well.
+            for (place, upto) in [("copy", dawn), ("early copy", m.there)] {
+                let copy = copy_upto(g, &format!("op-kt-copy{n}{upto}"), upto).await;
+                assert!(!shows(g, copy, "in the bell").await.1, "{place}");
+                chats.push((place, copy));
+            }
+            for (place, c) in chats {
+                for (who, bell) in [(m.ann, false), (m.sera, true)] {
+                    let why = format!("{place}, {history}, deleted: {deleted}, for {who}");
+                    assert_eq!(m.told_in(c, who, "BELL-TOPIC").await, bell, "{why}");
+                    assert!(m.told_in(c, who, "ANN-TOPIC").await, "{why}");
+                }
+            }
+        }
+    }
 }

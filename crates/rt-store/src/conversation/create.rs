@@ -2,7 +2,7 @@
 
 //! Creating, renaming and copying chats.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use rt_core::card::CardJson;
 use rusqlite::{Connection, params};
@@ -16,6 +16,7 @@ use crate::chats::{AuthorKind, Part};
 use crate::error::{Result, StoreError};
 use crate::generations;
 use crate::library;
+use crate::memory::{Range, ToldInCopies};
 use crate::migrate::now_secs;
 use crate::sync;
 
@@ -117,9 +118,10 @@ pub fn rename(
     )
 }
 
-/// Copies a chat. With `upto`, only the visible path from the root to that
-/// message is copied (start a new chat from here); otherwise the whole tree,
-/// deleted messages and branches included.
+/// Copies a chat. With `upto`, only the path from the root to that message is
+/// copied (start a new chat from here); otherwise the whole tree. Deleted
+/// messages go along, still deleted: who was there for them decides which
+/// memories a group member gets (GRP-07).
 pub fn duplicate(
     conn: &Connection,
     user_id: i64,
@@ -128,21 +130,26 @@ pub fn duplicate(
 ) -> Result<Created> {
     let row = chat_row(conn, user_id, chat_id)?;
     let tree = Tree::load(conn, chat_id)?;
-    let ids: Vec<i64> = match upto {
+    let mut ids: Vec<i64> = match upto {
         Some(m) => {
             if !tree.is_live(m) {
                 return Err(StoreError::NotFound(format!(
                     "Message {m} in chat {chat_id}"
                 )));
             }
-            tree.path(Some(m))
+            tree.up(m).collect()
         }
-        None => {
-            let mut all: Vec<i64> = tree.parent.keys().copied().collect();
-            all.sort_unstable();
-            all
-        }
+        None => tree.parent.keys().copied().collect(),
     };
+    let mut aside = HashSet::new();
+    if upto.is_some() {
+        let path: HashSet<i64> = ids.iter().copied().collect();
+        aside = told_aside(conn, chat_id, &tree, &path)?;
+        ids.extend(&aside);
+    }
+    // A message is stored after the one it follows, so that one is copied
+    // first.
+    ids.sort_unstable();
     let now = now_secs();
     let new_chat: i64 = conn.query_row(
         "INSERT INTO chats (user_id, kind, group_id, title, metadata, created_at, updated_at)
@@ -160,23 +167,18 @@ pub fn duplicate(
         params![chat_id, new_chat],
     )?;
     let mut map: HashMap<i64, i64> = HashMap::new();
-    let mut prev = None;
     for id in &ids {
-        // A path copy leaves deleted messages out, so each copy follows the
-        // previous one; a full copy keeps the tree as it is.
-        let parent = if upto.is_some() {
-            prev
-        } else {
-            tree.parent[id].and_then(|p| map.get(&p).copied())
-        };
+        // Beside the path not all are copied: then it follows the nearest one.
+        let parent = tree.up(*id).skip(1).find_map(|p| map.get(&p).copied());
         let new_id: i64 = conn.query_row(
             "INSERT INTO messages (chat_id, parent_id, author_kind, author_id, author_name, hidden,
                 status, active_swipe, extra, created_at, deleted_at)
              SELECT ?2, ?3, author_kind, author_id, author_name, hidden,
                 CASE WHEN status IN ('queued', 'streaming') THEN 'interrupted' ELSE status END,
-                active_swipe, extra, created_at, deleted_at
+                active_swipe, extra, created_at,
+                CASE WHEN ?4 THEN coalesce(deleted_at, ?5) ELSE deleted_at END
              FROM messages WHERE id = ?1 RETURNING id",
-            params![id, new_chat, parent],
+            params![id, new_chat, parent, aside.contains(id), now],
             |r| r.get(0),
         )?;
         conn.execute(
@@ -187,12 +189,15 @@ pub fn duplicate(
         crate::lore_uses::copy(conn, *id, new_id)?;
         crate::message_versions::copy(conn, *id, new_id)?;
         crate::presence::copy(conn, *id, new_id)?;
+        crate::hearing::copy(conn, *id, new_id)?;
         map.insert(*id, new_id);
-        prev = Some(new_id);
     }
-    copy_member_spans(conn, chat_id, new_chat, &map, prev)?;
-    crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map)?;
-    crate::memory::copy_books(conn, user_id, chat_id, new_chat, &map)?;
+    let all = map.clone();
+    map.retain(|id, _| !aside.contains(id));
+    let last = upto.and_then(|m| map.get(&m).copied());
+    copy_member_spans(conn, chat_id, new_chat, &map, last)?;
+    crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map, &all)?;
+    crate::memory::copy_books(conn, user_id, chat_id, new_chat, &map, &all)?;
     // A reply being written again stops here with the text it has so far.
     if let Some(&m) = generations::being_rewritten(conn, chat_id)?.and_then(|m| map.get(&m)) {
         generations::mark_rewritten(conn, user_id, new_chat, m)?;
@@ -201,7 +206,7 @@ pub fn duplicate(
     crate::st_data::copy_chat(conn, user_id, chat_id, new_chat)?;
     crate::trackers::copy_chat(conn, chat_id, new_chat, &map)?;
     let head = match upto {
-        Some(m) => map.get(&m).copied(),
+        Some(_) => last,
         None => row.head.and_then(|h| map.get(&h).copied()),
     };
     let rev = touch(
@@ -215,6 +220,82 @@ pub fn duplicate(
         chat_id: new_chat,
         rev,
     })
+}
+
+/// Messages off `path` that a text which goes along tells of, and those
+/// between them and it: deleted from the end of the chat before a newer one
+/// was written (#1063). A copy has them as deleted, also one that is back on a
+/// branch of its own, which the copy does not get. Of what only a topic tells
+/// of it gets a few, see [`stand_ins`].
+fn told_aside(
+    conn: &Connection,
+    chat_id: i64,
+    tree: &Tree,
+    path: &HashSet<i64>,
+) -> Result<HashSet<i64>> {
+    let mut aside = HashSet::new();
+    let ToldInCopies { ranges, topics } = crate::memory::told_in_copies(conn, chat_id, path)?;
+    for t in ranges {
+        aside.extend(tree.up(t.last).take_while(|id| !path.contains(id)));
+    }
+    let mut there = HashMap::new();
+    for ranges in topics {
+        aside.extend(stand_ins(conn, tree, path, &ranges, &mut there)?);
+    }
+    Ok(aside)
+}
+
+/// Who was there for a message, and who heard it; `None` for everybody.
+type Knowing = (Option<Vec<i64>>, Option<Vec<i64>>);
+
+/// The messages off `path` that say who missed something a topic tells of
+/// (#1060). It can tell of all that comes after `path`, which a copy must not
+/// get, so these stand for the others that the same members were there for
+/// and heard.
+/// Of each run of messages down to one it tells of: the first that each set
+/// of members was there for, and the last such that it tells of. Whether a
+/// member missed something, and whether that was before they were first there,
+/// then comes out as with all of them. `there` keeps what was looked up.
+fn stand_ins(
+    conn: &Connection,
+    tree: &Tree,
+    path: &HashSet<i64>,
+    ranges: &[Range],
+    there: &mut HashMap<i64, Knowing>,
+) -> Result<HashSet<i64>> {
+    let mut told: HashSet<i64> = HashSet::new();
+    for r in ranges {
+        told.extend(tree.up(r.last).take_while(|id| *id >= r.first));
+    }
+    told.retain(|id| !path.contains(id));
+    // Ids rise along a branch, so the end of a run comes before the rest.
+    let mut ends: Vec<i64> = told.iter().copied().collect();
+    ends.sort_unstable_by(|a, b| b.cmp(a));
+    let mut passed: HashSet<i64> = HashSet::new();
+    let mut kept = HashSet::new();
+    for end in ends {
+        if passed.contains(&end) {
+            continue;
+        }
+        let run: Vec<i64> = tree.up(end).take_while(|id| !path.contains(id)).collect();
+        for &id in &run {
+            if let Entry::Vacant(e) = there.entry(id) {
+                let present = crate::presence::knowing(conn, id)?;
+                e.insert((present, crate::hearing::audience(conn, id)?));
+            }
+        }
+        let (mut first, mut last) = (HashMap::new(), HashMap::new());
+        for &id in &run {
+            let who = &there[&id];
+            first.insert(who, id);
+            if told.contains(&id) {
+                last.entry(who).or_insert(id);
+            }
+        }
+        kept.extend(first.into_values().chain(last.into_values()));
+        passed.extend(run);
+    }
+    Ok(kept)
 }
 
 /// Carries each member's join and leave points into a copy. Both point at

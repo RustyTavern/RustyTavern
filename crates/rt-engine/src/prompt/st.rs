@@ -21,13 +21,16 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
 
 /// `shown` holds the ids of the messages in `Input::history`. A text that
 /// belongs to another message is left out: the speaker may not know that
-/// message, or it is on another branch.
-pub(super) fn add(loaded: Loaded, shown: &[i64], input: &mut Input) {
+/// message, or it is on another branch. So is one after a message the speaker
+/// did not hear, the first of which is `unheard`: it can tell of all that
+/// came before it (#1155).
+pub(super) fn add(loaded: Loaded, shown: &[i64], unheard: Option<i64>, input: &mut Input) {
     let mut placed: Vec<Injection> = loaded
         .into_iter()
         .filter_map(|(name, p)| {
             let depth = match p.place {
                 Place::Depth(d) => d as usize,
+                Place::After(id) if unheard.is_some_and(|first| first <= id) => return None,
                 Place::After(id) => shown.iter().rev().position(|s| *s == id)?,
             };
             Some(Injection {
@@ -77,7 +80,7 @@ mod tests {
             context_length: context,
             ..Input::default()
         };
-        add(list, shown, &mut input);
+        add(list, shown, None, &mut input);
         assert!(
             input
                 .injections
@@ -102,6 +105,22 @@ mod tests {
         let got = depths(list, &[4, 5, 9], 4000);
         let want = [("after 9", 0), ("after 5", 1), ("at 2", 2)];
         assert_eq!(got, want.map(|(t, d)| (t.to_string(), d)));
+    }
+
+    #[test]
+    fn text_after_a_message_the_speaker_did_not_hear_is_left_out() {
+        let list = vec![
+            text("after 4", Place::After(4)),
+            text("after 5", Place::After(5)),
+            text("after 9", Place::After(9)),
+        ];
+        let mut input = Input {
+            context_length: 4000,
+            ..Input::default()
+        };
+        add(list, &[4, 5, 9], Some(5), &mut input);
+        let left: Vec<&str> = input.injections.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(left, ["after 4"]);
     }
 
     #[test]

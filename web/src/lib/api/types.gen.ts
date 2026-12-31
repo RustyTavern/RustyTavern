@@ -130,7 +130,12 @@ export type PartKind = "text" | "reasoning" | "tool_call" | "tool_result" | "ima
 
 export type Part = { kind: PartKind, content: string, };
 
-export type Message = { id: number, chat_id: number, parent_id: number | null, author_kind: AuthorKind, author_id: number | null, author_name: string, hidden: boolean, status: MessageStatus, active_swipe: number, swipe_count: number, parts: Array<Part>, rev: number, created_at: number, extra?: unknown, 
+export type Message = { id: number, chat_id: number, parent_id: number | null, author_kind: AuthorKind, author_id: number | null, author_name: string, hidden: boolean, 
+/**
+ * The characters who hear it, when the user picked some of a group.
+ * Absent when everybody does.
+ */
+heard_by?: Array<number>, status: MessageStatus, active_swipe: number, swipe_count: number, parts: Array<Part>, rev: number, created_at: number, extra?: unknown, 
 /**
  * Live messages with the same parent (branches), this one included.
  */
@@ -219,7 +224,11 @@ character_id?: number,
 /**
  * Hashes from `POST /api/attachments`, shown after the text.
  */
-images?: Array<string>, };
+images?: Array<string>, 
+/**
+ * In a group chat, the members who hear it; empty for everybody.
+ */
+heard_by?: Array<number>, };
 
 export type Attachment = { hash: string, mime: string, width: number, height: number, size: number, };
 
@@ -235,7 +244,11 @@ export type MoveHead = { op_id: string, message_id: number,
  */
 exact: boolean, };
 
-export type EditMessage = { op_id: string, base_rev: number, swipe?: number, text?: string, reasoning?: string, hidden?: boolean, };
+export type EditMessage = { op_id: string, base_rev: number, swipe?: number, text?: string, reasoning?: string, hidden?: boolean, 
+/**
+ * In a group chat, who hears it from now on; empty for everybody.
+ */
+heard_by?: Array<number>, };
 
 export type SwipeOp = { op_id: string, base_rev: number, index: number, };
 
@@ -1063,7 +1076,12 @@ recalled?: Array<RecalledMessage>,
  * The tool calls the preset starts the reply with. Only in a preview:
  * a sent request has them with their results.
  */
-first_calls?: Array<FirstCall>, };
+first_calls?: Array<FirstCall>, 
+/**
+ * Why this prompt is not sent: it has no room for the newest message.
+ * Only in a preview.
+ */
+does_not_fit?: string, };
 
 export type RecalledMessage = { message_id: number, 
 /**
@@ -1084,6 +1102,11 @@ name: string, history: MemberHistory,
  * History messages they were not in the chat for.
  */
 messages: number, 
+/**
+ * Messages they did not hear: the prompt only says that they were
+ * whispered.
+ */
+unheard: number, 
 /**
  * The chat summary was left out: it covers something they may not
  * know.
@@ -1554,7 +1577,7 @@ export type RestoreMemory = { op_id: string, base_rev: number,
  */
 rev: number, };
 
-export type MemoryLeftOutWhy = "budget" | "not_there";
+export type MemoryLeftOutWhy = "budget" | "not_there" | "not_heard";
 
 export type MemoryLeftOut = { memory_id: number, 
 /**

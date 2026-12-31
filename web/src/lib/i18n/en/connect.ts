@@ -26,6 +26,7 @@ export const connect = {
     unreachable: 'Nothing answered at {address}. Check that the address is right, that RustyTavern is running there, and that this computer is on the same network or VPN.',
     timeout: '{address} took too long to answer. Check the address, and that a firewall on the server lets this computer in.',
     certificate: 'This computer does not trust the certificate of {address}. Use the exact name the certificate was made for, or install its authority on this computer, then connect again.',
+    noAuthorities: 'This computer has no list of trusted certificate authorities, so {address} cannot be checked. Install the ca-certificates package on this computer, then connect again.',
     noHttps: '{address} does not answer with HTTPS. If the server has no certificate, start the address with http:// instead.',
     notRustytavern: 'Something answered at {address}, but it is not a RustyTavern server. Check the port number.',
     redirected: '{address} sends visitors to {to}. Enter that address instead.',

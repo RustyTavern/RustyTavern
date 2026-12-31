@@ -29,7 +29,7 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 
 | What you use | What has to be installed |
 |---|---|
-| The server: `--headless`, the command line | The `ca-certificates` package, which nearly every system has |
+| The server: `--headless`, the command line | Nothing more. For https addresses (card sites, online models, extension downloads) the `ca-certificates` package, which nearly every system has. Without it those requests fail with a message that names it, and work once it is installed |
 | The Servo window (default) | fontconfig and EGL (Mesa or your graphics driver); on X11 also libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
 | The system webview: `--webview=system`, or when Servo cannot start | WebKitGTK 4.1, which brings GTK 3 |
 
@@ -60,6 +60,10 @@ The window can show a RustyTavern server that runs somewhere else, such as a hom
 - The page that asks for the address runs on its own loopback port and needs a random token, so a server cannot read or change the choice. The most it can do is open that page.
 - The certificate must be one this computer trusts; there is no way to skip a bad one when connecting. For a private authority, install it in the operating system's certificate store. See [https.md](https.md).
 - An `http://` address is not encrypted. Use one only at home or over a VPN.
+
+## Size of the Servo window
+
+The window opens at 1280x860, or smaller when the screen has no room for that. On Windows the whole window lies off the taskbar. On macOS and on X11 room is left for the title bar and panels, and with several screens the smallest one counts, because the window can open on any of them. On Wayland the desktop says how much room there is. The rules are in `crates/rt-servo-host/src/fit.rs`.
 
 ## Tray icon and closing
 
@@ -94,7 +98,7 @@ A pull request that changes this program, or a file it includes from `rt-desktop
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
 
-It also closes the window on Wayland, in a `sway` without a screen, and picks a file with a real click, so it needs `sway` and `xdotool` installed.
+It also closes the window on Wayland, in a `sway` without a screen, and picks a file with a real click, so it needs `sway` and `xdotool` installed. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
 
 The window of the system webview on Linux has the same kind of test:
 
