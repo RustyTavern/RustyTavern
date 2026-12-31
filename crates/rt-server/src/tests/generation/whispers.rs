@@ -380,3 +380,43 @@ async fn a_memory_of_a_purged_whisper_is_turned_off() {
         assert_eq!((m.enabled, m.chat_id), (on, None));
     }
 }
+
+/// A fact that ended in a whisper still holds for one who did not hear it.
+#[tokio::test]
+async fn a_change_a_member_did_not_hear_is_none_to_them() {
+    use rt_store::memory::{entries::End, item};
+    let t = Told::new().await;
+    let (g, chat) = (&t.g, t.g.chat);
+    let open = say_in(g, chat, "op-wh-say001", "It rains.").await;
+    let secret = t.whisper("op-wh-say002", SECRET, &[t.sera]).await;
+    let book = t.book("op-wh-book01", &format!("chat:{chat}")).await;
+    for (n, (who, at, holds)) in [
+        (t.ann, secret, [false, true]),
+        (t.ann, open, [false, false]),
+        (t.sera, secret, [false, false]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("trusts nobody {n}");
+        let body = json!({"op_id": format!("op-wh-fact{n:02}"), "kind": "fact",
+                          "character_id": who, "content": text});
+        let path = format!("/api/memory/books/{book}/memories");
+        let made = ok(g, &path, body).await;
+        let fact = (made["id"].as_i64().unwrap(), made["rev"].as_i64().unwrap());
+        assert_eq!(t.told(&text).await, [who == t.sera, who == t.ann]);
+        let me = g.me;
+        let end = End {
+            chat_id: chat,
+            message_id: at,
+            read: Vec::new(),
+        };
+        g.h.store
+            .write(rt_store::Durability::Full, move |tx| {
+                item::end(tx, me, fact, end).map(drop)
+            })
+            .await
+            .unwrap();
+        assert_eq!(t.told(&text).await, holds, "{n}");
+    }
+}
