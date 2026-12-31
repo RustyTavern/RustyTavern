@@ -225,7 +225,7 @@ scripts/vm-test-windows --prepare     # only build the machine
 The first run downloads Microsoft's evaluation of Windows 11 Enterprise (7 GB) and installs it without questions. On the Fedora PC the installation took 10 minutes and 12 GB of disk, and a test after that under 2 minutes. Every test runs on a copy that is deleted afterwards, in two stages: `clean` is Windows as installed, `runtime` adds Microsoft's Visual C++ runtime, which many programs bring along. The checks are those of the Linux machines. A window check fails when the window is blank or the other engine opened it. Results are in `~/rt-vms/results/`, with a screenshot and a log for each window.
 
 - **The evaluation lasts 90 days.** Windows then shuts down every hour, so the script builds a new machine after 85 days.
-- **There is no graphics card in it.** Windows draws with its basic driver, which has no OpenGL that Servo can use, so `window-servo` fails there (#1169). Everything else about the window is checked with the system webview.
+- **There is no graphics card in it.** Windows draws with its basic driver and Servo uses the processor through Direct3D. `window-servo` fails there with a release up to 0.5.1 (#1169). Drawing with a real graphics card is still a check by hand.
 - The answers for Windows Setup and the scripts that run inside are in `scripts/vm-windows/`. A change to them builds a new machine.
 
 ## What cannot be checked here
