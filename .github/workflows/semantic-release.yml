@@ -38,7 +38,7 @@ jobs:
       actions: read
       checks: read
       pull-requests: read
-    uses: AbyssinianSystems/release-workflows/.github/workflows/start.yml@6f4ce6a469d50c3683fea25364c8533551b98fc7 # release-workflows#7, not tagged yet
+    uses: AbyssinianSystems/release-workflows/.github/workflows/start.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       branch: ${{ inputs.branch }}
       mode: ${{ inputs.mode }}
@@ -47,7 +47,7 @@ jobs:
   build:
     needs: start
     if: needs.start.outputs.sha != ''
-    uses: AbyssinianSystems/release-workflows/.github/workflows/build-parts.yml@6f4ce6a469d50c3683fea25364c8533551b98fc7 # release-workflows#7, not tagged yet
+    uses: AbyssinianSystems/release-workflows/.github/workflows/build-parts.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
@@ -179,7 +179,7 @@ jobs:
   # system, not one for each part, for the same reason.
   build-mac:
     needs: [start, build, e2e, docker]
-    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@6f4ce6a469d50c3683fea25364c8533551b98fc7 # release-workflows#7, not tagged yet
+    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
@@ -196,7 +196,7 @@ jobs:
       contents: write
       actions: read
       id-token: write
-    uses: AbyssinianSystems/release-workflows/.github/workflows/finish.yml@6f4ce6a469d50c3683fea25364c8533551b98fc7 # release-workflows#7, not tagged yet
+    uses: AbyssinianSystems/release-workflows/.github/workflows/finish.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
