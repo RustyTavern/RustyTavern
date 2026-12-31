@@ -397,7 +397,8 @@ pub fn unembedded(
         .join(",");
     let mut st = conn.prepare(&format!(
         "SELECT m.id, p.content,
-           (SELECT count(*) FROM message_vectors d WHERE d.search_id = m.id AND d.model = ?1)
+           (SELECT count(*) FROM message_vectors d WHERE d.search_id = m.id AND d.model = ?1
+              AND d.piece >= 0)
          FROM search_map m
          JOIN message_parts p
            ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
@@ -451,13 +452,15 @@ pub fn put_vectors(
         return Ok(false);
     }
     if first == 0 {
-        // Another model's, or of a text that was split another way.
+        // Another model's, the single vector from before a text had pieces
+        // (piece -1), or of a text that was split another way.
         conn.prepare_cached("DELETE FROM message_vectors WHERE search_id = ?1")?
             .execute([search_id])?;
     } else {
         let before: i64 = conn
             .prepare_cached(
-                "SELECT count(*) FROM message_vectors WHERE search_id = ?1 AND model = ?2",
+                "SELECT count(*) FROM message_vectors WHERE search_id = ?1 AND model = ?2
+                 AND piece >= 0",
             )?
             .query_row(rusqlite::params![search_id, model], |r| r.get(0))?;
         if before != first as i64 {

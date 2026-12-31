@@ -197,11 +197,12 @@ async fn the_snippet_comes_from_the_piece_that_was_found() {
         .unwrap();
 }
 
-/// Vectors from before stand for the start of a message only, so the
-/// migration drops them and the messages are indexed again.
+/// Vectors from before stand for the start of a message only. They keep the
+/// message findable until it is indexed again, and then go.
 #[tokio::test]
-async fn the_migration_has_every_message_indexed_again() {
-    let (_dir, store, user, _) = world("one two three").await;
+async fn the_migration_keeps_old_vectors_until_a_message_is_indexed_again() {
+    let text = "one two three";
+    let (_dir, store, user, id) = world(text).await;
     let sql = rt_store::migrate::MIGRATIONS
         .iter()
         .find(|m| m.name == "message_vector_pieces")
@@ -209,24 +210,59 @@ async fn the_migration_has_every_message_indexed_again() {
         .sql;
     store
         .write(Durability::Full, move |tx| {
+            // As it was before, with a vector that lost its text.
             tx.execute_batch(
                 "DROP TABLE message_vectors;
                  CREATE TABLE message_vectors (
                      search_id INTEGER PRIMARY KEY, model TEXT NOT NULL, vector BLOB NOT NULL
                  ) STRICT;
-                 INSERT INTO message_vectors SELECT id, 'm', x'00' FROM search_map;",
+                 INSERT INTO message_vectors SELECT id, 'm', x'00000000' FROM search_map;
+                 INSERT INTO message_vectors VALUES (999, 'm', x'00000000');",
             )?;
             tx.execute_batch(sql)?;
+            let rows = |tx: &Connection| -> i64 {
+                tx.query_row("SELECT count(*) FROM message_vectors", [], |r| r.get(0))
+                    .unwrap()
+            };
+            assert_eq!(rows(tx), 1);
+            // Found by its start, but not indexed yet.
+            assert_eq!(stored(tx, user, MODEL), [(0, 13)]);
             assert_eq!(state(tx, user, MODEL), (Some(0), 0));
-            // The trigger that clears the vectors of a removed text still works.
-            tx.execute(
-                "INSERT INTO message_vectors SELECT id, 0, 'm', 0, 3, 1, x'00' FROM search_map",
-                [],
-            )?;
+            assert!(!search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                1,
+                &[piece(4, 7)],
+                false
+            )?);
+
+            assert!(search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                0,
+                &[piece(0, 3)],
+                false
+            )?);
+            assert_eq!(stored(tx, user, MODEL), [(0, 3)]);
+            assert_eq!(state(tx, user, MODEL), (Some(1), 0));
+            assert!(search::put_vectors(
+                tx,
+                MODEL,
+                id,
+                text,
+                1,
+                &[piece(4, 13)],
+                true
+            )?);
+            assert_eq!(state(tx, user, MODEL), (None, 1));
+
+            // The trigger that clears the vectors of a removed text is back.
             tx.execute("DELETE FROM message_parts", [])?;
-            let left: i64 =
-                tx.query_row("SELECT count(*) FROM message_vectors", [], |r| r.get(0))?;
-            assert_eq!(left, 0);
+            assert_eq!(rows(tx), 0);
             Ok(())
         })
         .await
