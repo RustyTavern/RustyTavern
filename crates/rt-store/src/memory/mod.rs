@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, StoreError};
 
-pub(crate) use copy::copy_books;
+pub(crate) use copy::{copy_books, told_in_copies};
 pub use prompt::{ForPrompt, books_for_prompt};
 pub use summary::*;
 pub use told::{BranchNow, SummaryRead, branch_now};
