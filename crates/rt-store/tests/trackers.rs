@@ -130,6 +130,7 @@ impl W<'_> {
             swipe_index: Some(plan.swipe_index),
             read: plan.read,
             trackers: plan.trackers,
+            cast: plan.cast,
             then: plan.then,
             again: false,
             left: 0,
@@ -340,7 +341,7 @@ fn a_bad_answer_keeps_the_last_state_and_can_be_tried_again() {
         assert!(error.contains("from 0 to 100"), "{error}");
         assert!(!error.contains("scene"));
         assert_eq!(w.values(scene), json!({"1": "alley"}));
-        assert_eq!(w.values(stats), json!({}));
+        assert_eq!(w.values(stats), json!({"5": {"Mira": {}, "You": {}}}));
         let shown = trackers::job_shown(w.c, w.user, w.chat)?.unwrap().0;
         assert_eq!(shown.id, g.id);
         // Not on its own, about the same message. By hand, only what failed.
@@ -352,7 +353,10 @@ fn a_bad_answer_keeps_the_last_state_and_can_be_tried_again() {
             &w.queue(plan),
             &json!({"stats": {"Characters": {"Mira": {"Health": 50}}}}),
         );
-        assert_eq!(w.values(stats), json!({"5": {"Mira": {"1": 50}}}));
+        assert_eq!(
+            w.values(stats),
+            json!({"5": {"Mira": {"1": 50}, "You": {}}})
+        );
         assert_eq!(trackers::job_shown(w.c, w.user, w.chat)?, None);
         Ok(())
     });
@@ -733,10 +737,10 @@ fn a_file_says_which_messages_changed_after_an_update_read_them() {
         };
         import(false);
         assert!(!w.state(t).unwrap().edited);
-        assert_eq!(w.values(t), json!({"5": {"Mira": {"1": 90}}}));
+        assert_eq!(w.values(t), json!({"5": {"Mira": {"1": 90}, "You": {}}}));
         let plan = w.plan(None, false).unwrap();
         assert_eq!(plan.messages, [m]);
-        let from = json!({"5": {"Mira": {"1": 100}}});
+        let from = json!({"5": {"Mira": {"1": 100}, "You": {}}});
         assert_eq!(json!(plan.trackers[0].values), from);
 
         import(true);
@@ -748,7 +752,7 @@ fn a_file_says_which_messages_changed_after_an_update_read_them() {
         assert_eq!(outdated().outdated, last.outdated);
         // What the person wrote stays, and the message counts once.
         w.end(&w.queue(plan), &health(70));
-        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}}});
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}, "You": {}}});
         assert_eq!(w.values(t), now);
         assert_eq!(w.plan(None, false), None);
         assert!(outdated().outdated.is_empty());
@@ -803,11 +807,11 @@ fn hand_changes_from_a_file_stay_when_the_message_is_edited_later() {
         text("Mira loses 30.");
         let plan = w.plan(None, false).unwrap();
         assert_eq!(plan.messages, [m]);
-        let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}}});
+        let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}, "You": {}}});
         assert_eq!(json!(plan.trackers[0].values), from);
         assert_eq!(plan.trackers[0].values, here.trackers[0].values);
         w.end(&w.queue(plan), &health(70));
-        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}}});
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 70}, "You": {}}});
         assert_eq!(w.values(t), now);
         // Still theirs after the message was read again.
         let who = &exported().changed["stats"]["Characters"];
@@ -971,10 +975,10 @@ fn a_message_read_again_counts_once_beside_an_edit() {
         for text in ["Mira loses 10. She sits.", "Mira loses 10. She stands."] {
             go_on(text);
             let p = w.plan(None, false).unwrap();
-            let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}}});
+            let from = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 100}, "You": {}}});
             assert_eq!(json!(p.trackers[0].values), from, "{text}");
             w.end(&w.queue(p), &health(90));
-            let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 90}}});
+            let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 90}, "You": {}}});
             assert_eq!(w.values(t), now, "{text}");
         }
         // The same for an edit while the model reads.
@@ -982,10 +986,10 @@ fn a_message_read_again_counts_once_beside_an_edit() {
         let g = w.queue(w.plan(None, false).unwrap());
         w.edit(t, json!({"5": {"Ash": {"1": 8}}}))?;
         w.end(&g, &health(85));
-        let now = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 85}}});
+        let now = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 85}, "You": {}}});
         assert_eq!(w.values(t), now);
         let p = w.plan(None, true).unwrap();
-        let from = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 100}}});
+        let from = json!({"5": {"Ash": {"1": 8}, "Mira": {"1": 100}, "You": {}}});
         assert_eq!(json!(p.trackers[0].values), from);
         Ok(())
     });
@@ -1091,6 +1095,106 @@ fn many_failing_trackers_are_asked_once_each() {
             w.end(&w.queue(p), &json!("no"));
         }
         assert_eq!(n, 22);
+        Ok(())
+    });
+}
+
+fn wears(what: Value) -> Value {
+    json!({"outfit": {"Characters": {"Mira": {"Wears": what}}}})
+}
+
+#[test]
+fn the_first_update_fills_in_who_is_in_the_chat() {
+    with(|w| {
+        // Ids: 1 and 2 are the fields for each, 3 is the set.
+        let t = w.on("outfit");
+        w.update(wears(json!("a red dress")));
+        assert_eq!(
+            w.values(t),
+            json!({"3": {"Mira": {"1": "a red dress"}, "You": {}}})
+        );
+        // Who was taken out stays out.
+        w.edit(t, json!({"3": {"You": null}}))?;
+        w.say("I look at you.");
+        w.update(json!({}));
+        assert_eq!(w.values(t), json!({"3": {"Mira": {"1": "a red dress"}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_name_taken_out_while_the_first_message_is_read_again_stays_out() {
+    with(|w| {
+        let t = w.on("outfit");
+        w.update(wears(json!("a red dress")));
+        let job = w.queue(w.plan(None, true).unwrap());
+        w.edit(t, json!({"3": {"You": null}}))?;
+        w.end(&job, &wears(json!("a red dress")));
+        assert_eq!(w.values(t), json!({"3": {"Mira": {"1": "a red dress"}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_name_added_by_hand_in_another_case_is_listed_once() {
+    for (answer, want) in [
+        (json!({}), json!({"1": "a blue coat"})),
+        (
+            json!({"outfit": {"Characters": {"Mira": {"Wears": "a red dress", "State of clothes": "wet"}}}}),
+            json!({"1": "a blue coat", "2": "wet"}),
+        ),
+    ] {
+        with(move |w| {
+            let t = w.on("outfit");
+            let job = w.queue(w.plan(None, false).unwrap());
+            w.edit(t, json!({"3": {"mira": {"1": "a blue coat"}}}))?;
+            w.end(&job, &answer);
+            assert_eq!(w.values(t), json!({"3": {"mira": want, "You": {}}}));
+            Ok(())
+        });
+    }
+}
+
+#[test]
+fn a_set_that_was_emptied_stays_empty() {
+    with(|w| {
+        let t = w.on("outfit");
+        w.update(wears(json!("a red dress")));
+        w.edit(t, json!({"3": null}))?;
+        w.say("Nobody is here.");
+        w.update(json!({}));
+        assert_eq!(w.values(t), json!({}));
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_during_the_first_update_wins_and_the_names_are_still_filled_in() {
+    with(|w| {
+        let t = w.on("outfit");
+        let job = w.queue(w.plan(None, false).unwrap());
+        w.edit(t, json!({"3": {"Mira": {"1": "a blue coat"}}}))?;
+        w.end(&job, &wears(json!("a red dress")));
+        assert_eq!(
+            w.values(t),
+            json!({"3": {"Mira": {"1": "a blue coat"}, "You": {}}})
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn an_update_queued_before_names_were_filled_in_is_read_as_it_was() {
+    with(|w| {
+        let t = w.on("outfit");
+        let job = w.queue(w.plan(None, false).unwrap());
+        w.c.execute(
+            "UPDATE generations SET detail = json_remove(detail, '$.cast') WHERE id = ?1",
+            [job.id],
+        )?;
+        let done = w.end(&job, &wears(json!("a red dress")));
+        assert_eq!(done.status, "done");
+        assert_eq!(w.values(t), json!({"3": {"Mira": {"1": "a red dress"}}}));
         Ok(())
     });
 }

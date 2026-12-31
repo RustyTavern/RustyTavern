@@ -21,7 +21,7 @@ use crate::sync;
 
 pub(crate) use copy::copy_chat;
 pub use copy::{Exported, ExportedState, Imported, export, find_or_create, import_state};
-pub use job::{Ask, Base, Plan, TrackerJob, job_shown, plan, running};
+pub use job::{Ask, Base, Plan, TrackerJob, asked, job_shown, plan, running, start};
 pub(crate) use job::{drop_unneeded, moved, settle};
 pub(crate) use states::{PUT_BACK, REMOVED, remove_swipe};
 pub use states::{Seen, State, current, edit, for_prompt};

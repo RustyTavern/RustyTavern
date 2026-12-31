@@ -16,7 +16,7 @@ use super::{get, on_in};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::generations::{self as gens, GenView, OWNER_TRACKER};
-use crate::{memory, message_versions};
+use crate::{memory, message_versions, names};
 
 /// The stored state an update started from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +47,9 @@ pub struct TrackerJob {
     /// Hash of the message's text that the model read.
     pub read: String,
     pub trackers: Vec<Ask>,
+    /// See [`Plan::cast`].
+    #[serde(default)]
+    pub cast: Vec<String>,
     /// The trackers that are behind too, but have read up to another message.
     /// Their turn is next when somebody asked for all of them.
     #[serde(default)]
@@ -73,10 +76,33 @@ pub struct Plan {
     pub swipe_index: i64,
     pub read: String,
     pub trackers: Vec<Ask>,
+    /// The characters in the chat and the user, by name. A tracker that keeps
+    /// something for each character and has no state yet starts with them.
+    pub cast: Vec<String>,
     /// Trackers that are behind too, but have read up to another message.
     pub then: Vec<i64>,
     /// The messages to read, newest first, without hidden ones.
     pub messages: Vec<i64>,
+}
+
+/// What the model is asked about, from the states of [`start`].
+pub fn asked<'a>(trackers: &'a [Ask], start: &'a [Values]) -> Vec<Asked<'a>> {
+    let one = |(a, values): (&'a Ask, &'a Values)| Asked {
+        name: &a.name,
+        fields: &a.fields,
+        values,
+    };
+    trackers.iter().zip(start).map(one).collect()
+}
+
+/// Each tracker's state as the model sees it: one that has none yet starts
+/// with the names in `cast`.
+pub fn start(trackers: &[Ask], cast: &[String]) -> Vec<Values> {
+    let one = |a: &Ask| match a.base {
+        Some(_) => a.values.clone(),
+        None => rules::with_cast(&a.fields, &a.values, cast),
+    };
+    trackers.iter().map(one).collect()
 }
 
 fn state(g: &GenView) -> Option<TrackerJob> {
@@ -263,6 +289,7 @@ pub fn plan(
         swipe_index: swipe,
         read,
         trackers,
+        cast: names::cast(conn, user_id, chat_id)?,
         then,
         messages: messages[..since(after)].to_vec(),
     }))
@@ -305,15 +332,10 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
     if !there {
         return Ok(None);
     }
-    let asked: Vec<Asked> = job
-        .trackers
-        .iter()
-        .map(|a| Asked {
-            name: &a.name,
-            fields: &a.fields,
-            values: &a.values,
-        })
-        .collect();
+    // Not kept in `values`, which say what was stored: a name that is only
+    // filled in must not look like one a person took out meanwhile.
+    let start = start(&job.trackers, &job.cast);
+    let asked = asked(&job.trackers, &start);
     let (mut wrong, mut failed) = (Vec::new(), Vec::new());
     for (ask, answer) in job
         .trackers
@@ -347,6 +369,8 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 let mine = rules::fit(&tracker.fields, &now.values);
                 let before = rules::fit(&tracker.fields, &now.before);
                 let from = rules::fit(&tracker.fields, &ask.values);
+                let edited = row.edited.as_ref().unwrap_or(&row.value);
+                let theirs = rules::without_taken_out(&tracker.fields, theirs, &row.value, edited);
                 rules::merge(&from, &mine, &theirs).map(|all| {
                     // Without the person's changes, so they are still known
                     // as theirs when the message is read once more.

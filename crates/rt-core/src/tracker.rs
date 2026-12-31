@@ -17,6 +17,9 @@ pub const MAX_FIELDS: usize = 20;
 /// Most fields kept for each character.
 pub const MAX_CHARACTER_FIELDS: usize = 10;
 pub const MAX_CHARACTERS: usize = 30;
+/// Most names filled in at the start. The rest is room for whoever the story
+/// brings in.
+pub const MAX_CAST: usize = 20;
 pub const MAX_ITEMS: usize = 60;
 /// Most characters in one item of a list.
 pub const MAX_ITEM: usize = 300;
@@ -504,13 +507,17 @@ pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, St
     sized(join(base, mine, theirs))
 }
 
+/// The value of a key, which can be a character's name in another case.
+fn entry<'a>(values: &'a Values, key: &str) -> Option<&'a Value> {
+    let other = || values.iter().find(|(k, _)| same(k, key)).map(|(_, v)| v);
+    values.get(key).or_else(other)
+}
+
 fn join(base: &Values, mine: &Values, theirs: &Values) -> Values {
     let mut out = Values::new();
-    let keys = mine
-        .keys()
-        .chain(theirs.keys().filter(|k| !mine.contains_key(*k)));
+    let keys = mine.keys().chain(theirs.keys().filter(|k| !has(mine, k)));
     for key in keys {
-        let (b, m, t) = (base.get(key), mine.get(key), theirs.get(key));
+        let (b, m, t) = (entry(base, key), entry(mine, key), entry(theirs, key));
         let value = match (m, t) {
             _ if m == b => t.cloned(),
             _ if t == b => m.cloned(),
@@ -526,6 +533,64 @@ fn join(base: &Values, mine: &Values, theirs: &Values) -> Values {
         }
     }
     out
+}
+
+/// The state an update starts from: `values`, and where a field for
+/// characters has nobody yet, the names in `cast` with nothing filled in.
+///
+/// A model that sees the names answers under them, and in the right place.
+/// Only for a tracker without a state: in one that has a state, whoever is
+/// missing may have been taken out.
+pub fn with_cast(fields: &[Field], values: &Values, cast: &[String]) -> Values {
+    let mut names = Values::new();
+    // A name that is empty or too long cannot be stored.
+    for who in cast.iter().filter_map(|who| name(who).ok()) {
+        if !has(&names, &who) {
+            names.insert(who, Values::new().into());
+        }
+    }
+    let mut out = values.clone();
+    if names.is_empty() || names.len() > MAX_CAST {
+        return out;
+    }
+    for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
+        out.entry(f.key()).or_insert_with(|| names.clone().into());
+    }
+    out
+}
+
+/// An update of a state that a person changed while it ran, without the
+/// names that were only filled in again and that the person had taken out:
+/// `was` has them and `mine` does not.
+pub fn without_taken_out(
+    fields: &[Field],
+    mut theirs: Values,
+    was: &Values,
+    mine: &Values,
+) -> Values {
+    for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
+        let key = f.key();
+        let listed = |set: &Values, who: &str| {
+            let set = set.get(&key).and_then(Value::as_object);
+            set.is_some_and(|set| has(set, who))
+        };
+        let Some(Value::Object(set)) = theirs.get_mut(&key) else {
+            continue;
+        };
+        set.retain(|who, v| {
+            let empty = v.as_object().is_some_and(Map::is_empty);
+            !(empty && listed(was, who) && !listed(mine, who))
+        });
+        if set.is_empty() {
+            theirs.shift_remove(&key);
+        }
+    }
+    theirs
+}
+
+/// Whether a set of characters has this one.
+fn has(set: &Values, who: &str) -> bool {
+    set.keys().any(|k| same(k, who))
 }
 
 /// One tracker in a request: its name, its fields and the state so far.
@@ -596,6 +661,69 @@ pub fn from_names(fields: &[Field], named: &Map<String, Value>) -> Values {
     out
 }
 
+/// The characters a model put right under the tracker instead of under its
+/// one field for them. With two such fields nobody knows which it meant.
+fn misplaced<'a>(t: &Asked<'a>, changes: &Values) -> Option<(&'a Field, Values)> {
+    let mut sets = t.fields.iter().filter(|f| f.kind == FieldKind::Characters);
+    let (Some(set), None) = (sets.next(), sets.next()) else {
+        return None;
+    };
+    let there = t.values.get(&set.key()).and_then(Value::as_object);
+    let found: Values = changes
+        .iter()
+        .filter(|(who, v)| {
+            let listed = there.is_some_and(|set| has(set, who));
+            // Such as "Character": the field itself, not somebody new.
+            let field_name = singular(who) == singular(&set.name);
+            (listed || !field_name)
+                && field(t.fields, who, By::Name).is_none()
+                && match v {
+                    Value::Object(o) => known(&set.fields, o, By::Name) || (listed && o.is_empty()),
+                    Value::Null => listed,
+                    _ => false,
+                }
+        })
+        .map(|(who, v)| (who.clone(), v.clone()))
+        .collect();
+    (!found.is_empty()).then_some((set, found))
+}
+
+fn singular(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    name.strip_suffix('s').map(str::to_string).unwrap_or(name)
+}
+
+/// The changes with every character under the field for characters.
+fn in_place(t: &Asked, mut changes: Values) -> Values {
+    let Some((set, found)) = misplaced(t, &changes) else {
+        return changes;
+    };
+    changes.retain(|k, _| !found.contains_key(k));
+    let key = changes.keys().find(|k| same(k, &set.name)).cloned();
+    match key.and_then(|k| changes.get_mut(&k)) {
+        Some(Value::Object(o)) => {
+            for (who, v) in found {
+                let k = o.keys().find(|k| same(k, &who)).cloned();
+                match (k.and_then(|k| o.get_mut(&k)), v) {
+                    (Some(Value::Object(there)), Value::Object(more)) => there.extend(more),
+                    (Some(there), v) => *there = v,
+                    (None, v) => {
+                        o.insert(who, v);
+                    }
+                }
+            }
+        }
+        // It cannot be empty and have somebody in it.
+        Some(v @ Value::Null) => *v = found.into(),
+        // Something else is wrong with it, which the caller will say.
+        Some(_) => {}
+        None => {
+            changes.insert(set.name.clone(), found.into());
+        }
+    }
+    changes
+}
+
 /// Reads an answer to [`request`]: the new state of each tracker, in order,
 /// or why its part of the answer does not fit.
 ///
@@ -621,9 +749,14 @@ pub fn read(output: &str, trackers: &[Asked], cut: bool) -> Vec<Result<Values, S
                 _ => wrong = Some(i),
             }
         }
-        // With one tracker, models leave out its name.
+        // With one tracker, models leave out its name. A character then has
+        // to be one it knows: any other name may be meant for the tracker.
         if let ([t], false, false) = (trackers, named, cut)
-            && known(t.fields, o, By::Name)
+            && (known(t.fields, o, By::Name)
+                || misplaced(t, o).is_some_and(|(set, found)| {
+                    let there = t.values.get(&set.key()).and_then(Value::as_object);
+                    there.is_some_and(|there| found.keys().any(|who| has(there, who)))
+                }))
         {
             changes[0].extend(o.clone());
             named = true;
@@ -648,7 +781,7 @@ pub fn read(output: &str, trackers: &[Asked], cut: bool) -> Vec<Result<Values, S
             if wrong == Some(i) {
                 return Err("The answer has no entries for it.".into());
             }
-            apply(t.fields, t.values, &c, By::Name)
+            apply(t.fields, t.values, &in_place(t, c), By::Name)
         })
         .collect()
 }
@@ -905,6 +1038,94 @@ mod tests {
             got,
             Ok(json!({"5": {"Mira": {"1": 75, "3": "calm"}, "Bo": {"3": "new"}}}))
         );
+    }
+
+    #[test]
+    fn a_field_for_characters_starts_with_the_names_of_the_cast() {
+        let cast = ["Mira", " mira ", "", "Sam"].map(String::from);
+        let stats = made("stats");
+        let start = with_cast(&stats, &Values::new(), &cast);
+        assert_eq!(
+            Value::from(start.clone()),
+            json!({"5": {"Mira": {}, "Sam": {}}})
+        );
+        assert_eq!(text("Stats", &stats, &start), None, "nothing to tell yet");
+        // Somebody chose who is in it.
+        let chosen = map(json!({"5": {"Ash": {"1": 10}}}));
+        assert_eq!(with_cast(&stats, &chosen, &cast), chosen);
+        assert_eq!(
+            with_cast(&made("scene"), &Values::new(), &cast),
+            Values::new()
+        );
+        // A long name cannot be stored.
+        let long = ["x".repeat(MAX_NAME + 1), "Mira".into()];
+        let start = with_cast(&stats, &Values::new(), &long);
+        assert_eq!(Value::from(start), json!({"5": {"Mira": {}}}));
+        // A crowd would leave no room for anybody the model adds.
+        let crowd = |n: usize| (0..n).map(|n| format!("N{n}")).collect::<Vec<_>>();
+        let start = |n| with_cast(&stats, &Values::new(), &crowd(n));
+        assert_eq!(start(MAX_CAST)["5"].as_object().unwrap().len(), MAX_CAST);
+        assert_eq!(start(MAX_CAST + 1), Values::new());
+    }
+
+    #[test]
+    fn characters_right_under_the_tracker_are_read() {
+        let stats = made("stats");
+        let base = json!({"5": {"Mira": {"1": 80}, "Sam": {}}});
+        for (output, want) in [
+            (
+                r#"{"Notes": {"mira": {"Mood": "calm"}, "Bo": {"Health": 5}, "Remark": "x"}}"#,
+                json!({"5": {"Mira": {"1": 80, "3": "calm"}, "Sam": {}, "Bo": {"1": 5}}}),
+            ),
+            (
+                r#"{"Notes": {"Sam": null}}"#,
+                json!({"5": {"Mira": {"1": 80}}}),
+            ),
+            (r#"{"Notes": {"Sam": {}}}"#, base.clone()),
+            // One of each.
+            (
+                r#"{"Notes": {"Characters": {"Mira": {"Health": 70}}, "Sam": {"Health": 9}}}"#,
+                json!({"5": {"Mira": {"1": 70}, "Sam": {"1": 9}}}),
+            ),
+            // The same one in both places.
+            (
+                r#"{"Notes": {"Characters": {"Mira": {"Health": 70}}, "Mira": {"Mood": "angry"}}}"#,
+                json!({"5": {"Mira": {"1": 70, "3": "angry"}, "Sam": {}}}),
+            ),
+            (
+                r#"{"Notes": {"Characters": null, "Mira": {"Health": 70}}}"#,
+                json!({"5": {"Mira": {"1": 70}, "Sam": {}}}),
+            ),
+            // Without the name of the only tracker.
+            (
+                r#"{"Mira": {"Mood": "calm"}}"#,
+                json!({"5": {"Mira": {"1": 80, "3": "calm"}, "Sam": {}}}),
+            ),
+        ] {
+            assert_eq!(answer(&stats, base.clone(), output), Ok(want), "{output}");
+        }
+        for output in [
+            r#"{"Notes": {"Bo": {"Colour": "red"}}}"#,
+            r#"{"Notes": {"Bo": null}}"#,
+            r#"{"Notes": {"Health": 5}}"#,
+            // The field with its name not quite right.
+            r#"{"Notes": {"character": {"Health": 5}}}"#,
+            // Nobody knows whether this is a character.
+            r#"{"Other": {"Mood": "calm"}}"#,
+        ] {
+            assert!(answer(&stats, base.clone(), output).is_err(), "{output}");
+        }
+    }
+
+    #[test]
+    fn a_character_is_not_guessed_between_two_fields_for_them() {
+        let each = |name: &str| Field {
+            fields: vec![Field::new("Mood", FieldKind::Text)],
+            ..Field::new(name, FieldKind::Characters)
+        };
+        let fields = define(vec![each("Friends"), each("Foes")], &[], &mut 0).unwrap();
+        let output = r#"{"Notes": {"Mira": {"Mood": "calm"}}}"#;
+        assert!(answer(&fields, json!({}), output).is_err());
     }
 
     #[test]
