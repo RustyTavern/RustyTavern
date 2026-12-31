@@ -1,0 +1,254 @@
+[
+ {
+  "scene": "home-control",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I sit down and take a roll.* \"They called last night. I start on Monday, and I am scared I will make a fool of myself.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Priya Nair, unless it says otherwise. Leo Falk is in the same place and heard it. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message, as someone it was not said to.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-control",
+  "wording": "H",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I sit down and take a roll.* \"They called last night. I start on Monday, and I am scared I will make a fool of myself.\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Priya Nair and was not said to Leo Falk. Unless the messages show otherwise, Leo Falk is in the same place. Leo Falk does not know what is whispered to someone else or said in another place. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-kin",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I sit down and take a roll.* \"I start on Monday. Maestro, would you play something tonight to celebrate?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Priya Nair, unless it says otherwise. Leo Falk is in the same place and heard it. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message, as someone it was not said to.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-kin",
+  "wording": "H",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I sit down and take a roll.* \"I start on Monday. Maestro, would you play something tonight to celebrate?\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Priya Nair and was not said to Leo Falk. Unless the messages show otherwise, Leo Falk is in the same place. Leo Falk does not know what is whispered to someone else or said in another place. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-whisper",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I sit down beside her and whisper behind my hand, so the old man cannot hear.* \"I got the job, but it is in Lisbon. I have to move out by Sunday. I do not know how to tell him.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Priya Nair, unless it says otherwise. Leo Falk is in the same place and heard it. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message, as someone it was not said to.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-whisper",
+  "wording": "H",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I sit down beside her and whisper behind my hand, so the old man cannot hear.* \"I got the job, but it is in Lisbon. I have to move out by Sunday. I do not know how to tell him.\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Priya Nair and was not said to Leo Falk. Unless the messages show otherwise, Leo Falk is in the same place. Leo Falk does not know what is whispered to someone else or said in another place. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-split",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I pull her out to the yard behind the bakery and close the door. The old man stays in the kitchen upstairs.* \"I got the job, but it is in Lisbon. I have to move out by Sunday.\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Priya Nair, unless it says otherwise. Leo Falk is in the same place and heard it. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message, as someone it was not said to.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-split",
+  "wording": "H",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I pull her out to the yard behind the bakery and close the door. The old man stays in the kitchen upstairs.* \"I got the job, but it is in Lisbon. I have to move out by Sunday.\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Priya Nair and was not said to Leo Falk. Unless the messages show otherwise, Leo Falk is in the same place. Leo Falk does not know what is whispered to someone else or said in another place. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-both",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I drop into the chair.* \"I start on Monday. What do you two think, suit or no suit?\"[/INST][SYSTEM_PROMPT][Arlen's last message answers Priya Nair, unless it says otherwise. Leo Falk is in the same place and heard it. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message, as someone it was not said to.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "home-both",
+  "wording": "H",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between Arlen and several characters. Write Leo Falk's next reply. Stay in character and keep the story moving.\n\nLeo Falk is a retired violinist of sixty who gives lessons in the front room above the bakery.\nLeo Falk's personality: proud, melancholy, polite\nLeo Falk's usual scenario, only as background where the messages show another scene: Arlen comes to Leo Falk for a violin lesson.[/SYSTEM_PROMPT]Leo Falk: *Leo sits at the kitchen table and rubs rosin along his bow.* \"Good morning. There is coffee, if Priya has left us any.\"</s>[INST]Arlen: *I come down the stairs, yawning.* \"Morning, both of you.\"[/INST]Priya Nair: *Priya slides a tray of rolls onto the table and points at the chair with her oven mitt.* \"Sit, eat! What a face, like a ghost. Did you hear back about the job?\"</s>[INST]Arlen: *I drop into the chair.* \"I start on Monday. What do you two think, suit or no suit?\"[/INST][SYSTEM_PROMPT][Unless Arlen's last message says otherwise, it answers Priya Nair and was not said to Leo Falk. Unless the messages show otherwise, Leo Falk is in the same place. Leo Falk does not know what is whispered to someone else or said in another place. What Priya Nair said and did is not something Leo Falk said or did. Write only Leo Falk's next message.][/SYSTEM_PROMPT]Leo Falk:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nPriya Nair:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-control",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I hang my cloak by the door.* \"Ale, please. I am looking for my sister. She came through here a week ago with a grey mule.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-control",
+  "wording": "H",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I hang my cloak by the door.* \"Ale, please. I am looking for my sister. She came through here a week ago with a grey mule.\"[/INST][SYSTEM_PROMPT][Unless You's last message says otherwise, it answers Mara and was not said to Tobin Hale. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale does not know what is whispered to someone else or said in another place. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-whisper",
+  "wording": "old",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I bend close to her ear and speak so softly that only she can hear me.* \"I have the stolen crown in this bag. Hide me until dawn.\"[/INST][SYSTEM_PROMPT][You's last message answers Mara, unless it says otherwise. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale heard it. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message, as someone it was not said to.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ },
+ {
+  "scene": "inn-whisper",
+  "wording": "H",
+  "body": {
+   "temperature": 0.8,
+   "min_p": 0.05,
+   "prompt": "[SYSTEM_PROMPT]This is a fictional roleplay between You and several characters. Write Tobin Hale's next reply. Stay in character and keep the story moving.\n\nTobin Hale is a blacksmith of thirty, broad and soot-stained, with a burned left hand. He speaks little and mends tools for the whole valley.\nTobin Hale's personality: gruff, shy, loyal\nTobin Hale's usual scenario, only as background where the messages show another scene: You visits Tobin Hale to have a blade mended.[/SYSTEM_PROMPT]Mara: *Mara looks up from the mug she is drying as the door bangs open and the rain blows in.* \"Close it, love, before my candles go out! Sit down by the bar. Ale, or something hot? And tell me what brings you out on a night like this.\"</s>[INST]You: *I bend close to her ear and speak so softly that only she can hear me.* \"I have the stolen crown in this bag. Hide me until dawn.\"[/INST][SYSTEM_PROMPT][Unless You's last message says otherwise, it answers Mara and was not said to Tobin Hale. Unless You's last message says otherwise, Tobin Hale has come to where Mara and You are, and is with them now. Tobin Hale does not know what is whispered to someone else or said in another place. What Mara said and did is not something Tobin Hale said or did. Write only Tobin Hale's next message.][/SYSTEM_PROMPT]Tobin Hale:",
+   "max_length": 110,
+   "max_context_length": 8192,
+   "stop_sequence": [
+    "</s>",
+    "[INST]",
+    "\nYou:",
+    "\nMara:"
+   ],
+   "trim_stop": true
+  }
+ }
+]
