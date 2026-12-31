@@ -44,7 +44,7 @@ When the system webview is needed and WebKitGTK is missing, RustyTavern names th
 
 ## What Windows needs
 
-The Servo window draws through Direct3D 11, which Windows always has: without a graphics driver, as in a virtual machine, the processor does the drawing. Two libraries next to `rustytavern-servo.exe` translate Servo's OpenGL for it, `libEGL.dll` and `libGLESv2.dll`. They are [ANGLE](https://chromium.googlesource.com/angle/angle), built from source together with Servo (the `no-wgl` feature in `crates/rt-servo-host/Cargo.toml`). On a computer with two graphics cards the separate one draws, not Intel's. Up to 0.5 the window needed a graphics card maker's OpenGL driver, and without one the system webview opened instead.
+The Servo window draws through Direct3D 11, which Windows always has: without a graphics driver, as in a virtual machine, the processor does the drawing. Two libraries next to `rustytavern-servo.exe` translate Servo's OpenGL for it, `libEGL.dll` and `libGLESv2.dll`. They are [ANGLE](https://chromium.googlesource.com/angle/angle), built from source together with Servo (the `no-wgl` feature in `crates/rt-servo-host/Cargo.toml`). On a computer with Intel graphics and a second card, the second card draws. Up to 0.5 the window needed a graphics card maker's OpenGL driver, and without one the system webview opened instead.
 
 ## Using a server on another computer
 
