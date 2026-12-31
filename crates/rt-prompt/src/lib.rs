@@ -405,11 +405,10 @@ fn whose_turn(input: &Input) -> Option<String> {
     }
     let others = any_of(&input.others)?;
     let mut out = String::from("[");
-    let mut heard = "";
     let to = answered(input, name);
     if let Some(to) = &to {
         out += &format!(
-            "{}'s last message answers {to}, unless it says otherwise. ",
+            "Unless {}'s last message says otherwise, it answers {to} and was not said to {name}. ",
             input.user_name
         );
     }
@@ -422,15 +421,19 @@ fn whose_turn(input: &Input) -> Option<String> {
         out += &format!("{name} has come to where {company}, and is with them now. ");
     }
     if to.is_some() {
-        out += &match company {
-            Some(_) => format!("{name} heard it. "),
-            None => format!("{name} is in the same place and heard it. "),
-        };
-        heard = ", as someone it was not said to";
+        // Without the place, a model puts the speaker outside the room. Told
+        // that they heard it, they know whispers and what was said elsewhere
+        // (#1010).
+        if company.is_none() {
+            out += &format!("Unless the messages show otherwise, {name} is in the same place. ");
+        }
+        out += &format!(
+            "{name} does not know what is whispered to someone else or said in another place. "
+        );
     }
     out += &format!(
         "What {others} said and did is not something {name} said or did. Write only {name}'s \
-         {what}{heard}.]"
+         {what}.]"
     );
     Some(out)
 }
@@ -1509,9 +1512,13 @@ mod tests {
                 })
                 .collect();
             let text = whose_turn(&i).unwrap();
-            let to = text.strip_prefix("[Rin's last message answers ")?;
-            assert!(text.contains("as someone it was not said to"));
-            Some(to.split(", unless").next().unwrap().to_string())
+            let to = text.strip_prefix("[Unless Rin's last message says otherwise, it answers ")?;
+            let (to, rest) = to.split_once(" and was not said to Sera Marsh. ").unwrap();
+            // Nothing after it says so again without the condition (#1010).
+            assert!(!rest.contains("not said to"), "{rest}");
+            assert!(!rest.contains("heard"), "{rest}");
+            assert!(rest.contains("Sera Marsh does not know what is whispered to someone else"));
+            Some(to.to_string())
         };
         let ann = Some("Ann".to_string());
         assert_eq!(says(&[("Ann", "Hi."), ("Rin", "Hello.")]), ann);
@@ -1559,7 +1566,7 @@ mod tests {
         };
         let both = scene("Ann and Rin are");
         let text = whose_turn(&i).unwrap();
-        assert!(text.contains(&format!("otherwise. {both}Sera heard it. What")));
+        assert!(text.contains(&format!("to Sera. {both}Sera does not know what is")));
 
         // Someone else may have written last, or nobody did, or they left.
         let alone = format!("[{}What", scene("Rin is"));
@@ -1592,7 +1599,7 @@ mod tests {
             change(&mut i);
             let text = whose_turn(&i).unwrap();
             assert!(!text.contains("has come to"), "change {n}");
-            let same_place = text.contains("Sera is in the same place and heard it. ");
+            let same_place = text.contains("show otherwise, Sera is in the same place. ");
             assert_eq!(same_place, n < 3, "change {n}");
         }
     }
