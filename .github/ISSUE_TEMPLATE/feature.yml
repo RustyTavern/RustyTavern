@@ -17,8 +17,8 @@ body:
     id: criteria
     attributes:
       label: Acceptance criteria
-      description: What must be true when this is done. Leave it empty if you are not sure.
-      placeholder: "- [ ] ..."
+      description: What must be true when this is done, as situations with a result. Leave it empty if you are not sure.
+      placeholder: "- [ ] Given a chat with an unsent message, when I close the tab and open it again, then the message is still in the box."
   - type: textarea
     id: notes
     attributes:

@@ -6,9 +6,13 @@ Closes #
 
 ## Acceptance criteria
 
-<!-- Copy the issue's checklist and tick what this PR meets. Say how each was checked. -->
+<!-- Copy the issue's checklist and tick what this PR meets. Name the scenario that covers each: file and title. -->
 
 - [ ]
+
+## Test first
+
+<!-- The failing output from before the code: the test's name and the assertion that failed. If this PR changes no behavior, say "No behavior change". If a part was not written test first, say which and why. -->
 
 ## How to test
 
