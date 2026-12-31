@@ -2,14 +2,55 @@
 
 //! Win32 calls winit does not offer.
 
-use windows_sys::Win32::Foundation::{HWND, POINT};
-use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use crate::fit::within;
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    ScreenToClient,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW,
-    MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, SW_SHOWNOACTIVATE, SetWindowLongPtrW,
-    ShowWindow, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenuEx,
-    WS_EX_NOACTIVATE,
+    GetWindowRect, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, TPM_LEFTALIGN,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN, TrackPopupMenuEx, WS_EX_NOACTIVATE,
 };
+
+/// Moves and shrinks a new window, frame included, until it lies within its
+/// screen and off the taskbar. Windows places a window without looking at its
+/// size.
+#[allow(unsafe_code)]
+pub(crate) fn fit_to_screen(hwnd: isize) {
+    let hwnd = hwnd as HWND;
+    const NONE: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut frame = NONE;
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        rcMonitor: NONE,
+        rcWork: NONE,
+        dwFlags: 0,
+    };
+    // SAFETY: `hwnd` is this process's live window on this thread. `frame`
+    // and `screen` are valid for writes during the calls, and `cbSize` is set.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if GetWindowRect(hwnd, &mut frame) == 0 || GetMonitorInfoW(monitor, &mut screen) == 0 {
+            return;
+        }
+        let free = screen.rcWork;
+        let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+        let (x, w) = within(frame.left, width, free.left, free.right - free.left);
+        let (y, h) = within(frame.top, height, free.top, free.bottom - free.top);
+        if (x, y, w, h) != (frame.left, frame.top, width, height) {
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, flags);
+        }
+    }
+}
 
 /// Shows a hidden window without activating it, so scripted runs never take
 /// keyboard focus from the person at the computer. The window also stays
