@@ -406,9 +406,5 @@ impl Host for State {
 
 /// The innermost cause, without the address, which may hold a secret.
 fn reason(e: &reqwest::Error) -> String {
-    let mut cause: &dyn std::error::Error = e;
-    while let Some(next) = cause.source() {
-        cause = next;
-    }
-    cut(&cause.to_string(), 300)
+    cut(&rt_http::reason(e), 300)
 }

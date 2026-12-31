@@ -15,6 +15,8 @@ Pick one in Settings, Tabs and notifications, under Desktop window. The choice s
 
 If Servo fails to start, or stops within 30 seconds of starting, the window switches to the system webview and says why. The setting is kept, so the next start tries Servo again.
 
+If the window crashes later, the server keeps running. The tray icon opens the window again. Where nothing shows tray icons, RustyTavern says that the window stopped and which address to open in a browser.
+
 **Why Servo is a separate program.** Servo links its own, older SQLite, and Cargo allows only one SQLite per program, so Servo cannot be built into the server binary. Running it as its own process has two side benefits: a Servo crash never takes the server down, and Servo upgrades never have to agree with the server's dependency versions. `rustytavern` starts it, talks to it over standard input and output (`crates/rt-servo-host/src/main.rs` describes the protocol), and it quits when its standard input closes, so it never outlives the server.
 
 **Why the system webview is a separate program on Linux.** Linux refuses to start a program when a library it links is missing, and many systems do not have WebKitGTK. In its own program only the system webview needs it; the server and the Servo window start without it. It speaks the same protocol as the Servo program. `crates/rt-server/tests/linux_libraries.rs` fails when `rustytavern` links a window library again.
@@ -27,7 +29,7 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 
 | What you use | What has to be installed |
 |---|---|
-| The server: `--headless`, the command line | The `ca-certificates` package, which nearly every system has |
+| The server: `--headless`, the command line | Nothing more. For https addresses (card sites, online models, extension downloads) the `ca-certificates` package, which nearly every system has. Without it those requests fail with a message that names it, and work once it is installed |
 | The Servo window (default) | fontconfig and EGL (Mesa or your graphics driver); on X11 also libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
 | The system webview: `--webview=system`, or when Servo cannot start | WebKitGTK 4.1, which brings GTK 3 |
 
@@ -108,5 +110,6 @@ xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
 
 - `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
 - A file picked in the Servo window is read into memory before it is sent (`crates/rt-servo-host/src/upload.js`), because Servo 0.9 crashes when it sends one from disk. When Servo is updated, run `tests/upload.rs` without that script and delete it if the test passes.
+- Shared workers are off in the Servo window, because Servo 0.9 never ends one and then hangs and crashes when it stops. The page opens its own event stream instead. When Servo is updated, run `tests/exit.rs` with them on and remove the setting in `src/main.rs` if the test passes.
 - Files dropped on the Servo window are read by the window program and handed to the page (`crates/rt-servo-host/src/drop.rs`), up to 256 MB per drop. Only Windows says where they were dropped. On macOS and Linux they go to the focused pane, or to the middle of the window. The "Drop images" hint does not show while dragging. On Linux this needs an X11 session: the window library (winit 0.30) has no file drops on Wayland.
 - Only Windows has been run so far. The release workflow builds macOS and Linux; they need a manual check before each release.

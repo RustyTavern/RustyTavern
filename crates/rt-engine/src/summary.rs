@@ -117,6 +117,31 @@ pub fn leave_out_recent(
     Ok(())
 }
 
+/// The last message a summary written by hand covers when the client names
+/// `named`: that one, except when a cleared summary ended there and none of
+/// its messages is left. The client has no other to name then, so the text
+/// covers what a first one would (#1054): up to the newest message the
+/// chat's settings do not leave out, and at least the oldest one.
+pub fn hand_written_end(
+    tx: &rt_store::rusqlite::Connection,
+    uid: i64,
+    chat_id: i64,
+    named: i64,
+) -> rt_store::Result<i64> {
+    let Some(newest) = memory::starts_over(tx, uid, chat_id, named)? else {
+        return Ok(named);
+    };
+    let scopes = crate::connection::chat_scopes(tx, uid, chat_id, None)?;
+    let keep = keep_recent(&settings::resolve(tx, uid, &scopes)?);
+    if keep == 0 {
+        return Ok(newest);
+    }
+    let path = gens::history(tx, chat_id, Some(newest))?;
+    let shown: Vec<i64> = path.iter().filter(|m| !m.hidden).map(|m| m.id).collect();
+    let end = shown.len().saturating_sub(keep.saturating_add(1));
+    Ok(shown.get(end).copied().unwrap_or(newest))
+}
+
 /// How often the server looks for chats whose summary is due.
 pub const AUTO_TICK: Duration = Duration::from_secs(30);
 

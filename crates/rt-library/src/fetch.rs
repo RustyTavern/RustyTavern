@@ -199,6 +199,9 @@ fn error_detail(body: &[u8]) -> Option<String> {
 
 /// reqwest errors repeat the URL; the caller already knows it.
 fn without_url(e: reqwest::Error) -> String {
+    if rt_http::is_no_authorities(&e) {
+        return rt_http::NO_AUTHORITIES.into();
+    }
     let kind = if e.is_timeout() {
         "timed out"
     } else if e.is_connect() {
