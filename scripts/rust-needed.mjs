@@ -20,6 +20,7 @@ const OUTSIDE = [
 // rust-needed.test.mjs fails when Rust code names one that is missing.
 const READ = [
   /^web\/dist\//,
+  /^docs\/desktop\.md$/,
   /^web\/src\/app\.css$/,
   /^web\/src\/lib\/i18n\/en\/errors\.ts$/,
   /^web\/src\/lib\/api\/types\.gen\.ts$/,

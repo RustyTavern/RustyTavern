@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::event_loop::{EventLoop, Flow, LoopEvent, Proxy, Target};
+#[cfg(target_os = "linux")]
+use crate::libraries::{self, Missing};
 use crate::tray::{Action, Tray, TrayEvent};
 #[cfg(not(target_os = "linux"))]
 use crate::webview::{Spec, WebWindow};
@@ -54,6 +56,9 @@ struct Programs {
     crash_loop_window: Duration,
     /// Whether the user can see the tray icon now.
     tray_shown: fn(Option<&Tray>) -> bool,
+    /// What the Servo program at this path cannot load here.
+    #[cfg(target_os = "linux")]
+    missing: fn(&std::path::Path) -> Option<Missing>,
 }
 
 impl Programs {
@@ -64,6 +69,8 @@ impl Programs {
             webview: window_host::find_webview(),
             crash_loop_window: CRASH_LOOP_WINDOW,
             tray_shown: |tray| tray.is_some_and(Tray::is_shown),
+            #[cfg(target_os = "linux")]
+            missing: |servo| libraries::missing(servo, &libraries::session()),
         }
     }
 
@@ -112,15 +119,7 @@ fn run_with(
     }
 
     let mut view = match engine {
-        Engine::Servo => match programs.servo.clone() {
-            Some(program) => View::Program {
-                engine,
-                program,
-                host: None,
-                run: 0,
-            },
-            None => return Err(Error::NotInstalled(Engine::Servo)),
-        },
+        Engine::Servo => servo_view(programs, options)?,
         Engine::System => programs
             .system_view(0)
             .map_err(|e| Error::Start(format!("the system webview could not start: {e}")))?,
@@ -155,7 +154,7 @@ fn run_with(
                     has_tray,
                 };
                 if let Err(e) = open(&mut view, &cx, options.start_hidden) {
-                    error = Some(Error::Start(e));
+                    error = Some(e);
                     exit = true;
                 }
             }
@@ -215,7 +214,7 @@ fn run_with(
                             has_tray: tray.is_some(),
                         };
                         if let Err(e) = show(&mut view, &cx) {
-                            error = Some(Error::Start(e));
+                            error = Some(e);
                             exit = true;
                         }
                     }
@@ -246,7 +245,7 @@ fn run_with(
                         has_tray: tray.is_some(),
                     };
                     if let Err(e) = open(&mut view, &cx, false) {
-                        error = Some(Error::Start(e));
+                        error = Some(e);
                         exit = true;
                     }
                 }
@@ -265,6 +264,47 @@ fn run_with(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// The Servo window, not open yet. Where it lacks a library, the system
+/// webview with a message, or the list of what is missing.
+fn servo_view(programs: &Programs, options: &Options) -> Result<View, Error> {
+    let program = programs
+        .servo
+        .clone()
+        .ok_or(Error::NotInstalled(Engine::Servo))?;
+    // On a system RustyTavern does not know, the check could be wrong about
+    // where libraries are. There Servo tries first.
+    #[cfg(target_os = "linux")]
+    if let Some(missing) = (programs.missing)(&program).filter(|m| m.system.is_some()) {
+        return instead_of_servo(programs, options, 0, &missing.to_string())
+            .map_err(|_| Error::Libraries(missing));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = options;
+    Ok(View::Program {
+        engine: Engine::Servo,
+        program,
+        host: None,
+        run: 0,
+    })
+}
+
+/// The system webview, after telling the user why Servo is not used. Fails
+/// with the reason when it cannot load, before saying that it is used.
+fn instead_of_servo(
+    programs: &Programs,
+    options: &Options,
+    run: u64,
+    reason: &str,
+) -> Result<View, String> {
+    let view = programs.system_view(run)?;
+    tracing::warn!(%reason, "Servo could not show the window; using the system webview");
+    // Scripted runs (no_focus) must not pop up a dialog that takes focus.
+    if !options.no_focus {
+        notice::show(&notice::fallback(Engine::Servo, Engine::System, reason));
+    }
+    Ok(view)
 }
 
 /// What opening a window needs.
@@ -293,7 +333,7 @@ fn close(view: &mut View) {
     }
 }
 
-fn open(view: &mut View, cx: &Context<'_>, hidden: bool) -> Result<(), String> {
+fn open(view: &mut View, cx: &Context<'_>, hidden: bool) -> Result<(), Error> {
     match view {
         View::Program {
             engine,
@@ -331,7 +371,8 @@ fn open(view: &mut View, cx: &Context<'_>, hidden: bool) -> Result<(), String> {
                     no_focus: cx.options.no_focus,
                 },
                 move || handle.choose_server(),
-            )?;
+            )
+            .map_err(Error::Start)?;
             if !hidden {
                 w.present(cx.options.no_focus);
             }
@@ -341,7 +382,7 @@ fn open(view: &mut View, cx: &Context<'_>, hidden: bool) -> Result<(), String> {
     }
 }
 
-fn show(view: &mut View, cx: &Context<'_>) -> Result<(), String> {
+fn show(view: &mut View, cx: &Context<'_>) -> Result<(), Error> {
     match view {
         View::Program { host: Some(h), .. } => {
             h.show();
@@ -394,7 +435,7 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
             if let Some(h) = host.take() {
                 h.quit();
             }
-            fall_back(view, cx, &reason).map_err(Error::Start)
+            fall_back(view, cx, &reason)
         }
         HostEvent::Exited => {
             let Some(h) = host.take() else {
@@ -408,7 +449,7 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
             if ending {
                 tracing::debug!(?status, "the closed Servo window ended");
                 return if wanted {
-                    open(view, cx, false).map_err(Error::Start)
+                    open(view, cx, false)
                 } else {
                     Ok(())
                 };
@@ -418,7 +459,7 @@ fn on_host_event(event: HostEvent, view: &mut View, cx: &Context<'_>) -> Result<
             }
             tracing::error!(%engine, ?status, "the window program stopped unexpectedly");
             if !ready || age < cx.programs.crash_loop_window {
-                return fall_back(view, cx, &why_it_stopped(status)).map_err(Error::Start);
+                return fall_back(view, cx, &why_it_stopped(status));
             }
             // It ran fine for a while; the tray reopens it on demand. Without
             // one this must not look like the user closing the window, which
@@ -448,25 +489,39 @@ fn why_it_stopped(status: Option<std::process::ExitStatus>) -> String {
 
 /// Replaces a Servo window that failed with the system webview and says why.
 /// Nothing comes after the system webview.
-fn fall_back(view: &mut View, cx: &Context<'_>, reason: &str) -> Result<(), String> {
+fn fall_back(view: &mut View, cx: &Context<'_>, reason: &str) -> Result<(), Error> {
     let run = match view {
         View::Program {
             engine: Engine::Servo,
             run,
             ..
         } => *run,
-        _ => return Err(format!("the system webview could not start: {reason}")),
+        _ => {
+            return Err(Error::Start(format!(
+                "the system webview could not start: {reason}"
+            )));
+        }
     };
-    let unavailable =
-        |e| format!("Servo could not start ({reason}), and neither could the system webview: {e}");
-    // Before the message, which says that the system webview is used.
-    let mut next = cx.programs.system_view(run).map_err(unavailable)?;
-    tracing::warn!(%reason, "Servo could not show the window; using the system webview");
-    // Scripted runs (no_focus) must not pop up a dialog that takes focus.
-    if !cx.options.no_focus {
-        notice::show(&notice::fallback(Engine::Servo, Engine::System, reason));
-    }
-    open(&mut next, cx, false).map_err(unavailable)?;
+    // Servo seldom names the library it stopped at.
+    #[cfg(target_os = "linux")]
+    let missing = match view {
+        View::Program { program, .. } => (cx.programs.missing)(program),
+    };
+    #[cfg(target_os = "linux")]
+    let named = missing.as_ref().map(Missing::to_string);
+    #[cfg(target_os = "linux")]
+    let reason = named.as_deref().unwrap_or(reason);
+    let unavailable = |e| {
+        #[cfg(target_os = "linux")]
+        if let Some(missing) = missing.clone() {
+            return Error::Libraries(missing);
+        }
+        Error::Start(format!(
+            "Servo could not start ({reason}), and neither could the system webview: {e}"
+        ))
+    };
+    let mut next = instead_of_servo(cx.programs, cx.options, run, reason).map_err(unavailable)?;
+    open(&mut next, cx, false)?;
     *view = next;
     Ok(())
 }
@@ -479,6 +534,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+    use crate::libraries::System;
 
     /// A shell script in place of a window program.
     fn program(dir: &Path, name: &str, script: &str) -> Option<PathBuf> {
@@ -522,6 +578,7 @@ mod tests {
             webview,
             crash_loop_window: CRASH_LOOP_WINDOW,
             tray_shown: |_| false,
+            missing: |_| None,
         }
     }
 
@@ -655,6 +712,62 @@ mod tests {
         let e = run_in(dir.path(), Engine::Servo, &programs, &WindowHandle::new()).unwrap_err();
         assert!(e.contains("a system library it needs"), "{e}");
         assert!(e.contains("rustytavern-webview is not installed"), "{e}");
+    }
+
+    fn lacks_xi(system: Option<System>) -> Option<Missing> {
+        Some(Missing::new(system, vec!["libXi.so.6".into()], true))
+    }
+
+    /// #1166: the message asked for WebKitGTK.
+    #[test]
+    fn a_missing_library_is_named_and_not_webkit() {
+        for known in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let programs = Programs {
+                missing: if known {
+                    |_| lacks_xi(Some(System::Void))
+                } else {
+                    |_| lacks_xi(None)
+                },
+                ..programs(
+                    program(
+                        dir.path(),
+                        "servo",
+                        "touch \"$0.ran\"; echo failed xlib; exit 1",
+                    ),
+                    program(dir.path(), "webview", NO_WEBKIT),
+                )
+            };
+            let e = run_in(dir.path(), Engine::Servo, &programs, &WindowHandle::new()).unwrap_err();
+            assert!(e.starts_with("Libraries("), "{e}");
+            assert!(e.contains("libXi.so.6"), "{e}");
+            assert!(!e.to_lowercase().contains("webkit"), "{e}");
+            // The check is trusted only where the system is known.
+            assert_eq!(dir.path().join("servo.ran").exists(), !known);
+        }
+    }
+
+    #[test]
+    fn with_webkit_a_missing_library_still_opens_a_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = WindowHandle::new();
+        let programs = Programs {
+            missing: |_| lacks_xi(Some(System::Void)),
+            ..programs(
+                program(dir.path(), "servo", "exit 3"),
+                program(
+                    dir.path(),
+                    "webview",
+                    "[ \"$1\" = --check ] && exit 0\necho ready; echo choose-server; read line",
+                ),
+            )
+        };
+        let quit = handle.clone();
+        handle.on_choose_server(move || quit.quit());
+        assert_eq!(
+            run_in(dir.path(), Engine::Servo, &programs, &handle),
+            Ok(())
+        );
     }
 
     #[test]

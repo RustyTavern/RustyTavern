@@ -124,6 +124,11 @@ fn main() -> anyhow::Result<()> {
     // value came from a flag or an environment variable.
     let matches = Args::command().get_matches();
     let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // Before the log and the database: this touches no data.
+    #[cfg(all(feature = "desktop", target_os = "linux"))]
+    if args.window.install_libraries {
+        std::process::exit(i32::from(!rt_desktop::install_libraries()));
+    }
     // A window launch has no console to read, so it also keeps a log file.
     rt_server::logging::init(
         &args.data_dir,

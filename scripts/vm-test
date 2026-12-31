@@ -46,12 +46,12 @@ TOOLS = ["qemu-system-x86_64", "qemu-img", "ssh", "scp", "ssh-keygen"]
 # Each machine goes through these stages in order, each on top of the last.
 STAGES = {
     "bare": "as installed, no graphics",
-    "desktop": "an X11 desktop, no WebKitGTK",
-    "webkit": "the desktop with WebKitGTK",
+    "desktop": "an X11 desktop that lacks libraries of the window",
+    "webkit": "the desktop with those and WebKitGTK",
 }
 CHECKS = {
     "bare": ["version", "help", "headless"],
-    "desktop": ["version", "help", "headless", "window-servo"],
+    "desktop": ["version", "help", "headless", "missing-libraries", "install-libraries", "window-servo"],
     "webkit": ["version", "help", "headless", "window-system", "window-servo"],
 }
 
@@ -90,8 +90,8 @@ MACHINES = {
         "hash": "sha256",
         "container": VOID_KERNEL,
         "desktop": "xbps-install -Sy xorg-server xf86-input-libinput openbox dbus xdotool"
-        " mesa mesa-dri libglvnd libxkbcommon-x11 fontconfig dejavu-fonts-ttf",
-        "webkit": "xbps-install -Sy libwebkit2gtk41",
+        " mesa-dri dejavu-fonts-ttf",
+        "webkit": "xbps-install -Sy libwebkit2gtk41 fontconfig libXcursor libXi libxkbcommon-x11",
     },
     "debian-13": {
         "about": "Debian 13 (trixie)",
@@ -102,11 +102,11 @@ MACHINES = {
         # The cloud kernel has no graphics drivers.
         "desktop": "export DEBIAN_FRONTEND=noninteractive; apt-get update &&"
         " apt-get install -y linux-image-amd64 xserver-xorg-core xserver-xorg-input-libinput"
-        " openbox dbus xdotool libgl1-mesa-dri libegl1 libgles2 libxkbcommon-x11-0"
-        " libfontconfig1 fonts-dejavu-core &&"
+        " openbox dbus xdotool libgl1-mesa-dri fonts-dejavu-core &&"
         " apt-get purge -y 'linux-image*cloud-amd64'",
         "webkit": "export DEBIAN_FRONTEND=noninteractive; apt-get update &&"
-        " apt-get install -y libwebkit2gtk-4.1-0",
+        " apt-get install -y libwebkit2gtk-4.1-0 libegl1 libgles2 libfontconfig1 libx11-xcb1 libxcursor1"
+        " libxi6 libxkbcommon-x11-0",
     },
 }
 
@@ -483,13 +483,44 @@ def start_desktop(vm):
     vm.ssh("command -v xset >/dev/null && DISPLAY=:0 xset s off -dpms; true", "tester")
 
 
+DESKTOP = "DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$(id -u) LIBGL_ALWAYS_SOFTWARE=1"
+
+
+def check_missing_libraries(vm, out, version):
+    """One message names what the window lacks, and the server keeps running."""
+    with app_running(vm, out, "missing-libraries", "", 8804, DESKTOP) as running:
+        _, log, _ = running
+        said = wait_for("the message about missing libraries", 60, lambda: message_in(log))
+        page_loads(*running)
+    if "webkit" in said.lower():
+        raise Failed("the message about missing libraries names WebKitGTK")
+    if "--install-libraries" not in said:
+        raise Failed("the message does not say how to install them")
+
+
+def message_in(log):
+    text = log.read_text(errors="replace")
+    return text if "which this computer does not have" in text and "still running" in text else None
+
+
+def check_install_libraries(vm, out, version):
+    # As root, because these machines have no sudo.
+    command = "cd ~tester/app && {} | DISPLAY=:0 ./rustytavern --install-libraries"
+    refused = vm.ssh(command.format("echo n"), check=False, timeout=300)
+    done = vm.ssh(command.format("yes"), check=False, timeout=600)
+    (out / "install-libraries.log").write_text(refused.stdout + "\n--- yes ---\n" + done.stdout)
+    if "Nothing was installed." not in refused.stdout:
+        raise Failed("it did not stop at a no")
+    if done.returncode or "can open now" not in done.stdout:
+        raise Failed(f"it did not install them: {done.stdout.strip()[-500:]}")
+
+
 def check_window(engine):
     def check(vm, out, version):
         name = f"window-{engine}"
-        environment = "DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$(id -u) LIBGL_ALWAYS_SOFTWARE=1"
         port = {"system": 8802, "servo": 8803}[engine]
         before = vm.colors()
-        with app_running(vm, out, name, f"--webview={engine}", port, environment) as running:
+        with app_running(vm, out, name, f"--webview={engine}", port, DESKTOP) as running:
             _, log, ssh = running
             page_loads(*running)
             try:
@@ -514,6 +545,8 @@ RUN = {
     "version": check_version,
     "help": check_help,
     "headless": check_headless,
+    "missing-libraries": check_missing_libraries,
+    "install-libraries": check_install_libraries,
     "window-system": check_window("system"),
     "window-servo": check_window("servo"),
 }

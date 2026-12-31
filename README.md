@@ -72,7 +72,7 @@ Release builds are not code signed yet, so the operating system warns the first 
 
 - **Windows:** SmartScreen says "Windows protected your PC". Choose **More info**, then **Run anyway**.
 - **macOS:** Gatekeeper refuses to open the app. Open **System Settings**, **Privacy & Security**, and choose **Open Anyway** next to the RustyTavern message. From a terminal, `xattr -dr com.apple.quarantine <unpacked folder>` does the same. Building from source avoids the warning.
-- **Linux:** no warning; mark `rustytavern` executable if your archive tool drops the bit. [What Linux needs](docs/desktop.md#what-linux-needs) lists the libraries for the desktop window; the server needs none.
+- **Linux:** no warning; mark `rustytavern` executable if your archive tool drops the bit. [What Linux needs](docs/desktop.md#what-linux-needs) lists the libraries for the desktop window, and `./rustytavern --install-libraries` installs the missing ones; the server needs none.
 
 [docs/code-signing-policy.md](docs/code-signing-policy.md) is the code signing policy and [docs/releasing.md](docs/releasing.md) has the signing plan.
 

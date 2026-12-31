@@ -15,6 +15,14 @@ pub(crate) fn fallback(failed: Engine, used: Engine, reason: &str) -> String {
 
 /// Shows a blocking message box. Called before the window opens, so it never
 /// stacks on top of the app.
+#[cfg(target_os = "linux")]
+pub(crate) fn show(text: &str) {
+    if !crate::dialog::show(text) {
+        tracing::debug!("this desktop has nothing to show a message with");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn show(text: &str) {
     let _ = rfd::MessageDialog::new()
         .set_title("RustyTavern")

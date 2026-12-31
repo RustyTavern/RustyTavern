@@ -176,7 +176,7 @@ scripts/vm-test rustytavern-v0.5.0-x86_64-unknown-linux-gnu.tar.gz void     # on
 scripts/vm-test --list
 ```
 
-Each machine is tested in three stages, every one from a clean copy: `bare` (as installed), `desktop` (X11, no WebKitGTK) and `webkit` (the desktop with WebKitGTK). The checks are `--version`, `--help`, `--headless` serving the page, and the window with each engine. The result is a table, and the exit code is 1 when a check failed.
+Each machine is tested in three stages, every one from a clean copy: `bare` (as installed), `desktop` (X11, without some libraries the window needs) and `webkit` (the desktop with those and WebKitGTK). The checks are `--version`, `--help`, `--headless` serving the page, and the window with each engine. On the `desktop` machine the program first has to name what is missing, then `--install-libraries` installs it, and then the Servo window has to open. The result is a table, and the exit code is 1 when a check failed.
 
 The first run downloads the images and installs packages in them, which took about 10 minutes and 5 GB for two machines. Later runs take about 2 minutes. Everything is in `~/rt-vms` (`--dir` or `RT_VM_DIR` changes it): logs and screenshots in `results/`, images in `images/` and `prepared/`. Look at the screenshots too: a check only sees that something was drawn. Delete `prepared/` to get newer packages, or the whole folder to start over.
 
