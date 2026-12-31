@@ -79,7 +79,25 @@ pub fn seen_by(conn: &Connection, character_id: i64, ids: &[i64]) -> Result<Hash
     Ok(out)
 }
 
-/// The members listed for a message, in id order. For tests and tools.
+/// Whom [`seen_by`] says yes for, in id order; `None` for everyone.
+pub(crate) fn knowing(conn: &Connection, message_id: i64) -> Result<Option<Vec<i64>>> {
+    let mut who = of(conn, message_id)?;
+    if who.is_empty() {
+        return Ok(None);
+    }
+    let author: Option<i64> = conn
+        .prepare_cached(
+            "SELECT CASE WHEN author_kind = 'character' THEN author_id END
+             FROM messages WHERE id = ?1",
+        )?
+        .query_row(params![message_id], |r| r.get(0))?;
+    who.extend(author);
+    who.sort_unstable();
+    who.dedup();
+    Ok(Some(who))
+}
+
+/// The members listed for a message, in id order.
 pub fn of(conn: &Connection, message_id: i64) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT character_id FROM message_presence WHERE message_id = ?1 ORDER BY character_id",

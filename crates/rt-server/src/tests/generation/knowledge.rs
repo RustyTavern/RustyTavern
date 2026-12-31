@@ -805,3 +805,57 @@ async fn copy_up_to_a_message_keeps_a_tracker_from_who_missed_a_deleted_one() {
     assert!(!m.told_in(copy, m.ann, "BELL-KEY").await);
     assert!(m.told_in(copy, m.sera, "BELL-KEY").await);
 }
+
+/// An entry about a topic tells of what its scenes covered, also once that is
+/// deleted from the end of the chat or on another branch (#1060).
+#[tokio::test]
+async fn a_topic_stays_from_who_missed_a_message_off_the_branch() {
+    for deleted in [true, false] {
+        let m = Missed::new().await;
+        let (g, chat) = (&m.g, m.g.chat);
+        let scope = format!("chat:{chat}");
+        for (n, (of, name)) in [(m.gap, "BELL-TOPIC"), (m.there, "ANN-TOPIC")]
+            .into_iter()
+            .enumerate()
+        {
+            let body =
+                json!({"op_id": format!("op-kt-book{n:02}"), "name": "Scenes", "scope": scope});
+            let book = ok(g, "/api/memory/books", body).await["id"]
+                .as_i64()
+                .unwrap();
+            memory_of(g, book, &format!("op-kt-note{n:02}"), "A scene.", of, of).await;
+            let body =
+                json!({"op_id": format!("op-kt-topic{n}"), "book_id": book, "topic": "The bell"});
+            let job = ok(g, &format!("/api/chats/{chat}/memory/topics"), body).await;
+            let id = job["id"].as_i64().unwrap();
+            g.finished(id).await;
+            let body = json!({"op_id": format!("op-kt-save{n:02}"), "title": "The bell",
+                              "content": name, "mode": "always"});
+            ok(g, &format!("/api/memory/drafts/{id}/save"), body).await;
+        }
+        assert_eq!(m.told("BELL-TOPIC").await, ONLY_SERA, "control");
+        if deleted {
+            delete(g, m.gap).await;
+        } else {
+            super::memory_combine::go_to(g, "op-kt-go0001", m.there).await;
+        }
+        let dawn = say_in(g, chat, "op-kt-say003", "Dawn.").await;
+        for (n, history) in ["present", "summary"].into_iter().enumerate() {
+            m.knows(&format!("op-kt-set{n:03}"), history).await;
+            let mut chats = vec![("chat", chat)];
+            // One that ends before what was missed gets the topic as well.
+            for (place, upto) in [("copy", dawn), ("early copy", m.there)] {
+                let copy = copy_upto(g, &format!("op-kt-copy{n}{upto}"), upto).await;
+                assert!(!shows(g, copy, "in the bell").await.1, "{place}");
+                chats.push((place, copy));
+            }
+            for (place, c) in chats {
+                for (who, bell) in [(m.ann, false), (m.sera, true)] {
+                    let why = format!("{place}, {history}, deleted: {deleted}, for {who}");
+                    assert_eq!(m.told_in(c, who, "BELL-TOPIC").await, bell, "{why}");
+                    assert!(m.told_in(c, who, "ANN-TOPIC").await, "{why}");
+                }
+            }
+        }
+    }
+}
