@@ -121,7 +121,7 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 | 12 | Reply start | No | |
 | 13 | What this reply wrote before its tool calls, the calls and their results, and the reply start again | No | #122 #185 |
 
-Every part is its own labeled segment, so the inspector shows it without extra work. Extensions add text only at place 7, with their name in the label.
+Every part is its own labeled segment, so the inspector shows it without extra work. It also shows a prompt with no room for the newest message, with the reason in `does_not_fit`; a reply with that prompt fails and sends nothing (#862). Extensions add text only at place 7, with their name in the label.
 
 **The user's order (#881).** The setting `prompt_parts_order` is a list of `{"part": "summary", "on": true}`, resolved like every other reply setting: all chats, connection, preset, character or group, chat. The names are in `rt_core::prompt_parts` and cover places 1 to 8. The rules:
 

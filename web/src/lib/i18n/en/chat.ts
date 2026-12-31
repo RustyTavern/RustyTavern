@@ -513,6 +513,7 @@ export const chat = {
     text: 'Prompt text',
     undoEdits: 'Undo my edits',
     switchConfirm: 'Switching throws away your edits to the prompt. Continue?',
+    editedFromTooLong: 'This prompt did not fit in the context, so the newest message may be missing from the text. Your edited prompt is sent as written: shorten it and add the message if you need it.',
     editedOnce: 'Your edited prompt is sent once; settings are not changed.',
     send: 'Send',
     sendEdited: 'Send edited prompt',
