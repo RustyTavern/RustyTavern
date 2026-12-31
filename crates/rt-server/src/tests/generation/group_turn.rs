@@ -70,7 +70,7 @@ async fn a_character_added_before_the_first_message_answers_as_itself() {
     let said = note(&p).expect("the prompt says whose turn it is");
     assert!(said.contains("Write only Bo's next message"), "{said}");
     assert!(
-        said.contains("You's last message answers Seraphina,"),
+        said.contains("it answers Seraphina and was not said to Bo."),
         "{said}"
     );
 
