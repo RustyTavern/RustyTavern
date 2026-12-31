@@ -313,6 +313,7 @@ fn generation_view_parses() {
         progress: Some(rt_store::generations::Progress {
             queue_position: 3,
             wait_seconds: 40,
+            loading: Some("big.gguf".into()),
         }),
         character_id: None,
         repair: Some(rt_store::generations::RepairView {
@@ -434,6 +435,7 @@ fn connection_view_parses() {
         vision: true,
         tools: true,
         service: Some(rt_gen::Service::Vllm),
+        admin: Some(rt_gen::Admin::On),
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,
@@ -447,9 +449,13 @@ fn connection_view_parses() {
         created_at: 1,
         updated_at: 1,
         has_key: true,
+        has_admin_password: true,
+        load_model: Some("b".into()),
     };
     let c: api::Connection = round_trip(&v);
-    assert!(c.has_key);
+    assert!(c.has_key && c.has_admin_password);
+    assert_eq!(c.load_model.as_deref(), Some("b"));
+    assert_eq!(c.caps.admin, Some(api::BackendAdmin::On));
     assert_eq!(c.caps.context_length, Some(8192));
     assert_eq!(c.caps.models, ["a", "b"]);
 }

@@ -80,6 +80,9 @@ pub(crate) const ACTIVE: &str = "status IN ('queued', 'running', 'waiting')";
 /// version does not know never counts as one.
 const REPLY: &str = "kind IN ('new', 'swipe', 'continue', 'impersonate')";
 
+/// The request key for [`GenView::load_model`].
+const LOAD_MODEL: &str = "load_model";
+
 /// Priority of background jobs such as automatic summaries (MEM-03).
 /// Replies run at 0, so any reply queued goes first, and the engine pauses
 /// a running background job to make room for one.
@@ -191,9 +194,8 @@ pub struct GenView {
     pub label: String,
     /// Text jobs: when the result was used.
     pub used_at: Option<i64>,
-    /// Where a running job stands at a service that queues it. Never
-    /// stored: the engine knows it while the job runs, and a restart ends
-    /// the job.
+    /// Where a running job stands at a service that queues it, or the model
+    /// that loads for one about to run. Never stored: the engine knows it.
     pub progress: Option<Progress>,
     /// The character a card review is about (LIB-17).
     pub character_id: Option<i64>,
@@ -209,13 +211,16 @@ pub struct GenView {
     pub user_id: i64,
 }
 
-/// A running job's place at a service that writes it later (the AI Horde).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// What a job that writes nothing yet waits for: its place at a service that
+/// writes it later (the AI Horde), or the model it needs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Progress {
     /// Requests ahead of this one; 0 once it is being written.
     pub queue_position: u32,
     /// The service's estimate of the seconds left; 0 when it has none.
     pub wait_seconds: u32,
+    /// The file KoboldCpp loads for the job (#1197).
+    pub loading: Option<String>,
 }
 
 /// The continuation that finished a reply the token limit cut off.
@@ -287,6 +292,12 @@ impl GenView {
     pub fn chat(&self) -> Result<i64> {
         self.chat_id
             .ok_or_else(|| StoreError::Invalid(format!("job {} has no chat", self.id)))
+    }
+
+    /// The file KoboldCpp has to load for this job, as picked when it was
+    /// queued.
+    pub fn load_model(&self) -> Option<&str> {
+        self.request.get(LOAD_MODEL)?.as_str()
     }
 
     /// What a revision starts from, as copied when it was queued.

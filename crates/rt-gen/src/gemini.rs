@@ -107,6 +107,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         vision: true,
         tools: true,
         service: None,
+        admin: None,
     }))
 }
 

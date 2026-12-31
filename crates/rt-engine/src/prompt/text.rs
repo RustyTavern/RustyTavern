@@ -5,7 +5,7 @@
 
 use rt_prompt::{Format, Input, Reply};
 use rt_store::generations::{GenKind, GenView};
-use rt_store::{connections, users};
+use rt_store::users;
 
 use super::{Job, Limits, PromptContext, format_from, request_for};
 use crate::text::Asked;
@@ -53,13 +53,13 @@ pub(crate) async fn prepare_alone(
     g: &GenView,
     asked: Asked,
 ) -> Result<Job, JobError> {
-    let (uid, cid) = (g.user_id, g.connection_id);
+    let (uid, job) = (g.user_id, g.clone());
     let (conn_view, user) = engine
         .store
         .read(move |c| {
             let user = users::by_id(c, uid)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {uid}")))?;
-            Ok((connections::get(c, uid, cid)?, user))
+            Ok((crate::connection::of_job(c, &job)?, user))
         })
         .await?;
     let kind = crate::connection::kind_of(&conn_view)?;

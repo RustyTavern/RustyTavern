@@ -7,7 +7,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use rt_gen::{BackendError, Caps, Kind, Service, Target};
+use rt_gen::{Admin, BackendError, Caps, Kind, Service, Target};
 use rt_store::connections::{self as store, Change, ConnectionView, NewConnection, Probe};
 use rt_store::users::User;
 use serde::{Deserialize, Serialize};
@@ -61,21 +61,51 @@ pub async fn target(
     raw: &str,
     key: Option<String>,
 ) -> ApiResult<Target> {
+    let secrets = Secrets {
+        key,
+        admin_password: None,
+    };
+    target_with(state, user, raw, secrets).await
+}
+
+/// What the user entered to get in, stored apart from the connections.
+#[derive(Default, Clone)]
+struct Secrets {
+    key: Option<String>,
+    /// For KoboldCpp's admin calls.
+    admin_password: Option<String>,
+}
+
+async fn target_with(
+    state: &AppState,
+    user: &User,
+    raw: &str,
+    secrets: Secrets,
+) -> ApiResult<Target> {
     let g = guard(state, user, raw).await?;
-    if key.is_some() {
+    if secrets.key.is_some() {
         check_key_is_safe(&g.url)?;
     }
-    Ok(Target::new(g.client, &g.url, key))
+    if secrets.admin_password.is_some() && !is_safe(&g.url) {
+        return Err(ApiError::bad_request(
+            "The admin password would be sent unencrypted over http to another machine. Use an https address.",
+        ));
+    }
+    Ok(Target::new(g.client, &g.url, secrets.key).with_admin_password(secrets.admin_password))
 }
 
 /// Refuses to send a key where others on the way could read it.
 pub(crate) fn check_key_is_safe(url: &url::Url) -> ApiResult<()> {
-    if url.scheme() == "http" && !is_local(url) {
+    if !is_safe(url) {
         return Err(ApiError::bad_request(
             "An API key would be sent unencrypted over http to another machine. Use an https address.",
         ));
     }
     Ok(())
+}
+
+fn is_safe(url: &url::Url) -> bool {
+    url.scheme() != "http" || is_local(url)
 }
 
 fn is_local(u: &url::Url) -> bool {
@@ -87,18 +117,24 @@ fn is_local(u: &url::Url) -> bool {
     }
 }
 
-/// A saved connection's target, key included.
-pub async fn target_for(state: &AppState, user: &User, c: &ConnectionView) -> ApiResult<Target> {
-    let (uid, id) = (user.id, c.id);
-    let key = if c.has_key {
-        state
-            .store
-            .read(move |conn| store::key(conn, uid, id))
-            .await?
-    } else {
-        None
+async fn stored_secrets(state: &AppState, uid: i64, id: i64) -> ApiResult<Secrets> {
+    let read = move |c: &rt_store::rusqlite::Connection| {
+        Ok(Secrets {
+            key: store::key(c, uid, id)?,
+            admin_password: store::admin_password(c, uid, id)?,
+        })
     };
-    Ok(target(state, user, &c.base_url, key)
+    Ok(state.store.read(read).await?)
+}
+
+/// A saved connection's target, key and admin password included.
+pub async fn target_for(state: &AppState, user: &User, c: &ConnectionView) -> ApiResult<Target> {
+    let secrets = if c.has_key || c.has_admin_password {
+        stored_secrets(state, user.id, c.id).await?
+    } else {
+        Secrets::default()
+    };
+    Ok(target_with(state, user, &c.base_url, secrets)
         .await?
         .with_service(service_of(c)))
 }
@@ -132,6 +168,8 @@ pub struct ProbeBody {
     pub model: Option<String>,
     /// For services that need one (OpenRouter, hosted APIs).
     pub api_key: Option<String>,
+    /// For the list of files a KoboldCpp can load, when it has a password.
+    pub admin_password: Option<String>,
     /// Probe as this backend only, e.g. `openai_chat` for an
     /// OpenAI-compatible service used through chat completions.
     pub kind: Option<Kind>,
@@ -150,11 +188,13 @@ async fn probe_url(
     user: &User,
     url: &str,
     model: Option<&str>,
-    key: Option<String>,
+    secrets: Secrets,
     kind: Option<Kind>,
     service: Option<Service>,
 ) -> ApiResult<Probed> {
-    let t = target(state, user, url, key).await?.with_service(service);
+    let t = target_with(state, user, url, secrets)
+        .await?
+        .with_service(service);
     let caps = match kind {
         Some(k) => rt_gen::detect_as(&t, k, model).await?,
         None => rt_gen::detect(&t, model).await?,
@@ -171,6 +211,45 @@ async fn probe_url(
     Ok(Probed { base_url, caps })
 }
 
+/// The file a KoboldCpp has to load for a connection; empty for whatever is
+/// loaded, `None` when the user picked nothing. For all others `model` is
+/// what the check already used.
+fn picked(caps: &Caps, model: Option<String>) -> ApiResult<Option<String>> {
+    let Some(file) = model.filter(|_| caps.kind == Kind::Koboldcpp) else {
+        return Ok(None);
+    };
+    if file.is_empty() || caps.models.contains(&file) {
+        return Ok(Some(file));
+    }
+    // An older app sends back the name of the loaded model.
+    if caps.model.as_ref() == Some(&file) {
+        return Ok(None);
+    }
+    Err(ApiError::bad_request(match caps.admin {
+        Some(Admin::On) => format!(
+            "KoboldCpp has no \"{file}\" in its admin folder. Put it there, or pick another model."
+        ),
+        Some(Admin::Locked) => {
+            format!(
+                "KoboldCpp needs its admin password to load \"{file}\". Enter it, then try again."
+            )
+        }
+        _ => format!(
+            "KoboldCpp cannot load \"{file}\". Start it with --admin --admindir <folder>, then try again."
+        ),
+    }))
+}
+
+/// A password that was just entered must open the list.
+fn check_password_opens(caps: &Caps, password: Option<&str>) -> ApiResult<()> {
+    match (password.filter(|p| !p.is_empty()), caps.admin) {
+        (Some(_), Some(Admin::Locked)) => Err(ApiError::bad_request(
+            "KoboldCpp did not accept the admin password. Enter the one it was started with (--adminpassword).",
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// `POST /api/connections/probe {url}`: what runs there, without saving.
 pub async fn probe(
     State(state): State<AppState>,
@@ -183,7 +262,10 @@ pub async fn probe(
             &user,
             &b.url,
             b.model.as_deref(),
-            b.api_key,
+            Secrets {
+                key: b.api_key,
+                admin_password: b.admin_password,
+            },
             b.kind,
             b.service,
         )
@@ -198,12 +280,14 @@ pub struct CreateBody {
     pub name: Option<String>,
     pub model: Option<String>,
     pub api_key: Option<String>,
+    pub admin_password: Option<String>,
     pub kind: Option<Kind>,
     pub service: Option<Service>,
 }
 
-/// `POST /api/connections {op_id, url, name?, model?, api_key?, kind?, service?}`. The key
-/// is stored apart and never sent back; views say `has_key`.
+/// `POST /api/connections {op_id, url, name?, model?, api_key?, admin_password?,
+/// kind?, service?}`. The key and the password are stored apart and never
+/// sent back; views say `has_key` and `has_admin_password`.
 pub async fn create(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): UserExt,
@@ -216,11 +300,17 @@ pub async fn create(
         &user,
         &b.url,
         b.model.as_deref(),
-        key.clone(),
+        Secrets {
+            key: key.clone(),
+            admin_password: b.admin_password.clone(),
+        },
         b.kind,
         b.service,
     )
     .await?;
+    check_password_opens(&p.caps, b.admin_password.as_deref())?;
+    let load_model = picked(&p.caps, b.model)?;
+    let admin_password = b.admin_password.filter(|_| p.caps.kind == Kind::Koboldcpp);
     let caps = serde_json::to_value(&p.caps).map_err(ApiError::internal)?;
     let name = b
         .name
@@ -236,7 +326,7 @@ pub async fn create(
         b.op_id,
         "connections/new".into(),
         move |tx| {
-            let view = store::create_with_key(
+            let view = store::create_with(
                 tx,
                 uid,
                 &NewConnection {
@@ -245,7 +335,11 @@ pub async fn create(
                     base_url: &p.base_url,
                     caps: &caps,
                 },
-                key.as_deref(),
+                &store::With {
+                    key: key.as_deref(),
+                    admin_password: admin_password.as_deref(),
+                    load_model: load_model.as_deref(),
+                },
             )?;
             let rev = view.rev;
             Ok((view, Some(rev)))
@@ -261,10 +355,14 @@ pub struct UpdateBody {
     pub name: Option<String>,
     /// A new address; it is probed before saving.
     pub url: Option<String>,
-    /// Switch to another of the backend's models (Ollama).
+    /// Switch to another of the backend's models (Ollama). For KoboldCpp, the
+    /// file to load before a reply; empty for whatever is loaded.
     pub model: Option<String>,
     /// A new API key; an empty string removes it. Probed before saving.
     pub api_key: Option<String>,
+    /// A new password for KoboldCpp's admin calls; an empty string removes
+    /// it. Probed before saving.
+    pub admin_password: Option<String>,
     /// Switch how the backend is used (`openai` text or `openai_chat`).
     pub kind: Option<Kind>,
 }
@@ -276,7 +374,7 @@ async fn probe_others(
     user: &User,
     current: &ConnectionView,
     new: &Probed,
-    key: Option<String>,
+    secrets: Secrets,
 ) -> ApiResult<Vec<(ConnectionView, Value)>> {
     let uid = user.id;
     let all = state.store.read(move |c| store::list(c, uid)).await?;
@@ -284,11 +382,11 @@ async fn probe_others(
         .into_iter()
         .filter(|c| c.server_id == current.server_id && c.id != current.id)
         .map(|c| {
-            let key = key.clone();
+            let secrets = secrets.clone();
             async move {
                 let model = c.caps.get("model").and_then(Value::as_str);
                 let (kind, service) = (Some(new.caps.kind), new.caps.service);
-                let p = probe_url(state, user, &new.base_url, model, key, kind, service).await;
+                let p = probe_url(state, user, &new.base_url, model, secrets, kind, service).await;
                 let caps = serde_json::to_value(p.ok()?.caps).ok()?;
                 Some((c, caps))
             }
@@ -306,14 +404,28 @@ pub async fn update(
     Json(b): Json<UpdateBody>,
 ) -> ApiResult<Json<Value>> {
     let mut others = Vec::new();
-    let probed = if b.url.is_some() || b.model.is_some() || b.api_key.is_some() || b.kind.is_some()
-    {
+    let mut load_model = None;
+    let probes = b.url.is_some()
+        || b.model.is_some()
+        || b.api_key.is_some()
+        || b.admin_password.is_some()
+        || b.kind.is_some();
+    let probed = if probes {
         let uid = user.id;
         let current = state.store.read(move |c| store::get(c, uid, id)).await?;
-        let key = match &b.api_key {
-            Some(k) => Some(k.clone()).filter(|k| !k.trim().is_empty()),
-            None => state.store.read(move |c| store::key(c, uid, id)).await?,
-        };
+        let mut secrets = stored_secrets(&state, uid, id).await?;
+        if let Some(k) = &b.api_key {
+            secrets.key = Some(k.clone()).filter(|k| !k.trim().is_empty());
+        }
+        if let Some(p) = &b.admin_password {
+            secrets.admin_password = Some(p.clone());
+        } else if let Some(url) = &b.url {
+            // Another address is another program.
+            let to = target(&state, &user, url, None).await?;
+            secrets
+                .admin_password
+                .take_if(|_| to.base.as_str() != current.base_url);
+        }
         let url = b.url.clone().unwrap_or_else(|| current.base_url.clone());
         let model = b.model.clone().or_else(|| {
             current
@@ -337,13 +449,15 @@ pub async fn update(
             &user,
             &url,
             model.as_deref(),
-            key.clone(),
+            secrets.clone(),
             kind,
             service,
         )
         .await?;
+        check_password_opens(&p.caps, b.admin_password.as_deref())?;
+        load_model = picked(&p.caps, b.model)?;
         if p.base_url != current.base_url || kind_str(p.caps.kind) != current.kind {
-            others = probe_others(&state, &user, &current, &p, key).await?;
+            others = probe_others(&state, &user, &current, &p, secrets).await?;
         }
         Some(p)
     } else {
@@ -360,7 +474,11 @@ pub async fn update(
         probed,
         None,
         others,
-        b.api_key,
+        New {
+            key: b.api_key,
+            admin_password: b.admin_password,
+            load_model,
+        },
     )
     .await
 }
@@ -393,7 +511,10 @@ pub async fn refresh(
         &user,
         &current.base_url,
         model.as_deref(),
-        t.key,
+        Secrets {
+            key: t.key,
+            admin_password: t.admin_password,
+        },
         kind,
         service_of(&current),
     )
@@ -409,9 +530,17 @@ pub async fn refresh(
         Some(probed),
         Some(current),
         Vec::new(),
-        None,
+        New::default(),
     )
     .await
+}
+
+/// What the user entered for a connection beside its name and address.
+#[derive(Default)]
+struct New {
+    key: Option<String>,
+    admin_password: Option<String>,
+    load_model: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -426,7 +555,7 @@ async fn save(
     probed: Option<Probed>,
     seen: Option<ConnectionView>,
     others: Vec<(ConnectionView, Value)>,
-    api_key: Option<String>,
+    new: New,
 ) -> ApiResult<Json<Value>> {
     let probe = match probed {
         Some(p) => Some((
@@ -454,7 +583,9 @@ async fn save(
                     seen: seen.as_ref(),
                     others: &others,
                 }),
-                key: api_key.as_deref(),
+                key: new.key.as_deref(),
+                admin_password: new.admin_password.as_deref(),
+                load_model: new.load_model.as_deref(),
             };
             let view = store::update(tx, uid, id, &change)?;
             let rev = view.rev;

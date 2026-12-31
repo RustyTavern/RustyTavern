@@ -6,19 +6,23 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use reqwest::Response;
+use reqwest::{RequestBuilder, Response};
 use serde_json::{Map, Value, json};
+use url::Url;
 
 use crate::sse::SseReader;
 use crate::{
-    BackendError, Caps, Chunk, Finish, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream,
+    Admin, BackendError, Caps, Chunk, Finish, Kind, PROBE_TIMEOUT, Target, TextRequest, TokenStream,
 };
 
 async fn get_json(target: &Target, path: &str) -> Result<Option<Value>, BackendError> {
     let url = target.url(path);
-    let res = target
-        .client
-        .get(url.clone())
+    let ask = target.client.get(url.clone());
+    answer(url, ask).await
+}
+
+async fn answer(url: Url, ask: RequestBuilder) -> Result<Option<Value>, BackendError> {
+    let res = ask
         .timeout(PROBE_TIMEOUT)
         .send()
         .await
@@ -27,6 +31,59 @@ async fn get_json(target: &Target, path: &str) -> Result<Option<Value>, BackendE
         return Ok(None);
     }
     Ok(res.json::<Value>().await.ok())
+}
+
+/// An admin call, with the password when there is one.
+fn admin(target: &Target, ask: RequestBuilder) -> RequestBuilder {
+    match &target.admin_password {
+        Some(p) => ask.bearer_auth(p),
+        None => ask,
+    }
+}
+
+/// In the list, but not a model.
+const UNLOAD: &str = "unload_model";
+
+/// The files it can load, when it was started for that.
+async fn files(target: &Target, version: &Value) -> Result<(Admin, Vec<String>), BackendError> {
+    let mode = version.get("admin").and_then(Value::as_u64).unwrap_or(0);
+    if mode == 0 {
+        return Ok((Admin::Off, Vec::new()));
+    }
+    let url = target.url("api/admin/list_options");
+    let ask = admin(target, target.client.get(url.clone()));
+    let mut files: Vec<String> = answer(url, ask)
+        .await?
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    // The list is empty when the password is wrong. Otherwise it has at
+    // least the entries that are no files.
+    let locked = files.is_empty() && mode == 2;
+    files.retain(|f| f != UNLOAD);
+    Ok((if locked { Admin::Locked } else { Admin::On }, files))
+}
+
+/// Asks for another model. KoboldCpp says yes at once and then starts again
+/// with it, so nothing answers for a while. False when it refuses.
+pub async fn load(target: &Target, file: &str) -> Result<bool, BackendError> {
+    let url = target.url("api/admin/reload_config");
+    let ask = target
+        .client
+        .post(url.clone())
+        .timeout(PROBE_TIMEOUT)
+        .json(&json!({ "filename": file }));
+    let res = match admin(target, ask).send().await {
+        Ok(res) => res,
+        Err(e) if e.is_connect() => return Err(BackendError::from_reqwest(&url, e)),
+        // It may have gone down before its answer was out.
+        Err(_) => return Ok(true),
+    };
+    if !res.status().is_success() {
+        return Ok(false);
+    }
+    let said = res.json::<Value>().await.ok();
+    let no = said.and_then(|v| v.get("success").and_then(Value::as_bool)) == Some(false);
+    Ok(!no)
 }
 
 /// `Some(caps)` if KoboldCpp answers at `target`, `None` if something else
@@ -46,6 +103,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
         .await?
         .and_then(|v| v.get("value").and_then(Value::as_u64))
         .map(|v| v as u32);
+    let (admin, models) = files(target, &version).await?;
     Ok(Some(Caps {
         kind: Kind::Koboldcpp,
         model,
@@ -62,7 +120,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .get("parallelrequests")
             .and_then(Value::as_u64)
             .map_or(1, |p| p.max(1) as u32),
-        models: Vec::new(),
+        models,
         // True when KoboldCpp was started with a vision projector (mmproj).
         vision: version
             .get("vision")
@@ -70,6 +128,7 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
             .unwrap_or(false),
         tools: true,
         service: None,
+        admin: Some(admin),
     }))
 }
 
@@ -437,6 +496,33 @@ mod live_tests {
 
         super::abort(&t, "key-2").await.unwrap();
         assert_eq!(f.aborted(), ["key-2"]);
+    }
+
+    #[tokio::test]
+    async fn the_admin_list_and_a_load() {
+        use crate::Admin;
+        use crate::fake::FakeFile;
+        let files = [
+            FakeFile::new("a.kcpps", "A-7B", 4096),
+            FakeFile::new("sub/b.gguf", "b", 8192),
+        ];
+        let f = FakeKobold::start_admin(&["Hi"], Duration::ZERO, &files, 1).await;
+        f.set_admin_password("open");
+        let t = target(&f);
+        let caps = crate::detect(&t, None).await.unwrap();
+        assert_eq!((caps.admin, caps.models.len()), (Some(Admin::Locked), 0));
+        assert!(!super::load(&t, "sub/b.gguf").await.unwrap());
+
+        let t = t.with_admin_password(Some("open".into()));
+        assert!(!format!("{t:?}").contains("open"));
+        let caps = crate::detect(&t, None).await.unwrap();
+        assert_eq!(caps.admin, Some(Admin::On));
+        assert_eq!(caps.models, ["a.kcpps", "sub/b.gguf", "initial_model"]);
+        assert!(super::load(&t, "sub/b.gguf").await.unwrap());
+        assert!(super::probe(&t).await.unwrap().is_none(), "it loads now");
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let caps = super::probe(&t).await.unwrap().unwrap();
+        assert_eq!(caps.model.as_deref(), Some("b"));
     }
 
     async fn reply(f: &FakeKobold) -> Result<String, crate::BackendError> {

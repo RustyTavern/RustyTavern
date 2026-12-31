@@ -12,6 +12,7 @@
 use rt_core::settings::Scope;
 use rt_gen::Kind;
 use rt_store::connections::ConnectionView;
+use rt_store::generations::GenView;
 use rt_store::rusqlite::{self, Connection, OptionalExtension, params};
 use rt_store::{StoreError, connections, settings};
 use serde::{Deserialize, Serialize};
@@ -306,4 +307,23 @@ pub fn kind_of(c: &ConnectionView) -> Result<Kind, JobError> {
             c.name, c.kind
         ))
     })
+}
+
+const FOUND: &str = "found";
+
+/// Keeps what the check right before a job found. The connection may already
+/// have another model picked, or be checked again meanwhile.
+pub(crate) fn keep_found(g: &mut GenView, caps: Option<Value>) {
+    if let (Some(caps), Some(request)) = (caps, g.request.as_object_mut()) {
+        request.insert(FOUND.into(), caps);
+    }
+}
+
+/// The connection a job uses, with what [`keep_found`] kept.
+pub(crate) fn of_job(c: &Connection, g: &GenView) -> rt_store::Result<ConnectionView> {
+    let mut connection = connections::get(c, g.user_id, g.connection_id)?;
+    if let Some(found) = g.request.get(FOUND) {
+        connection.caps = found.clone();
+    }
+    Ok(connection)
 }

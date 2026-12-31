@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::connection::Choice;
+use crate::load::Ready;
 use crate::prompt::{Job, prepare, setting};
 use crate::queue::Stop;
 use crate::{Engine, JobError};
@@ -37,7 +38,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         .store
         .read(move |c| Ok((gens::get(c, user_id, id)?, gens::steps(c, id)?)))
         .await;
-    let (g, mut steps) = match stored {
+    let (mut g, mut steps) = match stored {
         Ok(s) => s,
         Err(e) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
         Err(e) => {
@@ -49,7 +50,8 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     let resumed = !steps.is_empty();
     // Jobs queued before GEN-07 have no record of their connection.
     let choice = crate::connection::from_request(&g.request);
-    let explain = |c: &Choice, what_happened: &str| match g.kind {
+    let kind = g.kind;
+    let explain = |c: &Choice, what_happened: &str| match kind {
         // Not a reply, and perhaps in no chat, so no advice about either.
         GenKind::Text => format!("Connection {} {what_happened}", c.label()),
         _ => c.explain(what_happened),
@@ -58,13 +60,13 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         Some(c) => explain(c, &format!("failed: {msg}")),
         None => msg,
     };
-    let prepared = match g.kind {
-        GenKind::Summary => crate::summary::prepare(engine, &g).await,
-        GenKind::Text => crate::text::prepare(engine, &g).await,
-        GenKind::Unknown => Err(JobError::invalid(
-            "This version of RustyTavern does not know this kind of job. Update RustyTavern, then ask for it again.",
-        )),
-        _ => prepare(engine, &g).await,
+    let prepared = match crate::load::ready(engine, &g, &stop).await {
+        Ok(Ready::NotNow) => return,
+        Ok(Ready::Go(found)) => {
+            crate::connection::keep_found(&mut g, found);
+            prepare_kind(engine, &g).await
+        }
+        Err(e) => Err(e),
     };
     let mut job = match prepared {
         Ok(j) => j,
@@ -705,8 +707,9 @@ async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
     let p = gens::Progress {
         queue_position: p.queue_position,
         wait_seconds: p.wait_seconds,
+        loading: None,
     };
-    if !engine.queue.set_progress(id, p) {
+    if !engine.queue.set_progress(id, p.clone()) {
         return;
     }
     match engine
@@ -942,4 +945,15 @@ async fn end_with(
 ) {
     let ending = Ending::new(how, output, thinking, error, cut);
     finish(engine, g.user_id, g.id, ending).await;
+}
+
+async fn prepare_kind(engine: &Engine, g: &GenView) -> std::result::Result<Job, JobError> {
+    match g.kind {
+        GenKind::Summary => crate::summary::prepare(engine, g).await,
+        GenKind::Text => crate::text::prepare(engine, g).await,
+        GenKind::Unknown => Err(JobError::invalid(
+            "This version of RustyTavern does not know this kind of job. Update RustyTavern, then ask for it again.",
+        )),
+        _ => prepare(engine, g).await,
+    }
 }

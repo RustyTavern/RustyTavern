@@ -50,7 +50,7 @@ use options::Limits;
 use rt_gen::{Kind, TextRequest};
 use rt_prompt::{Built, Format, Input, Role};
 use rt_store::generations::{self as gens, GenKind, GenView};
-use rt_store::{connections, users};
+use rt_store::users;
 use serde_json::{Map, Value};
 
 use crate::{Engine, JobError};
@@ -133,7 +133,7 @@ pub(crate) async fn preview(
     ) = engine
         .store
         .read(move |c| {
-            let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
+            let conn_view = crate::connection::of_job(c, &gc)?;
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
             let speaker = speaker::load(c, &gc, chat_id)?;

@@ -10,6 +10,8 @@ use super::*;
 
 const SMALL: &str = "small.kcpps";
 const BIG: &str = "big.gguf";
+/// The model KoboldCpp was started with, which is what [`SMALL`] loads.
+const FIRST: &str = "initial_model";
 
 fn files() -> [FakeFile; 2] {
     [
@@ -305,6 +307,15 @@ async fn coming_back_with_the_first_model_is_not_a_loaded_config() {
     let id = g.new_reply("op-gen-fail3").await;
     assert_eq!(g.finished(id).await["status"], "done");
     assert_eq!(g.first().await["caps"]["model"], "Other-13B");
+
+    // The config of the first model cannot be told from a failed load.
+    g.pick("op-pick-0012", SMALL).await;
+    let id = g.new_reply("op-gen-fail4").await;
+    let error = g.error_of(id).await;
+    assert!(
+        error.contains("The model KoboldCpp started with"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -331,11 +342,10 @@ async fn a_restart_during_a_load_leaves_no_job_stuck() {
     // A second server on what a crash leaves on disk.
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(rt_store::DB_FILE);
-    let copy = move |c: &rt_store::rusqlite::Connection| {
-        c.execute("VACUUM INTO ?1", [file.to_str().unwrap()])?;
-        Ok(())
-    };
-    g.h.store.read(copy).await.unwrap();
+    let from = g.h._dir.path().join(rt_store::DB_FILE);
+    let live = rt_store::rusqlite::Connection::open(from).unwrap();
+    live.execute("VACUUM INTO ?1", [file.to_str().unwrap()])
+        .unwrap();
     let store = Store::open(dir.path()).unwrap();
     crate::engine::spawn(&AppState::new(store.clone(), AuthMode::Local));
     let me = g.me;
@@ -356,6 +366,7 @@ async fn a_restart_during_a_load_leaves_no_job_stuck() {
     let now = job().await;
     assert_eq!(now.status, "done", "{:?}", now.error);
     assert_eq!(now.output, "Hi.");
+    assert_eq!(g.fake.loads(), [BIG], "it came back with the right one");
 }
 
 /// No `load` in the log before the reply that ran has ended.
@@ -374,7 +385,7 @@ fn assert_no_load_during_a_reply(log: &[String]) {
 async fn connections_and_users_on_one_address_take_turns() {
     // It says that it runs four requests at once.
     let g = admin(&["a"; 10], 20, 4).await;
-    let small = g.add("op-conn-small", "Small", SMALL).await;
+    let small = g.add("op-conn-small", "Small", FIRST).await;
     let big = g.add("op-conn-big02", "Big", BIG).await;
     let approve = json!({"op_id": "op-approve-all", "url": g.fake.url(), "all_users": true});
     send(&g.h.app, post_local("/api/endpoints/approve", approve)).await;
@@ -390,7 +401,7 @@ async fn connections_and_users_on_one_address_take_turns() {
                     name: "Bob's",
                     kind: "koboldcpp",
                     base_url: &url,
-                    caps: &json!({"parallel": 4, "models": [SMALL, BIG], "admin": "on"}),
+                    caps: &json!({"parallel": 4, "models": [SMALL, BIG, FIRST], "admin": "on"}),
                 };
                 let c = rt_store::connections::create(tx, bob, &new)?.id;
                 tx.execute(
@@ -450,7 +461,7 @@ async fn jobs_for_the_loaded_model_run_together_up_to_the_limit() {
 #[tokio::test]
 async fn background_work_for_another_model_waits_for_every_reply() {
     let g = admin(&["a"; 10], 20, 4).await;
-    let small = g.add("op-conn-smal2", "Small", SMALL).await;
+    let small = g.add("op-conn-smal2", "Small", FIRST).await;
     let big = g.add("op-conn-big05", "Big", BIG).await;
     let first = g.text(small, false).await;
     g.wait(first, |j| j["status"] == "running").await;
@@ -463,7 +474,7 @@ async fn background_work_for_another_model_waits_for_every_reply() {
         assert_eq!(g.finished(id).await["status"], "done");
     }
     assert_eq!(g.finished(background).await["status"], "done");
-    assert_eq!(g.fake.loads(), [SMALL, BIG]);
+    assert_eq!(g.fake.loads(), [FIRST, BIG]);
     assert_no_load_during_a_reply(&g.fake.log());
 }
 
@@ -471,25 +482,25 @@ async fn background_work_for_another_model_waits_for_every_reply() {
 async fn a_reply_interrupts_background_work_for_another_model() {
     let words = ["a"; 200];
     let g = admin(&words, 20, 4).await;
-    let small = g.add("op-conn-smal3", "Small", SMALL).await;
+    let small = g.add("op-conn-smal3", "Small", FIRST).await;
     let big = g.add("op-conn-big06", "Big", BIG).await;
     let background = g.text(big, true).await;
     g.wait(background, |j| j["status"] == "running").await;
     let asked = g.text(small, false).await;
     g.wait(asked, |j| j["status"] == "running").await;
     assert_eq!(g.job(background).await["status"], "queued");
-    assert_eq!(g.fake.loads(), [BIG, SMALL]);
+    assert_eq!(g.fake.loads(), [BIG, FIRST]);
 }
 
 #[tokio::test]
 async fn a_queued_job_keeps_the_model_it_was_queued_with() {
     let g = admin(&["a"; 20], 20, 1).await;
-    let busy = g.add("op-conn-smal4", "Small", SMALL).await;
+    let busy = g.add("op-conn-smal4", "Tiny", FIRST).await;
     g.pick("op-pick-0010", BIG).await;
     let first = g.text(busy, false).await;
     g.wait(first, |j| j["status"] == "running").await;
     let id = g.new_reply("op-gen-kept1").await;
-    g.pick("op-pick-0011", SMALL).await;
+    g.pick("op-pick-0011", FIRST).await;
     assert_eq!(g.finished(id).await["status"], "done");
-    assert_eq!(g.fake.loads(), [SMALL, BIG]);
+    assert_eq!(g.fake.loads(), [FIRST, BIG]);
 }

@@ -134,6 +134,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         vision,
         tools: chosen.is_none_or(|m| calls_tools(service, m)),
         service,
+        admin: None,
     }))
 }
 

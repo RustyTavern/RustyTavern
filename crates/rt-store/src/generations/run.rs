@@ -104,11 +104,11 @@ pub fn flush_thinking(conn: &Connection, id: i64, thinking: &str) -> Result<()> 
     Ok(())
 }
 
-/// Tells readers where a running job stands at the service that will write
-/// it. Only the event is kept; see [`GenView::progress`].
+/// Tells readers where a job stands at the service that will write it, or
+/// that its model loads. Only the event is kept; see [`GenView::progress`].
 pub fn report_progress(conn: &Connection, id: i64, p: Progress) -> Result<()> {
     let mut g = load(conn, id)?;
-    if g.status == "running" {
+    if matches!(g.status.as_str(), "queued" | "running") {
         g.progress = Some(p);
         emit(conn, &g, json!({ "op": "progress" }))?;
     }

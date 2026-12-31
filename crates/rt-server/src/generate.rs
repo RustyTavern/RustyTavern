@@ -493,14 +493,17 @@ pub async fn cancel(
     let uid = user.id;
     // Stop on a catch-up chunk that just handed over stops the run: the
     // tab may not have seen the next chunk yet.
-    let current = state
+    let (current, queued) = state
         .store
-        .read(move |c| gens::catch_up_successor(c, uid, id))
-        .await?
-        .unwrap_or(id);
+        .read(move |c| {
+            let current = gens::catch_up_successor(c, uid, id)?.unwrap_or(id);
+            Ok((current, gens::get(c, uid, current)?.status == "queued"))
+        })
+        .await?;
     // A running job is stopped by its task, which aborts the backend and
-    // saves the partial text; a queued one is ended here.
-    if state.engine.cancel(current) {
+    // saves the partial text; a queued one is ended here, also when its task
+    // waits for a model to load.
+    if !queued && state.engine.cancel(current) {
         let g = state
             .store
             .read(move |c| gens::get(c, uid, current))
