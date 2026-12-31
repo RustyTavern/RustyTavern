@@ -39,18 +39,12 @@ dist="target/dist"
 out="$dist/$name"
 rm -rf "$out"
 mkdir -p "$out/docs" "$out/lib"
-<<<<<<< HEAD
-cp "$server_dir/rustytavern$exe" "$out/"
-cp "$servo_dir/rustytavern-servo$exe" "$out/lib/"
-if [[ "$triple" == *linux* ]]; then cp "$server_dir/rustytavern-webview" "$out/lib/"; fi
-=======
 cp "$PARTS/server/rustytavern$exe" "$out/"
 cp "$PARTS/servo/rustytavern-servo$exe" "$out/lib/"
 if [[ "$triple" == *linux* ]]; then cp "$PARTS/server/rustytavern-webview" "$out/lib/"; fi
 if [[ "$triple" == *windows* ]]; then
   cp "$PARTS/servo/libEGL.dll" "$PARTS/servo/libGLESv2.dll" crates/rt-servo-host/ANGLE-LICENSE.txt "$out/lib/"
 fi
->>>>>>> merge-up/0.5
 cp LICENSE NOTICE README.md "$out/"
 cp docs/desktop.md docs/docker.md "$out/docs/"
 # Windows does not come with the Visual C++ runtime, and the programs do not

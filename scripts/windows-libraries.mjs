@@ -20,11 +20,7 @@ import { fileURLToPath } from 'node:url';
 // look for the file on a Windows with nothing else installed (#1164). A build
 // machine has more than users do.
 const WINDOWS = new Set(
-<<<<<<< HEAD
-  `advapi32 bcrypt bcryptprimitives combase comctl32 crypt32 d3d11 dbghelp dwmapi gdi32 imm32
-=======
   `advapi32 bcrypt bcryptprimitives combase comctl32 crypt32 d3d11 d3d9 dbghelp dwmapi dxgi gdi32 imm32
->>>>>>> merge-up/0.5
    iphlpapi kernel32 msimg32 ntdll ole32 oleaut32 opengl32 shell32 shlwapi user32 userenv uxtheme
    ws2_32 api-ms-win-core-synch-l1-2-0 api-ms-win-core-winrt-error-l1-1-0`
     .split(/\s+/)
