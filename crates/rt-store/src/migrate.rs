@@ -235,6 +235,8 @@ pub fn now_secs() -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     const V1: Migration = Migration {
@@ -416,6 +418,140 @@ mod tests {
         )
         .unwrap();
         assert_eq!(conn.last_insert_rowid(), 13);
+    }
+
+    /// The split of connections into servers and models (#1196) shows every
+    /// connection as it was, and joins only those that are the same server.
+    #[test]
+    fn api_servers_keep_every_connection_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name.contains("api_servers"))
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO users (id, handle, role, created_at)
+                   VALUES (1, 'a', 'user', 1), (2, 'b', 'user', 1);
+               INSERT INTO connections (id, user_id, name, kind, base_url, caps, probed_at, rev,
+                                        created_at, updated_at, deleted_at) VALUES
+                   (3, 1, 'A', 'openai_chat', 'https://x/v1/', '{"kind":"openai_chat","model":"m1",
+                       "context_length":8,"vision":true,"tools":false,"parallel":4,
+                       "models":["m1","m2"],"service":"vllm"}', 5, 7, 1, 2, NULL),
+                   (4, 1, 'B', 'openai_chat', 'https://x/v1/', '{"kind":"openai_chat","model":"m2",
+                       "context_length":16,"vision":false,"tools":true,"parallel":4,
+                       "models":["m1","m2"],"service":"vllm"}', 6, 1, 1, 2, NULL),
+                   (5, 1, 'other key', 'openai_chat', 'https://x/v1/', '{"service":"vllm"}',
+                       6, 1, 1, 2, NULL),
+                   (6, 1, 'other style', 'openai', 'https://x/v1/', '{"service":"vllm"}',
+                       6, 1, 1, 2, NULL),
+                   (7, 1, 'trashed', 'openai_chat', 'https://x/v1/', '{"service":"vllm"}',
+                       1, 1, 1, 2, 9),
+                   (8, 2, 'other user', 'openai_chat', 'https://x/v1/', '{"service":"vllm"}',
+                       6, 1, 1, 2, NULL),
+                   (9, 1, 'other service', 'openai_chat', 'https://x/v1/', '{}', 6, 1, 1, 2, NULL),
+                   (10, 1, 'broken', 'koboldcpp', 'http://k/', 'no json', 6, 1, 1, 2, NULL),
+                   (11, 1, 'no key', 'koboldcpp', 'http://k/', 'null', 6, 1, 1, 2, NULL);
+               INSERT INTO connection_keys (connection_id, key, updated_at) VALUES
+                   (3, 'k1', 1), (4, 'k1', 2), (5, 'k2', 1), (6, 'k1', 1), (7, 'k1', 1),
+                   (8, 'k1', 1), (9, 'k1', 1);
+               INSERT INTO settings (user_id, scope, key, value, rev, updated_at)
+                   VALUES (1, 'connection:4', 'max_tokens', '300', 1, 1),
+                          (1, 'user', 'connection', '4', 1, 1);
+               INSERT INTO generations (id, user_id, connection_id, kind, status, position,
+                                        request, created_at)
+                   VALUES (1, 1, 4, 'text', 'done', 1, '{}', 1), (2, 1, 7, 'text', 'done', 1, '{}', 1);"#,
+        )
+        .unwrap();
+        type Row = (i64, String, String, String, Value, i64, Option<String>);
+        let read = |conn: &Connection, sql: &str| -> Vec<Row> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([], |r| {
+                    let caps: String = r.get(4)?;
+                    let caps: Value = serde_json::from_str(&caps).unwrap_or(Value::Null);
+                    let caps = if caps.is_object() {
+                        caps
+                    } else {
+                        serde_json::json!({})
+                    };
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        caps,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        let before = read(
+            &conn,
+            "SELECT c.id, name, kind, base_url, caps, rev, key FROM connections c
+             LEFT JOIN connection_keys k ON k.connection_id = c.id ORDER BY c.id",
+        );
+        run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+
+        // The one in the trash is read like the others.
+        conn.execute("UPDATE connections SET deleted_at = NULL", [])
+            .unwrap();
+        let views = |user| crate::connections::list(&conn, user).unwrap();
+        let mut all = views(1);
+        all.extend(views(2));
+        all.sort_by_key(|c| c.id);
+        let user = |id| if id == 8 { 2 } else { 1 };
+        let after: Vec<Row> = all
+            .iter()
+            .map(|c| {
+                let key = crate::connections::key(&conn, user(c.id), c.id).unwrap();
+                let mut caps = c.caps.clone();
+                if c.id == 7 {
+                    // It was checked before the others were: the facts of
+                    // the server come from the newest check.
+                    assert_eq!(caps["parallel"], 4);
+                    caps = serde_json::json!({"service": "vllm"});
+                }
+                (
+                    c.id,
+                    c.name.clone(),
+                    c.kind.clone(),
+                    c.base_url.clone(),
+                    caps,
+                    c.rev,
+                    key,
+                )
+            })
+            .collect();
+        assert_eq!(after, before);
+        let server = |id: i64| all.iter().find(|c| c.id == id).unwrap().server_id;
+        assert_eq!([server(3), server(3)], [server(4), server(7)]);
+        assert_eq!(server(10), server(11));
+        let mut others = [3, 5, 6, 8, 9, 10].map(server).to_vec();
+        others.sort_unstable();
+        others.dedup();
+        assert_eq!(others.len(), 6, "each of these is its own server");
+        let bad: i64 = conn
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(bad, 0);
+        let kept: String = conn
+            .query_row(
+                "SELECT (SELECT value FROM settings WHERE scope = 'connection:4') || ' '
+                     || (SELECT value FROM settings WHERE scope = 'user')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "300 4");
     }
 
     /// The memory_books migration rebuilt the summaries' tables.

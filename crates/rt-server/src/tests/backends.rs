@@ -8,17 +8,19 @@ use serde_json::json;
 
 use super::*;
 
-/// A stand-in API under `/api/v1` that lists models only for `sk-good`.
+/// A stand-in API under `/api/v1` that lists models only for `sk-good` and
+/// `sk-next`.
 async fn fake_api() -> String {
     let app = axum::Router::new().route(
         "/api/v1/models",
         axum::routing::get(|h: HeaderMap| async move {
-            let ok = h.get("authorization").and_then(|v| v.to_str().ok()) == Some("Bearer sk-good");
+            let sent = h.get("authorization").and_then(|v| v.to_str().ok());
+            let ok = matches!(sent, Some("Bearer sk-good" | "Bearer sk-next"));
             if !ok {
                 return Err(StatusCode::UNAUTHORIZED);
             }
             Ok(axum::Json(
-                json!({"data": [{"id": "m-1", "context_length": 32768}]}),
+                json!({"data": [{"id": "m-1", "context_length": 32768}, {"id": "m-2"}]}),
             ))
         }),
     );
@@ -96,4 +98,63 @@ async fn api_keys_are_used_but_never_sent_back() {
     assert_eq!(s, StatusCode::BAD_GATEWAY);
     let (_, _, list) = send(&h.app, get("/api/connections", None)).await;
     assert_eq!(list[0]["has_key"], true);
+}
+
+/// Two connections on one server (#1196): each keeps its model, a key is
+/// entered once, and so is the API style.
+#[tokio::test]
+async fn connections_to_one_server_share_its_key() {
+    let h = harness(AuthMode::Local).await;
+    let url = fake_api().await;
+    let post = async |path: &str, body: serde_json::Value| {
+        let (s, _, j) = send(&h.app, post_local(path, body)).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        j
+    };
+    post(
+        "/api/endpoints/approve",
+        json!({"op_id": "op-approve-s", "url": url}),
+    )
+    .await;
+    let add = async |op: &str, model: &str| {
+        let body = json!({"op_id": op, "url": url, "api_key": "sk-good", "model": model});
+        post("/api/connections", body).await
+    };
+    let one = add("op-conn-s001", "m-1").await;
+    let two = add("op-conn-s002", "m-2").await;
+    assert_eq!(one["server_id"], two["server_id"]);
+    assert_eq!(
+        [&one["caps"]["model"], &two["caps"]["model"]],
+        ["m-1", "m-2"]
+    );
+
+    let update = format!("/api/connections/{}/update", one["id"]);
+    let body = json!({"op_id": "op-conn-s003", "base_rev": one["rev"], "api_key": "sk-next"});
+    let changed = post(&update, body.clone()).await;
+    // A retry gets the same answer and changes nothing.
+    assert_eq!(post(&update, body).await, changed);
+    let id = two["id"].as_i64().unwrap();
+    let key = h
+        .store
+        .read(move |c| {
+            let me = c.query_row("SELECT user_id FROM connections LIMIT 1", [], |r| r.get(0))?;
+            rt_store::connections::key(c, me, id)
+        })
+        .await
+        .unwrap();
+    assert_eq!(key.as_deref(), Some("sk-next"));
+
+    let body = json!({"op_id": "op-conn-s004", "base_rev": changed["rev"], "kind": "openai_chat"});
+    assert_eq!(post(&update, body).await["kind"], "openai_chat");
+    let (_, _, list) = send(&h.app, get("/api/connections", None)).await;
+    let of = |id: &serde_json::Value| {
+        let mut all = list.as_array().unwrap().iter();
+        all.find(|c| c["id"] == *id).unwrap()
+    };
+    assert_eq!(of(&two["id"])["kind"], "openai_chat");
+    assert_eq!(of(&two["id"])["caps"]["model"], "m-2");
+    assert_eq!(
+        of(&two["id"])["rev"].as_i64(),
+        two["rev"].as_i64().map(|r| r + 2)
+    );
 }

@@ -8,7 +8,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use rt_gen::{BackendError, Caps, Kind, Service, Target};
-use rt_store::connections::{self as store, ConnectionView, NewConnection};
+use rt_store::connections::{self as store, Change, ConnectionView, NewConnection, Probe};
 use rt_store::users::User;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -236,7 +236,7 @@ pub async fn create(
         b.op_id,
         "connections/new".into(),
         move |tx| {
-            let mut view = store::create(
+            let view = store::create_with_key(
                 tx,
                 uid,
                 &NewConnection {
@@ -245,10 +245,8 @@ pub async fn create(
                     base_url: &p.base_url,
                     caps: &caps,
                 },
+                key.as_deref(),
             )?;
-            if let Some(k) = &key {
-                view = store::set_key(tx, uid, view.id, k)?;
-            }
             let rev = view.rev;
             Ok((view, Some(rev)))
         },
@@ -271,6 +269,34 @@ pub struct UpdateBody {
     pub kind: Option<Kind>,
 }
 
+/// What the other connections to a server find at its new address or kind,
+/// each with its own model. One whose model is not there is left out.
+async fn probe_others(
+    state: &AppState,
+    user: &User,
+    current: &ConnectionView,
+    new: &Probed,
+    key: Option<String>,
+) -> ApiResult<Vec<(ConnectionView, Value)>> {
+    let uid = user.id;
+    let all = state.store.read(move |c| store::list(c, uid)).await?;
+    let probes = all
+        .into_iter()
+        .filter(|c| c.server_id == current.server_id && c.id != current.id)
+        .map(|c| {
+            let key = key.clone();
+            async move {
+                let model = c.caps.get("model").and_then(Value::as_str);
+                let (kind, service) = (Some(new.caps.kind), new.caps.service);
+                let p = probe_url(state, user, &new.base_url, model, key, kind, service).await;
+                let caps = serde_json::to_value(p.ok()?.caps).ok()?;
+                Some((c, caps))
+            }
+        });
+    let found = futures_util::future::join_all(probes).await;
+    Ok(found.into_iter().flatten().collect())
+}
+
 /// `POST /api/connections/{id}/update`
 pub async fn update(
     State(state): State<AppState>,
@@ -279,6 +305,7 @@ pub async fn update(
     headers: HeaderMap,
     Json(b): Json<UpdateBody>,
 ) -> ApiResult<Json<Value>> {
+    let mut others = Vec::new();
     let probed = if b.url.is_some() || b.model.is_some() || b.api_key.is_some() || b.kind.is_some()
     {
         let uid = user.id;
@@ -305,7 +332,20 @@ pub async fn update(
             Some(_) => None,
             None => service_of(&current),
         };
-        Some(probe_url(&state, &user, &url, model.as_deref(), key, kind, service).await?)
+        let p = probe_url(
+            &state,
+            &user,
+            &url,
+            model.as_deref(),
+            key.clone(),
+            kind,
+            service,
+        )
+        .await?;
+        if p.base_url != current.base_url || kind_str(p.caps.kind) != current.kind {
+            others = probe_others(&state, &user, &current, &p, key).await?;
+        }
+        Some(p)
     } else {
         None
     };
@@ -318,6 +358,8 @@ pub async fn update(
         Some(b.base_rev),
         b.name,
         probed,
+        None,
+        others,
         b.api_key,
     )
     .await
@@ -365,6 +407,8 @@ pub async fn refresh(
         None,
         None,
         Some(probed),
+        Some(current),
+        Vec::new(),
         None,
     )
     .await
@@ -380,6 +424,8 @@ async fn save(
     base_rev: Option<i64>,
     name: Option<String>,
     probed: Option<Probed>,
+    seen: Option<ConnectionView>,
+    others: Vec<(ConnectionView, Value)>,
     api_key: Option<String>,
 ) -> ApiResult<Json<Value>> {
     let probe = match probed {
@@ -398,17 +444,19 @@ async fn save(
         op_id,
         format!("connection/{id}"),
         move |tx| {
-            let mut view = store::update(
-                tx,
-                uid,
-                id,
+            let change = Change {
                 base_rev,
-                name.as_deref(),
-                probe.as_ref().map(|(k, u, c)| (k.as_str(), u.as_str(), c)),
-            )?;
-            if let Some(k) = &api_key {
-                view = store::set_key(tx, uid, id, k)?;
-            }
+                name: name.as_deref(),
+                probe: probe.as_ref().map(|(kind, base_url, caps)| Probe {
+                    kind,
+                    base_url,
+                    caps,
+                    seen: seen.as_ref(),
+                    others: &others,
+                }),
+                key: api_key.as_deref(),
+            };
+            let view = store::update(tx, uid, id, &change)?;
             let rev = view.rev;
             Ok((view, Some(rev)))
         },
