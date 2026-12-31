@@ -19,7 +19,7 @@ Two more modes change nothing that lasts:
 | Job | |
 |---|---|
 | `start` | [semantic-release](https://semantic-release.org/) reads the commits since the last tag: `feat` or a breaking change bumps the minor (before 1.0), `fix`, `perf` and `revert` the patch. It stops if a check named in `.github/release.json` has not passed on the branch. The version (`Cargo.toml`, the Servo crate, `web`, `e2e`, the lock files) and `CHANGELOG.md` are committed on top of the branch and pushed as `refs/cut/<run id>`, which is not a branch. Anything written under `Unreleased` goes first in the new section, followed by one line per merged pull request and per breaking change. |
-| `build`, `build-mac` | On each system: `scripts/setup-build.sh`, `cargo test`, `scripts/package.sh`, then `scripts/check-archive.sh` on the unpacked archive, which starts it and uses the app in a browser. On Linux it also starts the server in a plain Debian without window libraries (`scripts/check-bare-linux.sh`). macOS starts last, once everything else has passed. |
+| `build`, `build-mac` | On each system: `scripts/setup-build.sh`, `cargo test`, `scripts/package.sh`, then `scripts/check-archive.sh` on the unpacked archive, which starts it and uses the app in a browser. On Linux it also starts the server in a plain Debian without window libraries (`scripts/check-bare-linux.sh`). On Windows it fails when a program needs a library that Windows does not come with (`scripts/windows-libraries.mjs`). macOS starts last, once everything else has passed. |
 | `e2e` | The whole end-to-end suite against the x86_64 Linux archive. |
 | `docker` | The image for amd64 and arm64, each started once. A release pushes them to GHCR without a tag. |
 | `finish` | Checks that every job passed and that the files are the ones `.github/release.json` lists. Waits for the reviewer of the `release` environment. Then it tags the tested commit, publishes the GitHub release with the archives and their SHA-256 files, and deletes `refs/cut/<run id>`. After a failure that ref stays, because a re-run needs it. |
@@ -34,7 +34,7 @@ Two more modes change nothing that lasts:
 | `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
 | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
 
-Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. The release workflow checks that `rustytavern` is the only program at the top.
+Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license and the docs. The Windows archive also has the files of Microsoft's Visual C++ runtime that the programs need, next to each program. The release workflow checks that `rustytavern` is the only program at the top.
 
 ### Patches
 
