@@ -46,9 +46,9 @@ case "$part" in
       --target-dir target/servo-host ${target_args[@]+"${target_args[@]}"}
     cp "target/servo-host/$built/rustytavern-servo$exe" "$out/"
     if [[ "$triple" == *windows* ]]; then
-      # mozangle builds them in a folder with a hash in its name. A target folder
-      # that is kept can hold several, and the newest is the one just built.
-      egl=$(ls -t "target/servo-host/$built"/build/mozangle-*/out/libEGL.dll | head -n 1)
+      # mozangle's build leaves them in a folder with a hash in its name. A target
+      # folder that is kept can hold several: the newest is the one just built.
+      egl=$(find "target/servo-host/$built/build" -path '*mozangle*' -name libEGL.dll -print0 | xargs -0 -r ls -t | head -n 1)
       cp "$egl" "$(dirname "$egl")/libGLESv2.dll" "$out/"
     fi
     ;;
