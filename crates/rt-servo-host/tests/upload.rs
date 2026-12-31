@@ -140,5 +140,3 @@ fn a_picked_file_is_uploaded() {
         ]
     );
 }
-
-const BROKEN_ON_PURPOSE: u32 = "linux only";
