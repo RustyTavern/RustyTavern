@@ -204,10 +204,49 @@ async fn one_that_was_not_checked_after_a_change_is_marked() {
         assert_eq!(now(b.id)["unchecked"], true);
         assert_eq!(now(b.id)["model"], "b");
         assert!(now(b.id).get("context_length").is_none());
+        // Its old size still limits a larger setting.
+        assert_eq!(now(b.id)["max_context_length"], 1000);
+        to("openai", "https://newer.example/v1/");
+        assert_eq!(now(b.id)["max_context_length"], 1000);
         // One in the trash moved too.
         trash::restore(c, me, Kind::Connection, gone.id).unwrap();
         assert_eq!(now(gone.id)["unchecked"], true);
         assert!(now(gone.id).get("context_length").is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn one_that_was_not_checked_is_held_to_a_safe_context_size() {
+    with(|c, me| {
+        let a = add(c, me, "a", None);
+        for (b, before, limit) in [
+            ("b", caps("b", 32000), json!(4096)),
+            ("c", json!({"model": "c"}), Value::Null),
+        ] {
+            let b = add(c, me, b, None);
+            c.execute(
+                "UPDATE connections SET caps = ?2 WHERE id = ?1",
+                rusqlite::params![b.id, before.to_string()],
+            )
+            .unwrap();
+            let url = format!("https://{}.example/v1/", b.id);
+            let probe = Some(Probe {
+                kind: "openai",
+                base_url: &url,
+                caps: &caps("a", 2000),
+                seen: None,
+                others: &[],
+            });
+            let change = Change {
+                probe,
+                ..Change::default()
+            };
+            conns::update(c, me, a.id, &change).unwrap();
+            let now = conns::get(c, me, b.id).unwrap().caps;
+            // One that never told its size has no limit, as before.
+            assert_eq!(now["max_context_length"], limit);
+        }
     })
     .await;
 }

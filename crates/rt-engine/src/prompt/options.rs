@@ -112,6 +112,10 @@ mod tests {
         let caps = json!({"context_length": 8192, "max_context_length": 16384});
         assert_eq!(of(json!(32000), caps.clone()), 16384);
         assert_eq!(of(Value::Null, caps), 8192);
+        // Its server moved and could not be checked there.
+        let caps = json!({"unchecked": true, "max_context_length": 2000});
+        assert_eq!(of(json!(32000), caps.clone()), 2000);
+        assert_eq!(of(Value::Null, caps), 2000);
     }
 
     #[test]
