@@ -197,9 +197,10 @@ async fn a_short_reply_is_not_continued_or_revised_without_the_message_it_answer
 /// the ones it has to leave room for.
 #[tokio::test]
 async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies() {
-    let mut recalled = 0;
-    // From room for both, through room for one of them, to none.
-    for card in (4900..5560).step_by(60) {
+    let (mut recalled, mut refusals) = (0, 0);
+    // From room for both, through room for one of them, to none, to a
+    // newest message that does not fit either.
+    for card in (4900..5800).step_by(60) {
         let (mut g, _) = kobold(&[&["Never."]], Does::Answer).await;
         with_card(&mut g, card).await;
         g.say(
@@ -227,6 +228,7 @@ async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies()
         assert_eq!(s, StatusCode::OK, "{p}");
         if p["does_not_fit"].is_string() {
             assert!(p.get("recalled").is_none(), "{p}");
+            refusals += 1;
             continue;
         }
         let prompt = p["prompt"].as_str().unwrap();
@@ -234,6 +236,7 @@ async fn recalled_messages_never_push_out_the_newest_one_behind_failed_replies()
         recalled += usize::from(prompt.contains("silver"));
     }
     assert!(recalled > 0, "some prompts have a recalled message");
+    assert!(refusals > 0, "some prompts are refused");
 }
 
 /// A few words can tip a prompt over that is almost full. They do not stand

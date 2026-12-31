@@ -165,7 +165,7 @@ test('a preset that leaves no room still shows in the inspector', { tag: '@phone
   // An edited prompt is sent as written, so it can be made to fit here.
   await inspector.getByRole('tab', { name: 'Edit' }).click();
   await inspector.getByRole('textbox', { name: 'Prompt text' }).fill('SHORT prompt.');
-  await expect(inspector.getByRole('alert')).toHaveCount(0);
+  await expect(inspector.getByRole('alert')).toContainText('the newest message may be missing');
   await inspector.getByRole('button', { name: 'Send edited prompt' }).click();
   await expect.poll(() => model.requests.at(-1).prompt).toBe('SHORT prompt.');
 });

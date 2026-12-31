@@ -60,8 +60,10 @@
   const messages = $derived(preview?.messages ?? null);
   const used = $derived(preview ? (preview.exact_tokens ?? preview.tokens) : 0);
   const budget = $derived(preview ? Math.max(1, preview.context_length - preview.max_tokens) : 1);
-  /** Why this prompt would not be sent. An edited one is sent as it is. */
+  /** Why this prompt would not be sent. An edited one is sent as it is, but
+      what it was built without stays missing, so that is still said. */
   const refused = $derived(edited === null ? preview?.does_not_fit : undefined);
+  const notice = $derived(refused ?? (preview?.does_not_fit ? t('chat.prompt.editedFromTooLong') : undefined));
   const pct = $derived(Math.min(100, Math.round((used / budget) * 100)));
 
   /** One row per segment in send order; removed segments sit where they were. */
@@ -186,8 +188,8 @@
           {#if preview.exact_tokens === null && which === 'next'}<button class="link" onclick={() => load(true)} disabled={loading}>{t('chat.prompt.countExactly')}</button>{/if}
         </div>
       </div>
-      {#if refused}
-        <p class="error refused" role="alert">{refused}</p>
+      {#if notice}
+        <p class="error refused" role="alert">{notice}</p>
       {/if}
       {#if preview.left_out && (preview.left_out.messages || preview.left_out.summary)}
         <p class="muted small left-out">
