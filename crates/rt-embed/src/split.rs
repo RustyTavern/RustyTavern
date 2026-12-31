@@ -81,6 +81,10 @@ fn units(text: &str, tokens: impl Fn(&str) -> usize) -> Vec<Unit> {
 /// each of at most `max` tokens as `tokens` counts one word. Pieces are of
 /// similar length, so none is a stray last word, and end with a sentence
 /// where one ends nearby. Always at least one.
+///
+/// The index of search by meaning goes on with a half indexed text by the
+/// number of its pieces. A change to how texts are cut therefore needs a
+/// migration that has every message indexed again.
 pub fn split(text: &str, max: usize, tokens: impl Fn(&str) -> usize) -> Vec<Range<usize>> {
     let units = units(text, tokens);
     let mut left: usize = units.iter().map(|u| u.tokens).sum();

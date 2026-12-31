@@ -257,7 +257,13 @@ pub async fn index_once(state: &AppState, max: usize) -> usize {
                 })
                 .collect::<Vec<Split>>()
         });
-        let Ok(todo) = split.await else { break };
+        let todo = match split.await {
+            Ok(t) => t,
+            Err(error) => {
+                tracing::warn!(%error, "search by meaning: splitting failed; trying again later");
+                break;
+            }
+        };
         // Every piece that is left, as places in `todo` and in its pieces.
         let left: Vec<(usize, usize)> = todo
             .iter()
