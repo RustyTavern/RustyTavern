@@ -1,0 +1,73 @@
+name: Servo window
+
+# The Servo window (crates/rt-servo-host) is a workspace of its own, so no job in
+# ci.yml compiles it. This does, on Linux and on Windows, whose own code
+# (src/win.rs) Linux skips. It checks types and lints and stops there: nothing is
+# linked or started, which is what keeps it to minutes without a cache.
+#
+# A workflow of its own, because a job that skips its work still costs a minute
+# and most pull requests do not touch these files. The price: these checks do not
+# report on every pull request, so they cannot be required ones.
+
+on:
+  pull_request:
+    # What the program is built from. scripts/servo-workflow.test.mjs fails when it
+    # starts to include a file that is not here.
+    paths: &paths
+      - crates/rt-servo-host/**
+      - crates/rt-desktop/src/icon.rs
+      - crates/rt-desktop/src/icon-64.png
+      - crates/rt-desktop/src/layout.rs
+      - crates/rt-desktop/src/nav.rs
+      - rust-toolchain.toml
+      - .cargo/**
+      - .github/workflows/servo.yml
+  push:
+    branches: [main, "release/[0-9]*"]
+    paths: *paths
+
+concurrency:
+  group: servo-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  servo:
+    name: servo (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - name: Rust, from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Libraries Servo is built against
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-dev cmake pkg-config \
+            libgl1-mesa-dev libegl1-mesa-dev libx11-dev libxkbcommon-dev libwayland-dev \
+            libfontconfig1-dev libfreetype6-dev libdbus-1-dev libudev-dev
+      - name: Compile the program and its tests
+        working-directory: crates/rt-servo-host
+        run: cargo clippy --all-targets --locked -- -D warnings

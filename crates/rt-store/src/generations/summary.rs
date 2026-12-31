@@ -390,8 +390,15 @@ pub fn accept_draft(
     } else {
         to
     };
+    let read = summary_read(&g);
+    // A job from before that was noted may build on one.
+    let builds_on = read
+        .as_ref()
+        .is_none_or(SummaryRead::builds_on_summary)
+        .then_some(g.summary_rev)
+        .flatten();
     let outdated = deleted
-        || match summary_read(&g) {
+        || match read {
             Some(read) => {
                 let current = crate::memory::summary(conn, user_id, chat_id)?;
                 read.summary_outdated(current.as_ref())
@@ -413,7 +420,11 @@ pub fn accept_draft(
             connection_id: Some(g.connection_id),
             prompt,
         },
-        outdated,
+        &crate::memory::Wrote {
+            outdated,
+            read_to: to,
+            builds_on,
+        },
     )?;
     set_draft(conn, id, "accepted", Some(&text))?;
     Ok(saved)

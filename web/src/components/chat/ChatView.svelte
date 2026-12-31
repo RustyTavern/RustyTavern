@@ -20,6 +20,7 @@
   import CommandHelp from './CommandHelp.svelte';
   import Composer from './Composer.svelte';
   import GuideBar from './GuideBar.svelte';
+  import HeardBy from './HeardBy.svelte';
   import MessageImages from './MessageImages.svelte';
   import MessageBody from './MessageBody.svelte';
   import UnsentMessage from './UnsentMessage.svelte';
@@ -30,6 +31,7 @@
   import { connectionInfo } from '../../lib/chat/connection.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import PromptInspector from './PromptInspector.svelte';
+  import TrackerPanel from './TrackerPanel.svelte';
   import QuickReplyBar from './QuickReplyBar.svelte';
   import QuickReplyEditor from './QuickReplyEditor.svelte';
   import SummaryNotice from './SummaryNotice.svelte';
@@ -40,6 +42,7 @@
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import * as selection from '../../lib/chat/selection';
+  import { heardByText } from '../../lib/chat/hearing';
 
   let { id, active }: { id: number; active: boolean } = $props();
 
@@ -134,11 +137,32 @@
     }
   }
 
+  /** From this width on the chat keeps a readable column next to the tracker panel. */
+  const PANEL_FITS = 780;
+  let chatWidth = $state(0);
+  let panelFits = $state(false);
+  $effect(() => {
+    // A hidden tab measures 0, which says nothing about how it will be shown.
+    if (chatWidth > 0) panelFits = chatWidth >= PANEL_FITS;
+  });
+  const beside = $derived(panelFits && chat.trackers.open);
+
   let inspecting = $state(false);
   let showMembers = $state(false);
   /** In a group: write the next message as this member instead of as you. */
   let writeAs = $state<number | 'narrator' | 'system' | null>(null);
+  /** In a group: who hears the next message; empty for everybody. */
+  let hearers = $state.raw<number[]>([]);
+  let pickingHearers = $state(false);
   const group = $derived(chat.kind === 'group');
+
+  /** For one message only: forgotten, it would keep the next ones from everybody. */
+  function takeHearers(): number[] {
+    const taken = group ? hearers : [];
+    hearers = [];
+    pickingHearers = false;
+    return taken;
+  }
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
   $effect(() => {
@@ -336,12 +360,12 @@
 
   async function sendNow(text: string, images: string[] = []): Promise<void> {
     if (writeAs !== null) {
-      const sent = chat.sendAs(writeAs, text, images);
+      const sent = chat.sendAs(writeAs, text, images, takeHearers());
       list?.scrollToBottom();
       await sent;
       return;
     }
-    const sent = chat.send(text, images, true);
+    const sent = chat.send(text, images, true, takeHearers());
     list?.scrollToBottom();
     // Sending asks for a reply, as people expect; a failed send asks for nothing.
     if (await sent) await chat.replyAsked;
@@ -350,12 +374,12 @@
   /** Stores a message as yourself and asks for no reply, so several can be written before one answer. */
   async function addNow(text: string, images: string[] = []): Promise<void> {
     if (writeAs !== null) {
-      const sent = chat.sendAs(writeAs, text, images);
+      const sent = chat.sendAs(writeAs, text, images, takeHearers());
       list?.scrollToBottom();
       await sent;
       return;
     }
-    const sent = chat.send(text, images);
+    const sent = chat.send(text, images, false, takeHearers());
     list?.scrollToBottom();
     await sent;
   }
@@ -449,7 +473,7 @@
       app.toast(t('chat.view.personaSet', { name: found.name }));
     },
     async sendAs(who, text) {
-      const sent = chat.sendAs(who, text);
+      const sent = chat.sendAs(who, text, [], takeHearers());
       list?.scrollToBottom();
       await sent;
     },
@@ -505,7 +529,8 @@
 </script>
 
 <div
-  class={['chat', { dropping }]}
+  class={['chat', { dropping, beside }]}
+  bind:clientWidth={chatWidth}
   role="presentation"
   ondragover={dragOver}
   ondragleave={(e) => { if (e.currentTarget === e.target) dropping = false; }}
@@ -563,6 +588,7 @@
           {#each chat.pending as p (p.op_id)}
             <div class="pending">
               <UnsentMessage m={p}>
+                {#if p.heard_by?.length}<p class="muted heard-by">{heardByText(chat.members, p.heard_by)}</p>{/if}
                 <div class="md-wrap"><MessageBody text={chat.fillNames(p.text, { author_kind: p.send_as ?? 'user' })} /><MessageImages hashes={p.images ?? []} /></div>
               </UnsentMessage>
             </div>
@@ -643,6 +669,14 @@
               onchange={(v) => (writeAs = v === '' ? null : v === 'narrator' || v === 'system' ? v : Number(v))}
             />
           </label>
+          <button class={['chip', { private: hearers.length > 0 }]} aria-expanded={pickingHearers} onclick={() => (pickingHearers = !pickingHearers)}>
+            {hearers.length ? heardByText(chat.members, hearers) : t('chat.heardBy.all')}
+          </button>
+          {#if pickingHearers}
+            <div class="hearers">
+              <HeardBy members={chat.members} author={typeof writeAs === 'number' ? writeAs : null} value={hearers} onchange={(v) => (hearers = v)} />
+            </div>
+          {/if}
         </div>
       {/if}
       {#if replyButtons.length > 0}
@@ -697,6 +731,9 @@
       </div>
     </div>
   {/if}
+  {#if chat.trackers.open}
+    <TrackerPanel {chat} beside={panelFits} onclose={() => (chat.trackers.open = false)} />
+  {/if}
   {#if remembering}
     <MakeMemory
       {chat}
@@ -715,6 +752,8 @@
 
 <style>
   .chat { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; padding-bottom: var(--kb); }
+  /* The width of the tracker panel. */
+  .chat.beside { padding-right: 340px; }
   .drop-hint { position: absolute; inset: 8px; z-index: 20; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--radius); background: var(--scrim); color: var(--on-scrim); font-weight: 600; pointer-events: none; }
   .list { position: relative; flex: 1; min-height: 0; }
   .pad { padding: 16px; }
@@ -731,6 +770,9 @@
   .speakers { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 8px 0; font-size: var(--text-md); border-top: 1px solid var(--border); background: var(--bg-2); }
   .speakers .spacer { flex: 1; }
   .chip { border-radius: var(--radius-lg); padding: 2px 10px; font-size: var(--text-md); }
+  .chip.private { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .hearers { flex-basis: 100%; }
+  .heard-by { margin: 0 0 4px; font-size: var(--text-sm); }
   .select-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px calc(8px + var(--safe-b)); border-top: 1px solid var(--border); background: var(--bg-2); font-size: var(--text-lg); }
   .select-bar .spacer { flex: 1; }
   .composer-wrap { flex: none; padding-bottom: var(--safe-b); }

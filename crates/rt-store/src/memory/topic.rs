@@ -12,7 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
 use super::entries::{self, Changed, MadeFrom, Memory, MemoryKind, NewMemory};
-use super::{Source, Told, combine, up};
+use super::{Source, Told, combine, joined, up};
 use crate::error::{Result, StoreError};
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
@@ -171,19 +171,10 @@ pub fn tells_of(before: &[Told], memories: &[Memory]) -> Vec<Told> {
                 source: false,
             })
         };
-        m.chat_id.into_iter().flat_map(told)
+        let covered = m.chat_id.into_iter().flat_map(told);
+        covered.chain(m.tells_of.iter().copied())
     });
     joined(before, read)
-}
-
-fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
-    let mut all = before.to_vec();
-    for t in more {
-        if !all.contains(&t) {
-            all.push(t);
-        }
-    }
-    all
 }
 
 /// Those of chats that are still there, of what was read `at` that time. Ids

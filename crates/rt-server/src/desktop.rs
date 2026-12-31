@@ -44,6 +44,12 @@ pub struct WindowArgs {
     #[arg(long)]
     start_hidden: bool,
 
+    /// Install the system libraries the desktop window needs and this
+    /// computer lacks. Shows the command and asks first. Starts nothing.
+    #[cfg(target_os = "linux")]
+    #[arg(long)]
+    pub install_libraries: bool,
+
     /// Show the window without taking keyboard focus. For tests and scripts.
     #[arg(long, hide = true)]
     no_focus: bool,
@@ -475,6 +481,19 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
         screenshot: args.screenshot,
     };
     let result = rt_desktop::run(&options, &handle);
+    #[cfg(target_os = "linux")]
+    let result = {
+        let mut result = result;
+        while let Err(rt_desktop::Error::Libraries(missing)) = &result {
+            let url =
+                rt.block_on(async { shell.running.lock().await.as_ref().map(|r| r.url.clone()) });
+            if !libraries_installed(missing, url, &options, &handle) {
+                break;
+            }
+            result = rt_desktop::run(&options, &handle);
+        }
+        result
+    };
     let running = rt.block_on(async { shell.running.lock().await.take() });
     match (result, running) {
         (Ok(()), None) => Ok(()),
@@ -486,20 +505,32 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
             Err(e.into())
         }
         (Err(e), running) if handle.is_requested() => {
-            tracing::warn!(error = %e, "the desktop window ended while shutting down");
+            if !is_said(&e) {
+                tracing::warn!(error = %e, "the desktop window ended while shutting down");
+            }
             running.map_or(Ok(()), |r| rt.block_on(r.stop()))
         }
         (Err(e), Some(mut r)) => {
             // The browser is always the fallback: keep serving.
             let url = &r.url;
-            tracing::error!(error = %e, %url, "no desktop window; still serving for browsers");
-            rt_desktop::show_message(&format!(
-                "{e}\n\nRustyTavern is still running: open {url} in a browser. \
-                 Stop it with Ctrl+C in its terminal."
-            ));
+            let said = is_said(&e);
+            if !said {
+                tracing::error!(error = %e, %url, "no desktop window; still serving for browsers");
+            }
+            // Scripted runs (no_focus) must not pop up a dialog that takes
+            // focus. Aside, because the user may be at their phone, and an
+            // open dialog must not hold up a stop.
+            if !said && !options.no_focus {
+                rt_desktop::show_message_aside(format!("{e}\n\n{}", still_running(url)));
+            }
             let ended = rt.block_on(async {
+                let stop = crate::stop_signal()?;
+                // Asked to stop before that was listening.
+                if handle.is_requested() {
+                    return Ok(None);
+                }
                 anyhow::Ok(tokio::select! {
-                    () = crate::stop_signal()? => None,
+                    () = stop => None,
                     r = &mut r.serving => Some(r),
                 })
             })?;
@@ -510,10 +541,52 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
         }
         (Err(e), None) => {
             // Nothing runs here, so there is nothing to stay for.
-            rt_desktop::show_message(&e.to_string());
+            if is_said(&e) {
+                return Err(e.into());
+            }
+            let mut text = e.to_string();
+            if let (rt_desktop::Error::Stopped(_), Some(server)) = (&e, &shell.chosen().server) {
+                text += &format!("\n\nStart RustyTavern again, or open {server} in a browser.");
+            }
+            rt_desktop::show_message(&text);
             Err(e.into())
         }
     }
+}
+
+/// Whether [`libraries_installed`] has told the user about it.
+fn is_said(e: &rt_desktop::Error) -> bool {
+    #[cfg(target_os = "linux")]
+    return matches!(e, rt_desktop::Error::Libraries(_));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = e;
+        false
+    }
+}
+
+fn still_running(url: &Url) -> String {
+    format!(
+        "RustyTavern is still running: open {url} in a browser. Stop it with Ctrl+C in its \
+         terminal."
+    )
+}
+
+/// Says once what the window lacks, and offers to install it. True when the
+/// window can open now. `url` is this computer's server, if it runs.
+#[cfg(target_os = "linux")]
+fn libraries_installed(
+    missing: &rt_desktop::Missing,
+    url: Option<Url>,
+    options: &Options,
+    handle: &WindowHandle,
+) -> bool {
+    let note = url.as_ref().map(still_running).unwrap_or_default();
+    // Without a server the program ends with this message.
+    if url.is_some() {
+        tracing::error!("{missing}\n\n{note}");
+    }
+    !options.no_focus && rt_desktop::offer_libraries(missing, &note, handle)
 }
 
 /// The address the window loads. A server listening on every interface is

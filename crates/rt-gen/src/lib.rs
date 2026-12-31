@@ -248,6 +248,8 @@ impl BackendError {
     pub(crate) fn from_reqwest(url: &Url, e: reqwest::Error) -> Self {
         let reason = if e.is_timeout() {
             "it did not answer in time".to_string()
+        } else if rt_http::is_no_authorities(&e) {
+            rt_http::NO_AUTHORITIES.to_string()
         } else if e.is_connect() && chain_mentions_certificate(&e) {
             CERT_REASON.to_string()
         } else if e.is_connect() {

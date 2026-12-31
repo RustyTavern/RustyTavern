@@ -126,6 +126,48 @@ pub struct MessageRef {
     pub message_id: i64,
 }
 
+/// Where an item stopped holding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct End {
+    pub chat_id: i64,
+    pub message_id: i64,
+    /// The other messages that were read, when the model named none: the
+    /// change can be from any of them, and `message_id` is only the last.
+    /// Empty when it was named, and for ends stored before this was noted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read: Vec<i64>,
+}
+
+impl End {
+    pub fn place(&self) -> MessageRef {
+        MessageRef {
+            chat_id: self.chat_id,
+            message_id: self.message_id,
+        }
+    }
+}
+
+impl From<MessageRef> for End {
+    fn from(at: MessageRef) -> End {
+        End {
+            chat_id: at.chat_id,
+            message_id: at.message_id,
+            read: Vec::new(),
+        }
+    }
+}
+
+/// Clients are told where an item ended, once for each message.
+fn places<S: serde::Serializer>(ended: &[End], s: S) -> std::result::Result<S::Ok, S::Error> {
+    let mut out: Vec<MessageRef> = Vec::with_capacity(ended.len());
+    for at in ended.iter().map(End::place) {
+        if !out.contains(&at) {
+            out.push(at);
+        }
+    }
+    out.serialize(s)
+}
+
 /// A memory another one was made from, and the revision that was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -163,10 +205,11 @@ pub struct Memory {
     pub ranges: Vec<Range>,
     /// The memories it was made from. For a topic, all that were read for it.
     pub made_from: Vec<MadeFrom>,
-    /// For a topic, the messages that the memories it was written from
-    /// covered when they were read. For an item, those it was learned from.
-    /// It covers none of them, but its text tells of them, also once such a
-    /// memory is gone.
+    /// Messages its text tells of besides those it covers. For a topic, those
+    /// that the memories it was written from covered when they were read,
+    /// also once such a memory is gone. For an item, those it was learned
+    /// from. For the others, those the model read when some were deleted
+    /// before the text was saved (#1063).
     #[serde(skip)]
     pub tells_of: Vec<Told>,
     /// Whom an item is about; null for the other kinds, and once that
@@ -176,7 +219,9 @@ pub struct Memory {
     pub learned_from: Option<MessageRef>,
     /// Where an item stopped holding: it does not count on a branch with one
     /// of these messages, and goes on counting on the others.
-    pub ended: Vec<MessageRef>,
+    #[serde(serialize_with = "places")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<MessageRef>))]
+    pub ended: Vec<End>,
     pub source: Source,
     /// The connection and prompt that wrote it; null when a person did.
     pub connection_id: Option<i64>,
@@ -227,7 +272,7 @@ pub struct NewMemory {
     pub tells_of: Vec<Told>,
     /// For an item.
     pub character_id: Option<i64>,
-    pub ended: Vec<MessageRef>,
+    pub ended: Vec<End>,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
@@ -294,7 +339,7 @@ struct Extra {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     character_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    ended: Vec<MessageRef>,
+    ended: Vec<End>,
 }
 
 fn extra(r: &Row<'_>, at: usize) -> rusqlite::Result<Extra> {
@@ -304,11 +349,16 @@ fn extra(r: &Row<'_>, at: usize) -> rusqlite::Result<Extra> {
     json_column(r, at)
 }
 
+/// Only the `tells_of` of an `extra` column.
+pub(crate) fn told(r: &Row<'_>, at: usize) -> rusqlite::Result<Vec<Told>> {
+    Ok(extra(r, at)?.tells_of)
+}
+
 /// What [`extra`] reads back.
 pub(crate) fn extra_column(
     tells_of: &[Told],
     character_id: Option<i64>,
-    ended: &[MessageRef],
+    ended: &[End],
 ) -> Result<Option<String>> {
     (!tells_of.is_empty() || character_id.is_some() || !ended.is_empty())
         .then(|| {
@@ -465,7 +515,7 @@ pub(crate) fn version_rows(conn: &Connection, id: i64) -> Result<Vec<MemoryVersi
             connection_id: r.get(10)?,
             prompt: r.get(11)?,
             created_at: r.get(12)?,
-            tells_of: extra(r, 13)?.tells_of,
+            tells_of: told(r, 13)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -841,12 +891,15 @@ pub fn update(
         }
     }
     if let Some(ended) = &p.ended {
-        if ended.iter().any(|e| !m.ended.contains(e)) {
+        if ended
+            .iter()
+            .any(|e| m.ended.iter().all(|had| had.place() != *e))
+        {
             return Err(invalid(
                 "a fact or relationship ends where a suggestion was accepted; this can only take that back".into(),
             ));
         }
-        m.ended.clone_from(ended);
+        m.ended.retain(|e| ended.contains(&e.place()));
     }
     if m.kind.is_item() {
         item::check(conn, user_id, &before, &mut m)?;
@@ -1121,6 +1174,36 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
          WHERE chat_id = ?1",
         params![chat_id],
     )?;
+    // Without the messages nothing says who did not hear them.
+    let told: Vec<i64> = conn
+        .prepare_cached(
+            "SELECT e.id FROM memory_entries e WHERE e.book_id IS NOT NULL AND e.enabled = 1
+               AND (e.chat_id = ?1
+                    OR EXISTS (SELECT 1 FROM json_each(e.extra, '$.tells_of') t
+                               WHERE json_extract(t.value, '$.chat_id') = ?1))
+               AND EXISTS (SELECT 1 FROM message_listeners l JOIN messages m ON m.id = l.message_id
+                           WHERE m.chat_id = ?1)",
+        )?
+        .query_map(params![chat_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut unheard = Vec::new();
+    for id in told {
+        // Also one in the trash, or in a book that is: it can come back.
+        let Some(m) = anywhere(conn, user_id, id)? else {
+            continue;
+        };
+        let Some(scope) = super::books::scope_anywhere(conn, user_id, m.book_id)? else {
+            continue;
+        };
+        if super::tells_too_much(conn, scope, &m)? {
+            conn.execute(
+                "UPDATE memory_entries SET enabled = 0, rev = rev + 1, updated_at = ?2
+                 WHERE id = ?1",
+                params![id, now_secs()],
+            )?;
+            unheard.push(id);
+        }
+    }
     // Without its end an item would count again, in every chat.
     let off: Vec<i64> = conn
         .prepare_cached(
@@ -1157,6 +1240,7 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
         .query_map(params![chat_id, now_secs()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     tell_updated(conn, user_id, &ids)?;
+    tell_updated(conn, user_id, &unheard)?;
     tell_updated(conn, user_id, &off)
 }
 

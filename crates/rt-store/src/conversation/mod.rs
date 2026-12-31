@@ -42,7 +42,7 @@ pub use removed_swipes::{RemovedSwipe, restore_swipes};
 pub use swipes::{
     Removed, SwipeItem, SwipeList, add_swipe, delete_swipe, keep_swipe, select_swipe, swipe, swipes,
 };
-pub(crate) use tree::{Tree, live_parent_of, walk_up};
+pub(crate) use tree::{Tree, live_parent_of, walk_up, walk_up_all};
 
 /// Most messages returned in one page of a chat.
 pub const MAX_PAGE: usize = 500;

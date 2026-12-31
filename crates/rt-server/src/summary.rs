@@ -33,7 +33,7 @@ use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::{op, queue_op};
 use crate::error::ApiResult;
-use rt_engine::summary::{CatchUpStart, leave_out_recent, queue_job};
+use rt_engine::summary::{CatchUpStart, hand_written_end, leave_out_recent, queue_job};
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -124,6 +124,7 @@ pub struct SaveBody {
     pub content: String,
     /// The last message the summary covers. When it is the one the stored
     /// summary ends at and it was deleted, the live message before it is used.
+    /// With none left of a cleared summary, it covers what a first one would.
     pub last_message_id: i64,
 }
 
@@ -143,6 +144,7 @@ pub async fn save(
         b.op_id,
         format!("chat/{id}/summary"),
         move |tx| {
+            let last_message_id = hand_written_end(tx, uid, id, b.last_message_id)?;
             let s = memory::save_summary(
                 tx,
                 uid,
@@ -150,7 +152,7 @@ pub async fn save(
                 b.base_rev,
                 &NewSummary {
                     content: &b.content,
-                    last_message_id: b.last_message_id,
+                    last_message_id,
                     source: Source::Manual,
                     connection_id: None,
                     prompt: None,

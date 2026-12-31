@@ -108,6 +108,7 @@ pub(super) fn two_replies(
             text: "Hello",
             images: &[],
             parent_id: None,
+            heard_by: &[],
             extra: None,
         };
         conv::append(tx, user, chat, &turn)?;

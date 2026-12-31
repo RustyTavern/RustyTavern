@@ -106,8 +106,13 @@ test('a book changed meanwhile stops the move and keeps the selection', async ({
   await openIsles(page);
   await tick(page, 'Reef').check();
   await choose(bar(page).getByRole('combobox', { name: 'Lorebook to move or copy to' }), 'Ports');
-  // Another device edits the target just before this move lands.
+  // Another device edits the target just before the first move lands. The
+  // route stays: a request that starts while the last route is taken away
+  // can be left without an answer (#827), and the page reloads the book then.
+  let first = true;
   await page.route('**/entries/transfer', async (route) => {
+    if (!first) return route.continue();
+    first = false;
     const now = await env.api.get<any>(`/api/lorebooks/${ports}`);
     await env.api.post(`/api/lorebooks/${ports}/update`, { base_rev: now.rev, name: 'Harbors' });
     await route.continue();
@@ -117,7 +122,6 @@ test('a book changed meanwhile stops the move and keeps the selection', async ({
   await expect(page.getByText('One of these lorebooks was changed somewhere else.', { exact: false })).toBeVisible();
   expect(await names(isles)).toEqual(['Cave', 'Cliff', 'Fog', 'Reef']);
   expect(await names(ports)).toEqual(['Dock']);
-  await page.unroute('**/entries/transfer');
   await expect(tick(page, 'Reef')).toBeChecked();
   await move.click();
   await expect(page.getByText('Moved 1 entry to "Harbors".')).toBeVisible();

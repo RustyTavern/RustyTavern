@@ -154,10 +154,17 @@ pub struct Preview {
     /// Memories that applied and are not in this prompt (MEM-01).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub memories_left_out: Vec<rt_engine::prompt::MemoryLeftOut>,
+    /// Earlier messages brought back into this prompt (MEM-12).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recalled: Vec<rt_engine::prompt::RecalledMessage>,
     /// The tool calls the preset starts the reply with (PRM-16). They run
     /// when the reply starts, so their results are not in `body` yet.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub first_calls: Vec<rt_engine::prompt::FirstCall>,
+    /// Why this prompt is not sent: it has no room for the newest message.
+    /// Only in a preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub does_not_fit: Option<String>,
 }
 
 impl Preview {
@@ -186,7 +193,9 @@ impl Preview {
             regex_skipped: sent.regex_skipped,
             left_out: sent.left_out,
             memories_left_out: sent.memories_left_out,
+            recalled: sent.recalled,
             first_calls: Vec::new(),
+            does_not_fit: None,
         })
     }
 }
@@ -194,6 +203,8 @@ impl Preview {
 /// `POST /api/chats/{id}/prompt`: the exact request a reply would send,
 /// labeled by where each part came from, without queuing anything (PRM-05),
 /// and compared with the last request the chat sent (PRM-15).
+/// A prompt with no room for the newest message is shown too, with the
+/// reason a reply would fail (#862).
 /// To send an edited version, pass it as `prompt` to `generate`.
 pub async fn preview(
     State(state): State<AppState>,
@@ -272,7 +283,7 @@ pub async fn preview(
             })
         })
         .await?;
-    let job = crate::engine::of(&state).prepare(&g).await?;
+    let (job, refusal) = crate::engine::of(&state).preview(&g).await?;
     let exact_tokens = if b.exact {
         match state.tokens.exact(g.connection_id, &job.request.prompt) {
             Some(n) => Some(n),
@@ -295,6 +306,7 @@ pub async fn preview(
         .await?;
     let mut preview = Preview::new(job.sent(g.connection_id), exact_tokens, previous.as_ref())?;
     preview.first_calls = job.first_calls();
+    preview.does_not_fit = refusal.map(|e| e.message());
     Ok(Json(preview))
 }
 
@@ -481,17 +493,22 @@ pub async fn cancel(
     let uid = user.id;
     // Stop on a catch-up chunk that just handed over stops the run: the
     // tab may not have seen the next chunk yet.
-    let id = state
+    let current = state
         .store
         .read(move |c| gens::catch_up_successor(c, uid, id))
         .await?
         .unwrap_or(id);
     // A running job is stopped by its task, which aborts the backend and
     // saves the partial text; a queued one is ended here.
-    if state.engine.cancel(id) {
-        let g = state.store.read(move |c| gens::get(c, uid, id)).await?;
+    if state.engine.cancel(current) {
+        let g = state
+            .store
+            .read(move |c| gens::get(c, uid, current))
+            .await?;
         return Ok(Json(json!(g)));
     }
+    // The id from the address, not `current`: a retry no longer finds the
+    // next chunk, and must still be the same operation (#1037).
     cancel_waiting(&state, uid, &headers, b.op_id, id).await
 }
 

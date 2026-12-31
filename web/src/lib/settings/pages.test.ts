@@ -25,7 +25,7 @@ const ALL: Record<PageId, string> = {
   personas: 'personas.default personas.add',
   world_info: 'lorebooks lore.priority lore.new lore.import',
   long_chats:
-    'history_keep_newest summary_auto_every summary_auto_save summary_hide summary_auto_idle summary_auto_when_off summary_keep_recent summary_connection summary_max_tokens summary_position summary_depth summary_prompt summary_template memory_hide memory_connection memory_max_tokens memory_prompt memory_combine_prompt tracker_every tracker_connection tracker_max_tokens tracker_in_prompt tracker_depth',
+    'history_keep_newest recall_earlier recall_level recall_messages recall_share summary_auto_every summary_auto_save summary_hide summary_auto_idle summary_auto_when_off summary_keep_recent summary_connection summary_max_tokens summary_position summary_depth summary_prompt summary_template memory_hide memory_connection memory_max_tokens memory_prompt memory_combine_prompt tracker_every tracker_connection tracker_max_tokens tracker_in_prompt tracker_depth',
   memory: '',
   regex: 'regex.levels regex.add regex.import',
   appearance: 'ui.theme theme.import ui.dialogue_colors font.chat font.interface font.code ui.custom_css',
@@ -65,7 +65,7 @@ describe('the pages of Settings', () => {
     // Anchors made from a key: `sampler.${…}`, `tool.${…}`, `font.${…}` and the
     // rows of the Long chats page, of Reply settings and of backups.
     const rows = [...FIELDS, SYSTEM_PROMPT].map((f) => f.key);
-    const made = /^(replies|prompt)\.place$|^(sampler|tool|font)\.|^(summary|memory|tracker)_|^history_keep_newest$|^backups\./;
+    const made = /^(replies|prompt)\.place$|^(sampler|tool|font)\.|^(summary|memory|tracker|recall)_|^history_keep_newest$|^backups\./;
     for (const id of pages.flatMap((p) => PAGES[p].settings.map((s) => s.id))) {
       const said = new RegExp(`data-setting=(["{][^\\n>]*[\\s"'])?["']?${id.replaceAll('.', '\\.')}[\\s"']`).test(code);
       expect(said || made.test(id) || rows.includes(id), id).toBe(true);

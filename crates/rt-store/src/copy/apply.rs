@@ -15,6 +15,7 @@ use crate::chat_shelves::{self, ShelfKind};
 use crate::error::StoreError;
 use crate::generations::{ACTIVE, mark_rewritten};
 use crate::lore_uses::LoreUse;
+use crate::memory::entries;
 use crate::migrate::now_secs;
 use crate::tag_rules::{Index, Resolved};
 use crate::{conversation, library, settings, sync};
@@ -1008,6 +1009,13 @@ impl Apply<'_> {
                 )?
                 .execute(params![id, self.local(CHARACTER, *who)?])?;
         }
+        for who in &m.heard_by {
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO message_listeners (message_id, character_id) VALUES (?1, ?2)",
+                )?
+                .execute(params![id, self.local(CHARACTER, *who)?])?;
+        }
         Ok(())
     }
 
@@ -1057,8 +1065,8 @@ impl Apply<'_> {
             self.conn.execute(
                 "INSERT INTO memory_entries (user_id, chat_id, kind, content, first_message_id,
                     last_message_id, content_hash, source, prompt, stale, rev, created_at,
-                    updated_at, deleted_at, text_rev)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                    updated_at, deleted_at, extra, text_rev)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                     (SELECT rev FROM chats WHERE id = ?2))",
                 params![
                     self.user_id,
@@ -1074,7 +1082,8 @@ impl Apply<'_> {
                     m.meta.rev,
                     m.meta.created_at,
                     m.updated_at,
-                    m.cleared_at
+                    m.cleared_at,
+                    entries::extra_column(&self.told(&m.now.tells_of)?, None, &[])?
                 ],
             )?;
             let id = self.note(MEMORY, m.meta.id, &m.meta.uid, m.meta.rev)?;
@@ -1082,8 +1091,8 @@ impl Apply<'_> {
                 self.conn.execute(
                     "INSERT INTO memory_entry_versions (entry_id, rev, content, first_message_id,
                         last_message_id, content_hash, source, prompt, cleared, created_at,
-                        chat_id, stale, text_rev)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                        chat_id, stale, extra, text_rev)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
                         (SELECT rev FROM chats WHERE id = ?11))",
                     params![
                         id,
@@ -1097,7 +1106,8 @@ impl Apply<'_> {
                         v.cleared,
                         v.created_at,
                         chat,
-                        v.stale
+                        v.stale,
+                        entries::extra_column(&self.told(&v.text.tells_of)?, None, &[])?
                     ],
                 )?;
             }

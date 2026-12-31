@@ -2,7 +2,8 @@
 
 //! A summary draft saved after its messages changed is out of date (#961),
 //! and so is one that builds on a summary that already was (#966). A save by
-//! hand works after the last covered message was deleted (#1030).
+//! hand works after the last covered message was deleted (#1030), and after
+//! Clear when no covered message is left (#1054).
 
 use super::memory_drafts::{hide, ok, post, set, story};
 use super::*;
@@ -209,23 +210,111 @@ async fn a_save_by_hand_with_every_covered_message_deleted_says_what_to_do() {
     let (s, j) = hand(&g, "op-sc-hand2", 1, "Nothing.", greeting).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
     let text = j.to_string();
-    assert!(text.contains("clear the summary, then Summarize"), "{j}");
+    assert!(text.contains("clear the summary, then write"), "{j}");
     assert!(!confirms(&g).await);
 
     // Doing that works.
     let path = format!("/api/chats/{}/summary/clear", g.chat);
     ok(&g, &path, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
-    // Cleared already, so it does not say that again.
-    let (s, j) = hand(&g, "op-sc-hand3", 2, "Nothing.", greeting).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
-    let text = j.to_string();
-    assert!(text.contains("deleted; Summarize"), "{j}");
     let id = draft(&g, "op-sc-gen01", 2).await;
     let saved = accept(&g, "op-sc-acc01", id, 2).await;
     assert_eq!(
         (&saved["last_message_id"], &saved["stale"]),
         (&json!(ids[3]), &json!(false))
     );
+}
+
+/// It covers what a first summary written by hand would.
+#[tokio::test]
+async fn a_cleared_summary_with_no_covered_message_left_starts_over_by_hand() {
+    let g = setup(&["Recap."], 1).await;
+    let (_, _, chat) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+    let greeting = chat["messages"][0]["id"].as_i64().unwrap();
+    hand(&g, "op-sc-hand1", 0, "A greeting.", greeting).await;
+    let ids = story(&g).await;
+    delete(&g, "op-sc-del01", greeting).await;
+    let clear = format!("/api/chats/{}/summary/clear", g.chat);
+    ok(&g, &clear, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+
+    // A tab that has not seen the clear is still a conflict.
+    let (s, j) = hand(&g, "op-sc-hand2", 1, "Rin came.", greeting).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    // Another deleted message is still an error.
+    let gone = g.say("op-sc-say01", "Oops.").await["id"].as_i64().unwrap();
+    delete(&g, "op-sc-del02", gone).await;
+    let (s, j) = hand(&g, "op-sc-hand3", 2, "Rin came.", gone).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+
+    let saved = hand(&g, "op-sc-hand4", 2, "Rin came.", greeting).await;
+    assert_eq!(saved.0, StatusCode::OK, "{}", saved.1);
+    let j = &saved.1;
+    assert_eq!(
+        (&j["content"], &j["last_message_id"], &j["rev"]),
+        (&json!("Rin came."), &json!(ids[3]), &json!(3))
+    );
+    assert_eq!((&j["cleared"], &j["stale"]), (&json!(false), &json!(false)));
+    let again = hand(&g, "op-sc-hand4", 2, "Rin came.", greeting).await;
+    assert_eq!(again, saved, "the same request again");
+}
+
+#[tokio::test]
+async fn starting_over_by_hand_leaves_out_the_newest_messages_as_set() {
+    // Messages to leave out, and the one it then ends at. Hidden ones do not
+    // count, and it covers at least the oldest.
+    for (keep, end) in [(1, 1), (2, 0), (9, 0)] {
+        let g = setup(&["Recap."], 1).await;
+        let (_, _, chat) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+        let greeting = chat["messages"][0]["id"].as_i64().unwrap();
+        hand(&g, "op-sc-hand1", 0, "A greeting.", greeting).await;
+        let ids = story(&g).await;
+        hide(&g, "op-sc-hide1", ids[2], true).await;
+        set(&g, "op-sc-set01", "summary_keep_recent", json!(keep)).await;
+        delete(&g, "op-sc-del01", greeting).await;
+        let clear = format!("/api/chats/{}/summary/clear", g.chat);
+        ok(&g, &clear, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+        let (s, j) = hand(&g, "op-sc-hand2", 2, "Rin came.", greeting).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        assert_eq!(j["last_message_id"], json!(ids[end]), "keep {keep}");
+    }
+}
+
+/// The summary told of branch A, and the chat is on B.
+#[tokio::test]
+async fn starting_over_by_hand_ends_on_the_branch_the_chat_is_on() {
+    let g = setup(&["Recap."], 1).await;
+    let (_, _, chat) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+    let greeting = chat["messages"][0]["id"].as_i64().unwrap();
+    let a = g.say("op-sc-say01", "Branch A.").await["id"]
+        .as_i64()
+        .unwrap();
+    hand(&g, "op-sc-hand1", 0, "Tells of A.", a).await;
+    g.say("op-sc-say02", "Further down A.").await;
+    let path = format!("/api/chats/{}/messages", g.chat);
+    let b = json!({"op_id": "op-sc-say03", "text": "Branch B.", "parent_id": greeting});
+    ok(&g, &path, b).await;
+    let end = g.say("op-sc-say04", "Further down B.").await["id"].clone();
+    delete(&g, "op-sc-del01", a).await;
+    delete(&g, "op-sc-del02", greeting).await;
+    let clear = format!("/api/chats/{}/summary/clear", g.chat);
+    ok(&g, &clear, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+    let (s, j) = hand(&g, "op-sc-hand2", 2, "Tells of B.", a).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!((&j["last_message_id"], &j["stale"]), (&end, &json!(false)));
+}
+
+/// With no message left there is nothing to cover.
+#[tokio::test]
+async fn an_empty_chat_cannot_start_a_summary_over() {
+    let g = setup(&["Recap."], 1).await;
+    let (_, _, chat) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+    let greeting = chat["messages"][0]["id"].as_i64().unwrap();
+    hand(&g, "op-sc-hand1", 0, "A greeting.", greeting).await;
+    delete(&g, "op-sc-del01", greeting).await;
+    let clear = format!("/api/chats/{}/summary/clear", g.chat);
+    ok(&g, &clear, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+    let (s, j) = hand(&g, "op-sc-hand2", 2, "Rin came.", greeting).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    assert!(j.to_string().contains("write a message"), "{j}");
 }
 
 async fn confirms(g: &Gen) -> bool {

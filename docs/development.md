@@ -51,7 +51,7 @@ npm --prefix e2e ci && npm --prefix e2e test
 
 A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. After a failure, rerun only the failing tests.
 
-CI runs `cargo test` on Linux and Windows for every pull request and for every push to `main` or a `release/X.Y` branch. macOS runs once as a warning when a release branch is cut, and in the release build, because GitHub often has no macOS runner to give (#490). A macOS break in ordinary work shows up only then. Keep paths, line endings and process handling portable even when the PR's own checks are green.
+CI runs `cargo test` on Linux and Windows for every pull request that changes something Rust code reads and for every push to `main` or a `release/X.Y` branch. On a pull request it leaves out the slower crates that the change cannot reach (`scripts/rust-tests.mjs`); a push tests every crate. macOS runs once as a warning when a release branch is cut, and in the release build, because GitHub often has no macOS runner to give (#490). A macOS break in ordinary work shows up only then. Keep paths, line endings and process handling portable even when the PR's own checks are green.
 
 Tests never call a real model or a real card site. Generation tests use the stand-in KoboldCpp in `crates/rt-gen/src/fake.rs` (`rt_gen::fake::FakeKobold`), and source tests serve cards from a local listener (`crates/rt-server/src/tests/sources.rs`). Use the same helpers in new tests.
 
@@ -161,7 +161,72 @@ npx --prefix e2e playwright install chromium               # once; skip where Ch
 npm --prefix e2e test                                      # or: npx --prefix e2e playwright test tests/chat.spec.ts
 ```
 
+`tests/every-button.spec.ts` presses every button it can reach and fails on a page error, a console error, an answer of 500 or higher or a blank page. It takes about seven minutes on four cores and is not part of `npm test`: run it with `npm --prefix e2e run test:walk`. It finds new buttons by itself; one that must not be pressed goes in `LEFT_OUT` in that file, with why. Each press and the presses that led to it are in `walk.json` in its results folder.
+
 A failed test keeps a trace and a screenshot in `e2e/test-results/` (`npx playwright show-trace <zip>`). Every feature a person can click or call ships with a test here: if a check would otherwise go into [checkpoints-runbook.md](checkpoints-runbook.md), write it as a test instead. Only checks that need the owner's real library, a real phone, Tailscale or a real model belong in the runbook.
+
+## Release archives on other distributions
+
+`scripts/vm-test` tests a Linux x86_64 release archive in virtual machines, to find what GitHub's Ubuntu runners hide, such as a library they already have. Run it by hand on a Linux computer with KVM. It needs no root. It does need QEMU, `ssh`, `genisoimage` and Podman, and names what is missing.
+
+```
+gh release download v0.5.0 -p '*x86_64-unknown-linux-gnu.tar.gz'
+scripts/vm-test rustytavern-v0.5.0-x86_64-unknown-linux-gnu.tar.gz          # every machine
+scripts/vm-test rustytavern-v0.5.0-x86_64-unknown-linux-gnu.tar.gz void     # one of them
+scripts/vm-test --list
+```
+
+Each machine is tested in three stages, every one from a clean copy: `bare` (as installed), `desktop` (X11, without some libraries the window needs) and `webkit` (the desktop with those and WebKitGTK). The checks are `--version`, `--help`, `--headless` serving the page, and the window with each engine. On the `desktop` machine the program first has to name what is missing, then `--install-libraries` installs it, and then the Servo window has to open. The result is a table, and the exit code is 1 when a check failed.
+
+The first run downloads the images and installs packages in them, which took about 10 minutes and 5 GB for two machines. Later runs take about 2 minutes. Everything is in `~/rt-vms` (`--dir` or `RT_VM_DIR` changes it): logs and screenshots in `results/`, images in `images/` and `prepared/`. Look at the screenshots too: a check only sees that something was drawn. Delete `prepared/` to get newer packages, or the whole folder to start over.
+
+To add a distribution, add an entry to `MACHINES` in the script: an image address, the checksum file next to it, and the commands that install the desktop and WebKitGTK. `cloud` is for an image with cloud-init, `rootfs` for a root filesystem archive, which also needs commands that install a kernel. The archive is built for glibc, so Alpine and other musl systems cannot run it.
+
+### Kept machines and upgrades
+
+The tests above use a clean copy each time, because a missing library only shows on a clean machine. A kept machine is the other half: it stays between runs with RustyTavern and its data, so it shows what an upgrade does to a computer that already has both.
+
+```
+scripts/vm-test upgrade rustytavern-v0.4.0-x86_64-unknown-linux-gnu.tar.gz   # the first one installs
+scripts/vm-test upgrade rustytavern-v0.5.0-x86_64-unknown-linux-gnu.tar.gz   # the next ones upgrade
+scripts/vm-test status
+```
+
+`upgrade` takes the archive and, if you like, machine names. In each machine it:
+
+1. takes a snapshot of the disk,
+2. starts the installed version and reads all characters with their pictures, chats with their messages, and user settings,
+3. unpacks the new archive over the old one, the way a person would, and starts it,
+4. checks the version, that the page loads, and that everything from step 2 is still there and the same. New fields and new records are fine,
+5. adds a character, a chat and a setting with the new version, for the next upgrade to find.
+
+A good upgrade is the next starting point. After a failed one the machine is left as it is, so you can look at it, and it takes no new upgrade until you run `rollback` or `reset`. `before.json` and `after.json` in the results folder show what was compared.
+
+| Command | What it does |
+|---|---|
+| `start MACHINE...` | Starts the machine with its desktop, opens RustyTavern and leaves it running. Prints the addresses for a VNC viewer and SSH, which only this computer can reach. |
+| `screen MACHINE...` | Opens the screen of a running machine in GNOME Connections or another VNC viewer. |
+| `stop MACHINE...` | Shuts it down. |
+| `rollback MACHINE...` | Goes back to the disk from before the last upgrade, whether that failed or not. What you did in the machine since is gone. |
+| `reset MACHINE...` | Deletes the kept machine and its data. The next `upgrade` or `start` makes a clean one. |
+
+A kept machine is a full copy in `~/rt-vms/kept/`, 2 to 4 GB each, so deleting `prepared/` does not harm it. It has the desktop and WebKitGTK. Any local account can open its screen without a password while it runs. Use scratch data only.
+
+### The Windows release in a virtual machine
+
+`scripts/vm-test-windows` does the same for the Windows archive, in a Windows 11 machine with Secure Boot and TPM 2.0. It needs KVM, QEMU with its UEFI firmware (`edk2-ovmf`), `swtpm`, `ssh` and `genisoimage`, and no root.
+
+```
+gh release download v0.5.1 -p '*windows-msvc.zip'
+scripts/vm-test-windows rustytavern-v0.5.1-x86_64-pc-windows-msvc.zip
+scripts/vm-test-windows --prepare     # only build the machine
+```
+
+The first run downloads Microsoft's evaluation of Windows 11 Enterprise (7 GB) and installs it without questions. On the Fedora PC the installation took 10 minutes and 12 GB of disk, and a test after that under 2 minutes. Every test runs on a copy that is deleted afterwards, in two stages: `clean` is Windows as installed, `runtime` adds Microsoft's Visual C++ runtime, which many programs bring along. The checks are those of the Linux machines. A window check fails when the window is blank or the other engine opened it. Results are in `~/rt-vms/results/`, with a screenshot and a log for each window.
+
+- **The evaluation lasts 90 days.** Windows then shuts down every hour, so the script builds a new machine after 85 days.
+- **There is no graphics card in it.** Windows draws with its basic driver and Servo uses the processor through Direct3D. `window-servo` fails there with a release up to 0.5 (#1169). Drawing with a real graphics card is still a check by hand.
+- The answers for Windows Setup and the scripts that run inside are in `scripts/vm-windows/`. A change to them builds a new machine.
 
 ## What cannot be checked here
 

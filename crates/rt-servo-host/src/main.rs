@@ -21,6 +21,9 @@
 //! which cannot share a binary with the server's (see `Cargo.toml`).
 
 mod drop;
+mod fit;
+#[cfg(target_os = "linux")]
+mod folder;
 #[path = "../../rt-desktop/src/icon.rs"]
 mod icon;
 mod input;
@@ -29,6 +32,8 @@ mod launch;
 mod layout;
 #[path = "../../rt-desktop/src/nav.rs"]
 mod nav;
+#[cfg(target_os = "linux")]
+mod picker;
 #[cfg(windows)]
 mod win;
 
@@ -42,14 +47,16 @@ use euclid::Scale;
 use servo::{
     AlertDialog, ConfirmDialog, CreateNewWebViewRequest, DevicePoint, EmbedderControl,
     EventLoopWaker, FilePicker, ImeEvent, InputEvent, LoadStatus, MouseButtonAction,
-    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts,
+    MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent, NavigationRequest, Opts, Preferences,
     RenderingContext, SelectElement, Servo, ServoBuilder, SimpleDialog, Theme, UserContentManager,
     UserScript, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelEvent,
     WindowRenderingContext,
 };
+#[cfg(target_os = "linux")]
+use servo::{EmbedderControlId, JSValue};
 use url::Url;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, Ime, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
@@ -114,6 +121,9 @@ enum Wake {
     Quit,
     /// Dropped files are read: the script for the page, or why not.
     Dropped(Result<String, String>),
+    /// Something happened in the file picker with this number.
+    #[cfg(target_os = "linux")]
+    Picker(u64, picker::PickerEvent),
 }
 
 #[derive(Clone)]
@@ -228,17 +238,27 @@ impl App {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<Rc<Shell>, String> {
         let a = &self.args;
         let icon = Icon::from_rgba(icon::rgba(), icon::SIZE, icon::SIZE).ok();
+        #[cfg(windows)]
+        let size = fit::USUAL;
+        #[cfg(not(windows))]
+        let size = fit::opening_size(event_loop);
         let window = event_loop
             .create_window(
                 Window::default_attributes()
                     .with_title(&a.title)
-                    .with_inner_size(LogicalSize::new(1280.0, 860.0))
-                    .with_min_inner_size(LogicalSize::new(360.0, 480.0))
+                    .with_inner_size(size)
+                    .with_min_inner_size(fit::SMALLEST)
                     .with_window_icon(icon)
                     .with_visible(false)
                     .with_active(!a.no_focus),
             )
             .map_err(|e| format!("could not create the window: {e}"))?;
+        #[cfg(windows)]
+        if let Ok(h) = window.window_handle()
+            && let winit::raw_window_handle::RawWindowHandle::Win32(h) = h.as_raw()
+        {
+            win::fit_to_screen(h.hwnd.get());
+        }
         window.set_ime_allowed(true);
 
         let display = event_loop
@@ -257,8 +277,18 @@ impl App {
             config_dir: a.profile_dir.clone(),
             ..Opts::default()
         };
+        // Servo never ends a shared worker, and its shutdown waits for every
+        // script thread, so one would hang the exit and then crash it. The
+        // page opens its own event stream without one, and it is the only page.
+        let preferences = Preferences {
+            dom_sharedworker_enabled: false,
+            // Without it the files of a picked folder come without their paths.
+            dom_entries_api_enabled: true,
+            ..Preferences::default()
+        };
         let servo = ServoBuilder::default()
             .opts(opts)
+            .preferences(preferences)
             .event_loop_waker(Box::new(Waker(self.proxy.clone())))
             .build();
 
@@ -275,6 +305,18 @@ impl App {
             modifiers: Cell::new(ModifiersState::empty()),
             screenshot: RefCell::new(a.screenshot.clone()),
             dropped: RefCell::new(Vec::new()),
+            #[cfg(target_os = "linux")]
+            picker: PickerSlot {
+                last_folder: RefCell::new(
+                    a.profile_dir
+                        .as_deref()
+                        .and_then(|dir| folder::read_last(&dir.join(LAST_FOLDER))),
+                ),
+                last_folder_file: a.profile_dir.as_deref().map(|dir| dir.join(LAST_FOLDER)),
+                proxy: self.proxy.clone(),
+                open: RefCell::new(None),
+                skip_repeats: Cell::new(false),
+            },
         });
         *shell.me.borrow_mut() = Rc::downgrade(&shell);
 
@@ -377,7 +419,7 @@ impl ApplicationHandler<Wake> for App {
                     shell.window.set_visible(true);
                     shell.window.set_minimized(false);
                     shell.window.focus_window();
-                    if let Some(w) = shell.main() {
+                    if let Some(w) = shell.on_top() {
                         w.show();
                     }
                 }
@@ -385,6 +427,12 @@ impl ApplicationHandler<Wake> for App {
             Wake::Dropped(result) => {
                 if let Some(shell) = &self.shell {
                     shell.finish_drop(result);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Wake::Picker(id, event) => {
+                if let Some(shell) = &self.shell {
+                    shell.picker_event(id, event);
                 }
             }
         }
@@ -409,6 +457,8 @@ impl ApplicationHandler<Wake> for App {
         // Webviews and the shell hold each other; letting go of the webviews
         // breaks the cycle, so dropping the shell drops Servo, which waits
         // for its threads.
+        #[cfg(target_os = "linux")]
+        shell.picker.open.take();
         let webviews = (shell.main.take(), shell.popups.take());
         drop(webviews);
         drop(shell);
@@ -423,7 +473,7 @@ impl ApplicationHandler<Wake> for App {
             send("closed");
             if self.args.hide_on_close && can_hide(event_loop) {
                 shell.window.set_visible(false);
-                if let Some(w) = shell.main() {
+                if let Some(w) = shell.on_top() {
                     w.hide();
                 }
             } else {
@@ -456,11 +506,37 @@ struct Shell {
     screenshot: RefCell<Option<PathBuf>>,
     /// Files of the drop being received; winit sends them one by one.
     dropped: RefCell<Vec<PathBuf>>,
+    #[cfg(target_os = "linux")]
+    picker: PickerSlot,
+}
+
+/// Kept in the window's profile folder, so it lasts and each server has its own.
+#[cfg(target_os = "linux")]
+const LAST_FOLDER: &str = "last-folder";
+
+#[cfg(target_os = "linux")]
+struct PickerSlot {
+    open: RefCell<Option<picker::Picker>>,
+    proxy: EventLoopProxy<Wake>,
+    last_folder: RefCell<Option<PathBuf>>,
+    last_folder_file: Option<PathBuf>,
+    /// Set when the picker closes: a key held down there must not go on to
+    /// press things in the app.
+    skip_repeats: Cell<bool>,
 }
 
 impl Shell {
     fn main(&self) -> Option<WebView> {
         self.main.borrow().clone()
+    }
+
+    /// The webview that is drawn and gets the input.
+    fn on_top(&self) -> Option<WebView> {
+        #[cfg(target_os = "linux")]
+        if let Some(picker) = &*self.picker.open.borrow() {
+            return Some(picker.view.clone());
+        }
+        self.main()
     }
 
     fn point(&self) -> WebViewPoint {
@@ -469,7 +545,9 @@ impl Shell {
     }
 
     fn window_event(&self, event: WindowEvent) {
-        let Some(webview) = self.main() else { return };
+        let Some(webview) = self.on_top() else {
+            return;
+        };
         let input = match event {
             WindowEvent::RedrawRequested => {
                 webview.paint();
@@ -481,7 +559,10 @@ impl Shell {
                 return;
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                webview.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
+                // The app too when the file picker covers it.
+                for view in self.main().iter().chain([&webview]) {
+                    view.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
+                }
                 return;
             }
             WindowEvent::Focused(focused) => {
@@ -489,7 +570,9 @@ impl Shell {
                 return;
             }
             WindowEvent::ThemeChanged(theme) => {
-                webview.notify_theme_change(theme_of(theme));
+                for view in self.main().iter().chain([&webview]) {
+                    view.notify_theme_change(theme_of(theme));
+                }
                 return;
             }
             WindowEvent::ModifiersChanged(m) => {
@@ -525,6 +608,13 @@ impl Shell {
                 input::modifiers(self.modifiers.get()),
             )),
             WindowEvent::KeyboardInput { event, .. } => {
+                #[cfg(target_os = "linux")]
+                if self.picker.skip_repeats.get() {
+                    if event.repeat || event.state == ElementState::Released {
+                        return;
+                    }
+                    self.picker.skip_repeats.set(false);
+                }
                 InputEvent::Keyboard(input::keyboard(&event, self.modifiers.get()))
             }
             WindowEvent::Ime(Ime::Commit(text)) => InputEvent::Ime(ImeEvent::Commit(text)),
@@ -563,6 +653,11 @@ impl Shell {
     }
 
     fn finish_drop(&self, result: Result<String, String>) {
+        // The app does not see files dropped on the file picker.
+        #[cfg(target_os = "linux")]
+        if self.picker.open.borrow().is_some() {
+            return;
+        }
         let Some(webview) = self.main() else { return };
         // Only RustyTavern's own page may receive the user's files.
         if webview.url().map(|u| u.origin()) != Some(self.app_url.origin()) {
@@ -628,6 +723,106 @@ impl Shell {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn file_picker(&self, request: FilePicker) {
+        let (Some(main), Some(me)) = (self.main(), self.me.borrow().upgrade()) else {
+            return;
+        };
+        // One at a time; dropping the request tells the page it was cancelled.
+        if self.picker.open.borrow().is_some() {
+            return;
+        }
+        let me = Rc::downgrade(&me);
+        let redraw = {
+            let me = me.clone();
+            move || {
+                if let Some(shell) = me.upgrade() {
+                    shell.window.request_redraw();
+                }
+            }
+        };
+        let picker = picker::Picker::open(
+            &self.servo,
+            picker::Surface {
+                ctx: self.ctx.clone(),
+                scale: self.window.scale_factor() as f32,
+                set_cursor: Box::new(move |cursor| {
+                    if let Some(shell) = me.upgrade() {
+                        shell.set_cursor(cursor);
+                    }
+                }),
+                redraw: Box::new(redraw),
+            },
+            request,
+            self.picker.last_folder.borrow().clone(),
+            &self.picker.proxy,
+        );
+        // The picker looks like the theme chosen in the app.
+        let mail = picker.mail.clone();
+        main.evaluate_javascript(
+            "getComputedStyle(document.documentElement).colorScheme === 'light'",
+            move |answer| {
+                if matches!(answer, Ok(JSValue::Boolean(true))) {
+                    mail.send(picker::PickerEvent::Light);
+                }
+            },
+        );
+        main.set_focused(false);
+        main.hide();
+        picker.view.set_focused(self.window.has_focus());
+        *self.picker.open.borrow_mut() = Some(picker);
+        self.window.request_redraw();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn picker_event(&self, id: u64, event: picker::PickerEvent) {
+        let (next, files) = match &mut *self.picker.open.borrow_mut() {
+            Some(picker) if picker.id() == id => picker.handle(event),
+            _ => return,
+        };
+        let picker::Next::Close(folder) = next else {
+            return;
+        };
+        if let Some(folder) = folder {
+            if let Some(file) = &self.picker.last_folder_file {
+                folder::save_last(file, &folder);
+            }
+            *self.picker.last_folder.borrow_mut() = Some(folder);
+        }
+        if let Some(picker) = self.close_picker()
+            && !files.is_empty()
+        {
+            picker.finish(&files);
+        }
+    }
+
+    /// Brings the app back. Dropping what this returns tells the app's page
+    /// that the picker was cancelled.
+    #[cfg(target_os = "linux")]
+    fn close_picker(&self) -> Option<picker::Picker> {
+        let picker = self.picker.open.take()?;
+        picker.view.hide();
+        self.picker.skip_repeats.set(true);
+        if let Some(main) = self.main() {
+            main.show();
+            main.set_focused(self.window.has_focus());
+            self.set_cursor(main.cursor());
+        }
+        self.window.request_redraw();
+        Some(picker)
+    }
+
+    fn set_cursor(&self, cursor: servo::Cursor) {
+        match input::cursor(cursor) {
+            Some(icon) => {
+                self.window.set_cursor_visible(true);
+                self.window.set_cursor(icon);
+            }
+            None => self.window.set_cursor_visible(false),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn file_picker(&self, mut picker: FilePicker) {
         let extensions: Vec<String> = picker
             .filter_patterns()
@@ -741,13 +936,9 @@ impl WebViewDelegate for Shell {
         }
     }
 
-    fn notify_cursor_changed(&self, _: WebView, cursor: servo::Cursor) {
-        match input::cursor(cursor) {
-            Some(icon) => {
-                self.window.set_cursor_visible(true);
-                self.window.set_cursor(icon);
-            }
-            None => self.window.set_cursor_visible(false),
+    fn notify_cursor_changed(&self, webview: WebView, cursor: servo::Cursor) {
+        if self.on_top().is_some_and(|top| top.id() == webview.id()) {
+            self.set_cursor(cursor);
         }
     }
 
@@ -799,6 +990,15 @@ impl WebViewDelegate for Shell {
             // The web UI draws its own context menus; dropping the request
             // lets the page handle the event.
             _ => {}
+        }
+    }
+
+    /// The page took its file button away, or was reloaded.
+    #[cfg(target_os = "linux")]
+    fn hide_embedder_control(&self, _: WebView, id: EmbedderControlId) {
+        let ours = |p: &picker::Picker| p.is_for(id);
+        if self.picker.open.borrow().as_ref().is_some_and(ours) {
+            self.close_picker();
         }
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { CHAT_CONNECTION } from '../chat/summarySettings';
-import { BUILT_IN, CHAT_KEYS, isChanged, longChats, rowShown, ROWS, SECTIONS, toStore, typedCount, type CountKey } from './longChats';
+import { BUILT_IN, CHAT_KEYS, CHAT_TRACKER_KEYS, isChanged, longChats, rowShown, ROWS, SECTIONS, toStore, typedCount, type CountKey } from './longChats';
 
 const entries = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, value]) => [k, { value, rev: 1 }]));
 const keys = SECTIONS.flatMap((s) => [...s.shown, ...(s.more?.keys ?? [])]);
@@ -15,13 +15,14 @@ describe('the settings for long chats', () => {
   it('are the built-in ones of the server when nothing is set', () => {
     expect(BUILT_IN).toMatchObject({
       history_keep_newest: 1,
+      recall_earlier: false, recall_level: 'balanced', recall_messages: 4, recall_share: 10,
       memory_hide: true, memory_connection: null, memory_max_tokens: 600, memory_prompt: '', memory_combine_prompt: '',
       tracker_every: 1, tracker_connection: null, tracker_max_tokens: 800, tracker_in_prompt: true, tracker_depth: 1,
     });
   });
 
   it('a value of the wrong type is the built-in one, and no change', () => {
-    const wrong = entries({ memory_hide: 'no', memory_max_tokens: 0, tracker_every: 'often', tracker_depth: -1, history_keep_newest: 0, memory_connection: 'x' });
+    const wrong = entries({ memory_hide: 'no', memory_max_tokens: 0, tracker_every: 'often', tracker_depth: -1, history_keep_newest: 0, memory_connection: 'x', recall_earlier: 1, recall_level: 'loud', recall_messages: 0, recall_share: '5' });
     expect(longChats({}, wrong)).toEqual(BUILT_IN);
     expect(keys.filter((k) => isChanged(k, wrong))).toEqual([]);
   });
@@ -31,9 +32,10 @@ describe('the settings for long chats', () => {
     expect(keys.filter((k) => isChanged(k, all))).toEqual(['memory_prompt', 'tracker_every', 'tracker_connection']);
   });
 
-  it('a chat has its own summary settings and none for memories and trackers', () => {
-    expect(CHAT_KEYS.every((k) => k.startsWith('summary_') || k === 'history_keep_newest')).toBe(true);
-    expect(CHAT_KEYS).toHaveLength(13);
+  it('a chat has its own summary, recall and tracker settings and none for memories', () => {
+    expect(CHAT_KEYS.every((k) => /^(summary|recall)_/.test(k) || k === 'history_keep_newest')).toBe(true);
+    expect(CHAT_KEYS).toHaveLength(17);
+    expect(CHAT_TRACKER_KEYS).toEqual(['tracker_every', 'tracker_connection', 'tracker_max_tokens', 'tracker_in_prompt', 'tracker_depth']);
   });
 
   it('the depth shows only for a summary inside the history', () => {
@@ -51,6 +53,8 @@ describe('what a box with a number stands for', () => {
     ['history_keep_newest', '', 1],
     ['history_keep_newest', '0', 1],
     ['history_keep_newest', '-4', 1],
+    ['recall_messages', '', 4],
+    ['recall_share', '80', 50],
     ['memory_max_tokens', '', 600],
     ['tracker_max_tokens', '', 800],
     ['tracker_depth', '', 1],
@@ -75,5 +79,7 @@ describe('what is stored', () => {
     expect(toStore('summary_auto_every', 0, true)).toBe(0);
     expect(toStore('summary_prompt', '', true)).toBe('');
     expect(toStore('summary_connection', null, true)).toBe(CHAT_CONNECTION);
+    expect(toStore('tracker_connection', null, true)).toBe(CHAT_CONNECTION);
+    expect(longChats(entries({ tracker_connection: CHAT_CONNECTION }), entries({ tracker_connection: 7 })).tracker_connection).toBeNull();
   });
 });

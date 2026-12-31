@@ -23,6 +23,7 @@ fn message() -> MessageView {
         author_id: Some(3),
         author_name: "Ava".into(),
         hidden: false,
+        heard_by: vec![3],
         status: "complete".into(),
         active_swipe: 1,
         swipe_count: 2,
@@ -556,6 +557,7 @@ fn inbox_items() {
 fn summary_parses() {
     use rt_store::memory::{Source, Summary, SummaryVersion};
     let s = Summary {
+        tells_of: Vec::new(),
         id: 1,
         chat_id: 2,
         content: "They met.".into(),
@@ -574,6 +576,7 @@ fn summary_parses() {
     assert_eq!(c.source, api::SummarySource::Generated);
     assert!(c.stale);
     let v = SummaryVersion {
+        tells_of: Vec::new(),
         rev: 4,
         content: "They met.".into(),
         last_message_id: 9,
@@ -594,7 +597,7 @@ fn summary_parses() {
 fn memory_books_parse() {
     use rt_store::memory::books::{FullBook, MemoryBook};
     use rt_store::memory::entries::{
-        MadeFrom, Memory, MemoryKind, MemoryVersion, MessageRef, Mode, Place, Voice,
+        End, MadeFrom, Memory, MemoryKind, MemoryVersion, MessageRef, Mode, Place, Voice,
     };
     use rt_store::memory::{Range, Source};
     let range = Range { first: 3, last: 9 };
@@ -637,9 +640,10 @@ fn memory_books_parse() {
                 chat_id: 5,
                 message_id: 9,
             }),
-            ended: vec![MessageRef {
+            ended: vec![End {
                 chat_id: 5,
                 message_id: 12,
+                read: vec![10, 11],
             }],
             source: Source::Generated,
             connection_id: Some(6),

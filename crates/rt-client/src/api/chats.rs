@@ -111,6 +111,11 @@ pub struct Message {
     pub author_id: Option<i64>,
     pub author_name: String,
     pub hidden: bool,
+    /// The characters who hear it, when the user picked some of a group.
+    /// Absent when everybody does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<i64>>", optional)]
+    pub heard_by: Vec<i64>,
     pub status: MessageStatus,
     pub active_swipe: i64,
     pub swipe_count: i64,
@@ -278,6 +283,10 @@ pub struct SendMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub images: Vec<String>,
+    /// In a group chat, the members who hear it; empty for everybody.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<i64>>", optional)]
+    pub heard_by: Vec<i64>,
 }
 
 /// `POST /api/attachments` answers with this. The body sent is the image
@@ -404,6 +413,10 @@ pub struct EditMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub hidden: Option<bool>,
+    /// In a group chat, who hears it from now on; empty for everybody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub heard_by: Option<Vec<i64>>,
 }
 
 /// `POST /api/messages/{id}/swipe` (select), `.../swipes/delete` and

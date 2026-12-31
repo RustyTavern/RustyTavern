@@ -30,6 +30,10 @@ pub struct MessageView {
     pub author_id: Option<i64>,
     pub author_name: String,
     pub hidden: bool,
+    /// The characters who hear it, when the user picked some of a group
+    /// (#1155). Absent when everybody does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub heard_by: Vec<i64>,
     pub status: String,
     pub active_swipe: i64,
     pub swipe_count: i64,
@@ -123,7 +127,8 @@ pub(super) fn load_messages(
                  WHERE message_id = m.id AND swipe_index = m.active_swipe),
                 (SELECT nullif(count(*), 0) FROM message_versions
                  WHERE message_id = m.id AND swipe_index = m.active_swipe),
-                deleted_at IS NOT NULL
+                deleted_at IS NOT NULL,
+                (SELECT group_concat(character_id) FROM message_listeners WHERE message_id = m.id)
          FROM messages m WHERE id = ?1",
     )?;
     let mut parts = conn.prepare_cached(
@@ -141,6 +146,11 @@ pub(super) fn load_messages(
                 author_id: r.get(4)?,
                 author_name: r.get(5)?,
                 hidden: r.get(6)?,
+                heard_by: r
+                    .get_ref(16)?
+                    .as_str_or_null()?
+                    .map(crate::hearing::parse)
+                    .unwrap_or_default(),
                 status: r.get(7)?,
                 active_swipe: r.get(8)?,
                 rev: r.get(9)?,

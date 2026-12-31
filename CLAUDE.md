@@ -55,7 +55,12 @@ Rust at the version in `rust-toolchain.toml` (raised in a PR of its own, `docs/d
 - Two open PRs that each add a migration can both pass with the same number and break the branch once both are in. Put them in order with `blocked-on`, and run `scripts/sync-main` on the second after the first merges.
 - When a release is planned, list the areas each issue touches. An issue that waits for another gets the `blocked-on` label, and loses it when that work lands.
 - `Closes #n` closes the issue when the change reaches `main`. In a PR into a release branch write it too: the merge-up pull request repeats it. Use `Part of #n` when the PR does not finish the issue.
-- Linux and Windows tests run on every PR and on every push to `main` or a release branch. macOS does not run on PRs; do not add it. It runs once, as a warning, when a release branch is cut (`mac-early.yml`), and in the release build, which cannot pass without it.
+- Linux and Windows tests run on every PR that changes something Rust code reads, and on every push to `main` or a release branch. macOS does not run on PRs; do not add it. It runs once, as a warning, when a release branch is cut (`mac-early.yml`), and in the release build, which cannot pass without it.
+- On a PR, `docker` builds the image only when the change can break it alone (`scripts/docker-needed.mjs`). It always builds on a push. Add a file there when the image starts to need something the other checks do not cover.
+- On a PR, `clippy`, both `test` jobs and `perf` skip their work when no changed file is read by Rust code (`scripts/rust-needed.mjs`). They always run on a push. A test in `fmt` names the file to add there when Rust code starts to read one from a skipped folder.
+- On a PR, the `test` jobs leave out `rt-store`, `rt-interop`, `rt-ext` and `rt-engine` when the change cannot reach them (`scripts/rust-tests.mjs`). The other crates always run. A push tests everything.
+- `servo` compiles the Servo window on Linux and Windows, only when a file it is built from changes (`.github/workflows/servo.yml`), and runs none of its tests. `scripts/servo-workflow.test.mjs` names the file to add there when the window starts to include another one. A commit on `main` or a release branch without a `servo` check says nothing about the window: the last run of `servo.yml` on that branch does, and if it is red, so is the branch. A merge-up pull request merges itself without waiting for `servo`, so read its checks when it touches these files.
+- CodeQL scans Rust every night on `main` and on every push to a release branch, not on PRs (`release/0.5` still has the older workflow: PRs only). To scan a branch before it merges, run the CodeQL workflow on it. So the `CodeQL` check on a PR ends neutral, "1 configuration not found". That counts as passed only when `/language:rust` is the one it names; a new alert still fails the check.
 - A patch fixes the latest release only: 0.6.1 comes from `release/0.6`, made again from the tag `v0.6.0`. It takes fixes only.
 - Never auto-merge a pull request that another person wrote (Dependabot is fine). The owner reads it first, above all what it changes in `.github/` and `scripts/`: a pull request can edit its own checks.
 - No workflow may use `pull_request_target`: it runs with this repository's secrets on behalf of the pull request.
@@ -110,7 +115,7 @@ npm --prefix e2e test                     # needs web/dist and `cargo build -p r
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
 ```
 
-The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux and Windows), `perf`, `docker`. The rest (`web`, `e2e`, `android`, CodeQL) count too: see **Green** above. The Servo window program is outside the workspace (`docs/desktop.md`).
+The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux and Windows), `perf`, `docker`. The rest (`web`, `e2e`, `android`, `servo`, CodeQL) count too: see **Green** above. The Servo window program is outside the workspace (`docs/desktop.md`).
 
 ## Where things are
 

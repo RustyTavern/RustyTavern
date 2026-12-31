@@ -33,6 +33,12 @@ ls -R "$folder"
 # This runner has the Visual C++ runtime, so a program that starts here may not
 # start on a new Windows (#1168).
 if [[ "$name" == *windows* ]]; then node scripts/windows-libraries.mjs check "$folder"; fi
+if [[ "$name" == *windows* ]]; then
+  # Without them the Servo window never opens, and the system webview hides that.
+  for file in libEGL.dll libGLESv2.dll; do
+    [[ -f "$folder/lib/$file" ]] || { echo "::error::lib/$file is missing"; exit 1; }
+  done
+fi
 says=$("$folder/rustytavern$exe" --version)
 echo "$says"
 [[ " $says " == *" $version "* ]] || { echo "::error::The archive for $version says: $says"; exit 1; }

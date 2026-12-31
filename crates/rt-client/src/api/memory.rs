@@ -274,6 +274,8 @@ pub enum MemoryLeftOutWhy {
     Budget,
     /// It tells of messages the speaker was not there for.
     NotThere,
+    /// It tells of messages the speaker did not hear.
+    NotHeard,
 }
 
 /// A memory that applied but is not in the prompt.

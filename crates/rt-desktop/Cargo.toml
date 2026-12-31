@@ -13,9 +13,6 @@ thiserror.workspace = true
 tracing.workspace = true
 url = "2"
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
-# Without `wayland`, which only a dialog with a parent window needs. It links
-# libwayland-client, and then `rustytavern` does not start on a server.
-rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 open = "5"
 image.workspace = true
 
@@ -26,12 +23,14 @@ image.workspace = true
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 wry.workspace = true
 tao.workspace = true
+# Message boxes. On Linux `src/dialog.rs` has them.
+rfd = { version = "0.18", default-features = false }
 
 [dev-dependencies]
 tempfile.workspace = true
 
-# Asks the session bus whether the desktop shows tray icons. Already in the
-# tree: tray-icon talks to the tray through it.
+# Asks the session bus whether the desktop shows tray icons, and for
+# notifications. Already in the tree: tray-icon talks to the tray through it.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 

@@ -11,11 +11,23 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-const PAGE: &str = "<!doctype html><title>t</title><p>hi";
+/// Longer than Servo needs, and well under the window's own limit, which ends a
+/// hung shutdown.
+const EXIT_LIMIT: Duration = Duration::from_secs(1);
 
-/// Serves a page that sets a sign-in cookie, and reports the `Cookie` header
+const PLAIN: &str = "<!doctype html><title>t</title><p>hi";
+
+/// Starts the workers RustyTavern's page starts. Building a shared worker
+/// waits for its thread, so it runs before the page counts as loaded.
+const WORKERS: &str = "<!doctype html><title>t</title><p>hi<script>\
+    if (window.SharedWorker) new SharedWorker('/worker.js', { type: 'module' });\
+    if (navigator.serviceWorker) navigator.serviceWorker.register('/worker.js');\
+    new Worker('/worker.js');\
+    </script>";
+
+/// Serves `page`, which sets a sign-in cookie, and reports the `Cookie` header
 /// of each page load (empty when there was none).
-fn serve() -> (String, Receiver<String>) {
+fn serve(page: &'static str) -> (String, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
     let (tx, rx) = channel();
@@ -39,12 +51,17 @@ fn serve() -> (String, Receiver<String>) {
                         cookie = value.trim().into();
                     }
                 }
+                let (kind, body) = if path == "/worker.js" {
+                    ("text/javascript", "setInterval(() => {}, 100);")
+                } else {
+                    ("text/html", page)
+                };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
                      Set-Cookie: s=signedin; Max-Age=9999; HttpOnly; SameSite=Lax; Path=/\r\n\
-                     Connection: close\r\n\r\n{PAGE}",
-                    PAGE.len()
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
                 );
                 if path == "/" {
                     let _ = tx.send(cookie);
@@ -80,18 +97,29 @@ fn open_and_quit(url: &str, loads: &Receiver<String>, profile: &Path) -> String 
     let _ = out.read_to_string(&mut line);
     let status = child.wait().unwrap();
     assert!(status.success(), "exit was not clean: {status}");
-    // The shutdown limit ends a hung window with the same status.
-    assert!(quit_at.elapsed() < Duration::from_secs(2), "shutdown hung");
+    // The window's own limit can end a hung shutdown with the same status.
+    let took = quit_at.elapsed();
+    assert!(took < EXIT_LIMIT, "ending took {took:?}");
     loads.recv_timeout(Duration::from_secs(5)).unwrap()
+}
+
+fn check(name: &str, page: &'static str) {
+    let (url, loads) = serve(page);
+    let profile = std::env::temp_dir().join(format!("rt-servo-exit-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&profile).unwrap();
+    assert_eq!(open_and_quit(&url, &loads, &profile), "");
+    assert_eq!(open_and_quit(&url, &loads, &profile), "s=signedin");
+    let _ = std::fs::remove_dir_all(&profile);
 }
 
 #[test]
 #[ignore = "needs a display"]
 fn quitting_exits_cleanly_and_keeps_the_sign_in() {
-    let (url, loads) = serve();
-    let profile = std::env::temp_dir().join(format!("rt-servo-exit-{}", std::process::id()));
-    std::fs::create_dir_all(&profile).unwrap();
-    assert_eq!(open_and_quit(&url, &loads, &profile), "");
-    assert_eq!(open_and_quit(&url, &loads, &profile), "s=signedin");
-    let _ = std::fs::remove_dir_all(&profile);
+    check("plain", PLAIN);
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn a_page_with_workers_does_not_hold_up_the_exit() {
+    check("workers", WORKERS);
 }

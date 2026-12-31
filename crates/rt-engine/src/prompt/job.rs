@@ -34,6 +34,8 @@ pub struct Job {
     pub left_out: Option<LeftOut>,
     /// Memories that applied and are not in the prompt (MEM-01).
     pub memories_left_out: Vec<super::MemoryLeftOut>,
+    /// Earlier messages brought back (MEM-12), in the chat's order.
+    pub recalled: Vec<super::RecalledMessage>,
     /// For a job that can call tools (EXT-03).
     pub tools: Option<super::Toolset>,
 }
@@ -47,6 +49,10 @@ pub struct LeftOut {
     pub history: History,
     /// History messages they were not there for.
     pub messages: usize,
+    /// Messages they did not hear (#1155): the prompt only says that they
+    /// were whispered.
+    #[serde(default)]
+    pub unheard: usize,
     /// The chat summary was left out because it covers something they
     /// may not know.
     pub summary: bool,
@@ -95,6 +101,11 @@ impl Job {
             regex_skipped: self.regex_skipped.clone(),
             left_out: self.left_out.clone(),
             memories_left_out: self.memories_left_out.clone(),
+            recalled: if super::recall::has_block(&self.built.segments) {
+                self.recalled.clone()
+            } else {
+                Vec::new()
+            },
         }
         .redacted(self.target.key.as_deref())
     }

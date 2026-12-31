@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["lib", "tests", "playwright.config.ts", "fake-model.mjs"]
+  "include": ["lib", "tests", "playwright.config.ts", "playwright.walk.config.ts", "fake-model.mjs"]
 }

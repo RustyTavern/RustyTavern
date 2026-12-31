@@ -897,7 +897,7 @@ async fn named_character(
         .unwrap()
 }
 
-async fn chat_view(g: &Gen, chat: i64) -> Value {
+async fn chat_view<F>(g: &Gen<F>, chat: i64) -> Value {
     send(&g.h.app, get(&format!("/api/chats/{chat}"), None))
         .await
         .2
@@ -2458,6 +2458,7 @@ mod earlier_reply;
 mod finish;
 mod grammar;
 mod group_opening;
+mod group_turn;
 mod hidden_covered;
 mod instruction;
 mod knowledge;
@@ -2474,7 +2475,9 @@ mod preset_prompts;
 mod preset_tools;
 mod preset_values;
 mod prompt_parts;
+mod recall;
 mod revise;
+mod room;
 mod server_extensions;
 mod st_extensions;
 mod stop;
@@ -2488,6 +2491,7 @@ mod text;
 mod thinking;
 mod tools;
 mod trackers;
+mod whispers;
 
 fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_pixel(w, h, image::Rgb([10, 120, 200]));
@@ -2755,4 +2759,49 @@ async fn a_reply_starts_when_the_client_leaves_while_asking_for_it() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the reply did not start: {:?}", g.texts().await);
+}
+
+/// Search by meaning reads long messages in many pieces, and stops between
+/// them as soon as a reply is being written (#994).
+#[tokio::test]
+async fn indexing_a_long_message_gives_way_to_a_reply() {
+    let g = setup(&["a "; 200], 50).await;
+    let (model, called, go) = super::search::Held::new();
+    let mut state = g.h.state.clone();
+    state.embedder = std::sync::Arc::new(crate::embed::Embedder::with(std::sync::Arc::new(model)));
+    g.say("op-say-index", &"word ".repeat(90 * 40)).await;
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-index", "changes": [{"scope": "user", "key": "search.meaning", "value": true, "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    let st = state.clone();
+    let round = tokio::spawn(async move { crate::search::index_once(&st, 1000).await });
+    called.await.unwrap();
+    let (s, j) = g.generate("op-gen-index", json!({"kind": "new"})).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = j["id"].as_i64().unwrap();
+    g.wait(id, |j| j["status"] == "running").await;
+    go.send(()).unwrap();
+    assert_eq!(round.await.unwrap(), 16, "it stopped after the first batch");
+    assert_eq!(crate::search::index_once(&state, 1000).await, 0);
+
+    send(
+        &g.h.app,
+        post_local(
+            &format!("/api/generations/{id}/cancel"),
+            json!({"op_id": "op-stop-index"}),
+        ),
+    )
+    .await;
+    g.finished(id).await;
+    g.idle().await;
+    // The other 24 and the greeting, and the reply if it got any text.
+    let rest = crate::search::index_once(&state, 1000).await;
+    assert!((25..=26).contains(&rest), "{rest}");
 }

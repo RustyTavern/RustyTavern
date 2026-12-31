@@ -48,6 +48,7 @@ Sources: **ST** SillyTavern, **VB** ST's Vibely branch, **RA** RisuAI, **AG** Ag
 | GRP-05 | Group greetings and group scenario override | P1 | M2 | EXT Group Greetings, ST |
 | GRP-06 | Narrator as a member | P2 | Later | RA, MemoryBooks narrator mode |
 | GRP-07 | Members know only what they were there for: per member, the whole chat, only their messages, or those plus the summary | P1 | 0.2 | OWN request, inspired by TavernAI Multichat |
+| GRP-08 | Pick who hears a message; the others only learn that something was whispered | P1 | 0.6 | OWN request |
 
 ## 3. Connections and generation
 
@@ -286,7 +287,7 @@ TauriTavern keeps SillyTavern's frontend on a Rust backend. These ideas came fro
 | AST-07 | Revise the last reply with an instruction, starting from the current swipe including manual edits | P1 | M3 | TT `/fix` |
 | AST-09 | Fix the grammar and punctuation of existing replies, one or several, without writing them again; the old text is kept, and a fix that changes more than your limit is shown as a diff to accept or reject; `/fix-grammar 10-40` does a range | P1 | M4 | OWN request |
 | AST-08 | In-app assistant that answers how-to questions from the docs and can point at or operate the UI | P3 | Later | TT |
-| MEM-12 | Hybrid recall over chat history: vector plus keyword results merged (reciprocal rank fusion) | P2 | M3 | TT |
+| MEM-12 | Recall earlier messages in a chat when their words come up again; by meaning later (#996) | P2 | M3 | TT |
 | EXT-10 | Per-extension embedded storage: key-value, vectors, full-text | P2 | M4 | TT |
 | EXT-11 | Resource budgets for heavy HTML/iframe message renderers (placeholders when over budget) | P2 | Later | TT, TT issue #476 |
 | EXT-12 | Message renderer lifecycle contract so a virtualized chat list never breaks extensions | P2 | M4 | TT, TT issues #235, #341 |

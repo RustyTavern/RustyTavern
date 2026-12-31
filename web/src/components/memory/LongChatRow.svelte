@@ -9,7 +9,7 @@
   import type { Connection } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { isChanged, ROWS, toStore, typedCount, type CountKey, type LongChatKey, type LongChats } from '../../lib/settings/longChats';
+  import { isChanged, levelName, RECALL_LEVELS, recallLevel, ROWS, toStore, typedCount, type CountKey, type LongChatKey, type LongChats } from '../../lib/settings/longChats';
 
   let { setting, now, connections, chat }: { setting: LongChatKey; now: LongChats; connections: Connection[]; chat?: ChatState } = $props();
 
@@ -78,7 +78,7 @@
   help={row.help?.()}
   unit={control.kind === 'count' ? control.unit?.() : undefined}
   wide={control.kind === 'text' || control.kind === 'line'}
-  named={control.kind === 'connection' || control.kind === 'place'}
+  named={control.kind === 'connection' || control.kind === 'place' || control.kind === 'level'}
   {own}
 >
   {#snippet field({ id, describedby })}
@@ -102,6 +102,14 @@
       <textarea {id} rows="4" value={value as string} aria-describedby={describedby} onchange={(e) => void saveText(e.currentTarget)}></textarea>
     {:else if control.kind === 'line'}
       <input {id} type="text" value={value as string} aria-describedby={describedby} onchange={(e) => void saveText(e.currentTarget)} />
+    {:else if control.kind === 'level'}
+      <Select
+        value={value as string}
+        label={name}
+        {describedby}
+        options={RECALL_LEVELS.map((level) => ({ value: level, label: levelName(level) }))}
+        onchange={(v) => void save(recallLevel(v))}
+      />
     {:else if control.kind === 'place'}
       <Select
         value={value as string}

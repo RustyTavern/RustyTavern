@@ -94,6 +94,7 @@ pub(crate) async fn prepare_alone(
         summary: None,
         left_out: None,
         memories_left_out: Vec::new(),
+        recalled: Vec::new(),
         tools: None,
     })
 }

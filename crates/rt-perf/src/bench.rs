@@ -43,6 +43,7 @@ pub fn run_all() -> Result<(Results, BTreeMap<String, f64>)> {
         anyhow::Ok(())
     })?;
     lore_200(&mut results, &mut timings);
+    recall_41000(&mut results, &mut timings)?;
     card_2m(&mut results, &mut timings)?;
     Ok((results, timings))
 }
@@ -387,6 +388,55 @@ fn lore_200(r: &mut Results, t: &mut BTreeMap<String, f64>) {
         (out.before.len() + out.after.len() + out.depth.len()) as u64,
     );
     t.insert("lore_200".into(), ms);
+}
+
+/// Looking through a 41,000-message chat for what the newest message brings
+/// back.
+fn recall_41000(r: &mut Results, t: &mut BTreeMap<String, f64>) -> Result<()> {
+    use rt_prompt::recall::{Ask, Level, Limits, Line, recall};
+    let mut w = Words(0xBB67_AE85_84CA_A73B);
+    let mut lines: Vec<Line> = (0..41_000)
+        .map(|i| Line {
+            id: i as i64,
+            number: i + 1,
+            name: "Mira".into(),
+            text: w.text(if i % 2 == 0 { 160 } else { 700 }),
+            in_prompt: false,
+        })
+        .collect();
+    lines[1].text.push_str(" She hid the locket.");
+    let newest = format!("Where is the locket? {}", w.text(400));
+    let before = w.text(700);
+    let limits = Limits {
+        level: Level::Quiet,
+        messages: 4,
+        tokens: 800,
+    };
+    let ask = Ask {
+        newest: &newest,
+        before: &before,
+        before_id: None,
+    };
+    // The word lists are read once for the whole program.
+    recall(ask, &[], limits, &|_| String::new(), &|_| 0);
+    let start = count::now();
+    let clock = Instant::now();
+    let found = recall(
+        ask,
+        &lines,
+        limits,
+        &|line| line.text.clone(),
+        &rt_prompt::estimate_tokens,
+    );
+    let ms = clock.elapsed().as_secs_f64() * 1000.0;
+    let work = count::since(start);
+    if found.len() != 1 || found[0].number != 2 {
+        bail!("recall did not find the one message");
+    }
+    put(r, "recall_41000", "allocs", work.allocs);
+    put(r, "recall_41000", "alloc_bytes", work.bytes);
+    t.insert("recall_41000".into(), ms);
+    Ok(())
 }
 
 /// Importing a PNG card that carries about 2 million characters of lore.

@@ -13,9 +13,15 @@
 //! The window is only a frame: closing it keeps the server running (the tray
 //! icon reopens it or quits), so phones and browsers stay connected.
 
+#[cfg(target_os = "linux")]
+mod dialog;
 mod event_loop;
 mod icon;
+#[cfg(target_os = "linux")]
+mod install;
 mod layout;
+#[cfg(target_os = "linux")]
+mod libraries;
 mod nav;
 mod notice;
 #[cfg(windows)]
@@ -33,6 +39,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "linux")]
+pub use libraries::Missing;
 pub use url::Url;
 
 /// The web engine that draws the window.
@@ -167,7 +175,7 @@ pub struct Options {
     pub screenshot: Option<PathBuf>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error(
         "the Servo window ({program}) is not in the {lib} folder next to RustyTavern; start it without \
@@ -181,6 +189,15 @@ pub enum Error {
         "the desktop window could not start: {0}. Run with --headless and open the address in a browser instead"
     )]
     Start(String),
+    /// The Servo window needs libraries this computer does not have, and the
+    /// system webview cannot open either. Says how to install them.
+    #[cfg(target_os = "linux")]
+    #[error("{0}")]
+    Libraries(Missing),
+    /// The window crashed after it had worked, and no tray icon can bring it
+    /// back. Holds what is known about why.
+    #[error("{0}")]
+    Stopped(String),
 }
 
 /// Controls the window from other threads: [`quit`](Self::quit) makes [`run`]
@@ -269,8 +286,90 @@ pub fn show_message(text: &str) {
     notice::show(text);
 }
 
+/// The same for a message nobody may be there to answer. Waits for the user
+/// only on macOS, which shows a dialog on the main thread or not at all.
+pub fn show_message_aside(text: String) {
+    if cfg!(target_os = "macos") {
+        return notice::show(&text);
+    }
+    let shown = std::thread::Builder::new()
+        .name("message".into())
+        .spawn(move || notice::show(&text));
+    if let Err(e) = shown {
+        tracing::warn!(error = %e, "could not show a message");
+    }
+}
+
+/// Looks for the libraries the Servo window needs and installs the missing
+/// ones, asking in the terminal first. True when the window can open.
+#[cfg(target_os = "linux")]
+pub fn install_libraries() -> bool {
+    use install::{Front, Installer, Terminal, check};
+    let Some(program) = window_host::find_servo() else {
+        Terminal.say(&Error::NotInstalled(Engine::Servo).to_string());
+        return false;
+    };
+    let Some(missing) = check(&program) else {
+        Terminal
+            .say("Nothing is missing. This computer has every library RustyTavern's window needs.");
+        return true;
+    };
+    Terminal.say(&format!("{}\n", missing.summary()));
+    Installer::new(&Terminal).run(&missing, || check(&program))
+}
+
+/// Says on the screen what is missing, followed by `note`, and offers to
+/// install it where that is possible. Waits for the user, but not once
+/// `handle` asks to quit. True when the window can open now.
+#[cfg(target_os = "linux")]
+pub fn offer_libraries(missing: &Missing, note: &str, handle: &WindowHandle) -> bool {
+    let (send, answer) = std::sync::mpsc::channel();
+    let quit = send.clone();
+    handle.set_waker(move || {
+        let _ = quit.send(None);
+    });
+    let (missing, note) = (missing.clone(), note.to_string());
+    let shown = std::thread::Builder::new()
+        .name("libraries".into())
+        .spawn(move || {
+            let _ = send.send(Some(offer(&missing, &note)));
+        });
+    if let Err(e) = shown {
+        tracing::warn!(error = %e, "could not show a message");
+        return false;
+    }
+    loop {
+        match answer.recv() {
+            Ok(Some(installed)) => return installed,
+            Ok(None) if !handle.is_requested() => {}
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn offer(missing: &Missing, note: &str) -> bool {
+    use install::{Desktop, Installer, check};
+    let installer = Installer::new(&Desktop);
+    if !installer.can_install(missing) || !dialog::can_ask() {
+        notice::show(format!("{missing}\n\n{note}").trim_end());
+        return false;
+    }
+    let question = format!(
+        "{}\n\nRustyTavern can install what is missing. The next step shows the command and asks \
+         again.\n\n{note}",
+        missing.summary()
+    );
+    let question = question.trim_end();
+    dialog::ask(question, "Install...")
+        && installer.run(missing, || {
+            window_host::find_servo().and_then(|program| check(&program))
+        })
+}
+
 /// Opens the window and blocks until the user quits from the tray (or the
-/// window, when there is no tray), or `handle` asks to.
+/// window, when there is no tray), or `handle` asks to. A window that crashes
+/// is an error, never a quit.
 ///
 /// Must run on the main thread: macOS only allows windows there.
 pub fn run(options: &Options, handle: &WindowHandle) -> Result<(), Error> {
@@ -282,7 +381,7 @@ pub fn run(options: &Options, handle: &WindowHandle) -> Result<(), Error> {
     // Only the origin: the address of the page that asks for a server holds
     // its token.
     tracing::info!(%engine, url = %options.page.url.origin().ascii_serialization(), "opening the desktop window");
-    shell::run(engine, options, handle).map_err(Error::Start)
+    shell::run(engine, options, handle)
 }
 
 #[cfg(test)]

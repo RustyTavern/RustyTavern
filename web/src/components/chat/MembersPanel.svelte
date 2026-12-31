@@ -203,6 +203,7 @@
       {/if}
       <section>
         <h3>{t('chat.members.scenario')}</h3>
+        <p class="muted small">{t('chat.members.scenarioHint')}</p>
         <ExpandBox label={t('chat.members.scenario')}><textarea value={scenarioDraft?.text ?? savedScenario} oninput={(e) => typeScenario(e.currentTarget.value)} onblur={saveScenario} rows="3" placeholder={t('chat.members.scenarioPlaceholder')}></textarea></ExpandBox>
       </section>
     {/if}

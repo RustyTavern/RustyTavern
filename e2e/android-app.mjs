@@ -18,15 +18,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import tls from 'node:tls';
 import { startFakeModel } from './fake-model.mjs';
-import { adb, check, deviceLine, quietly, shell } from './lib/android.mjs';
+import { adb, check, deviceLine, ensureReachesHost, HOST, quietly, reachesHost, shell } from './lib/android.mjs';
 import { Api } from './lib/api.ts';
 import { until } from './lib/server.ts';
 
 const APP = 'io.github.rustytavern.test';
 const ACTIVITY = `${APP}/io.github.rustytavern.MainActivity`;
 const APP_PORT = 8800;
-/** The computer that runs the emulator, seen from inside it. */
-const HOST = '10.0.2.2';
 /** Software emulation is many times slower than a phone. */
 const SLOW = Number(process.env.RT_ANDROID_SLOW ?? 1);
 
@@ -92,18 +90,12 @@ async function tap(label) {
  * `backend_unreachable`, so retry, and say which one it was if it never works.
  */
 async function connectToModel() {
-  const { hostname, port: modelPort } = new URL(front.url);
+  const { port: modelPort } = new URL(front.url);
   await api.post('/api/endpoints/approve', { url: front.url });
   try {
     await until('the phone to reach the test model', () => api.post('/api/connections', { url: front.url }).then(() => true), 60_000 * SLOW);
   } catch (e) {
-    let reachable = false;
-    try {
-      shell(`echo | nc -w 3 ${hostname} ${modelPort}`);
-      reachable = true;
-    } catch {
-      // The connection itself failed.
-    }
+    const reachable = await reachesHost(modelPort);
     throw new Error(
       reachable
         ? `The phone reaches ${front.url} but the app does not accept it: it does not trust the test certificate authority.`
@@ -120,6 +112,8 @@ try {
   console.log(deviceLine());
   adb('root');
   adb('wait-for-device');
+  // Before anything else, because the way out may be a reboot.
+  await ensureReachesHost(new URL(front.url).port, SLOW);
   shell('mkdir -p /data/misc/user/0/cacerts-added');
   adb('push', front.ca, front.device);
   shell(`chown -R system:system /data/misc/user/0/cacerts-added; chmod 755 /data/misc/user/0/cacerts-added; chmod 644 ${front.device}; restorecon -R /data/misc/user/0/cacerts-added`);

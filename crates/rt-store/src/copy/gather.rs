@@ -12,6 +12,7 @@ use crate::chat_shelves::MAX_CHATS;
 use crate::error::StoreError;
 use crate::generations;
 use crate::library::decompress;
+use crate::memory::{Told, copied_part, entries};
 
 /// The records a copy holds, by row id.
 #[derive(Debug, Clone, Default)]
@@ -182,6 +183,9 @@ pub fn plan(conn: &Connection, user_id: i64, pick: &Pick) -> Result<Plan> {
              UNION SELECT author_id FROM messages WHERE chat_id IN (SELECT id FROM picked)
              UNION SELECT mp.character_id FROM message_presence mp
                    JOIN messages m ON m.id = mp.message_id
+                   WHERE m.chat_id IN (SELECT id FROM picked)
+             UNION SELECT l.character_id FROM message_listeners l
+                   JOIN messages m ON m.id = l.message_id
                    WHERE m.chat_id IN (SELECT id FROM picked))",
         user_id,
         &p.chats,
@@ -791,6 +795,7 @@ fn messages(conn: &Connection, chat_id: i64) -> Result<Vec<Message>> {
                 edits: Vec::new(),
                 lore: Vec::new(),
                 present: Vec::new(),
+                heard_by: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -857,6 +862,17 @@ fn messages(conn: &Connection, chat_id: i64) -> Result<Vec<Message>> {
             out[i].present.push(r.get(1)?);
         }
     }
+    let mut st = conn.prepare_cached(
+        "SELECT l.message_id, l.character_id
+         FROM messages m JOIN message_listeners l ON l.message_id = m.id
+         WHERE m.chat_id = ?1 ORDER BY l.message_id, l.character_id",
+    )?;
+    let mut found = st.query(params![chat_id])?;
+    while let Some(r) = found.next()? {
+        if let Some(&i) = at.get(&r.get(0)?) {
+            out[i].heard_by.push(r.get(1)?);
+        }
+    }
     Ok(out)
 }
 
@@ -890,13 +906,23 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
             last: r.get(at + 2)?,
             source: r.get(at + 3)?,
             prompt: r.get(at + 4)?,
+            tells_of: entries::told(r, at + 5)?,
         })
+    };
+    let here = |t: &mut MemoryText| -> Result<()> {
+        let mut told = Vec::with_capacity(t.tells_of.len());
+        for &old in &t.tells_of {
+            let part = copied_part(conn, old.range, |id| have.contains(&id).then_some(id))?;
+            told.extend(part.map(|range| Told { range, ..old }));
+        }
+        t.tells_of = told;
+        Ok(())
     };
     let mut out: Vec<Memory> = conn
         .prepare_cached(
             "SELECT e.id, r.uid, e.rev, e.created_at, 0, e.kind, e.stale, e.updated_at,
                     e.deleted_at, e.content, e.first_message_id, e.last_message_id, e.source,
-                    e.prompt
+                    e.prompt, e.extra
              FROM memory_entries e JOIN copied_records r ON r.kind = 'memory' AND r.local_id = e.id
              WHERE e.chat_id = ?1 AND e.book_id IS NULL ORDER BY e.id",
         )?
@@ -917,7 +943,7 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
         m.versions = conn
             .prepare_cached(
                 "SELECT rev, cleared, created_at, content, first_message_id, last_message_id,
-                        source, prompt, stale
+                        source, prompt, extra, stale
                  FROM memory_entry_versions WHERE entry_id = ?1 ORDER BY rev",
             )?
             .query_map(params![m.meta.id], |r| {
@@ -926,11 +952,15 @@ fn memory(conn: &Connection, chat_id: i64, messages: &[Message]) -> Result<Vec<M
                     cleared: r.get(1)?,
                     created_at: r.get(2)?,
                     text: text(r, 3)?,
-                    stale: r.get(8)?,
+                    stale: r.get(9)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         m.versions.retain(|v| whole(&v.text));
+        here(&mut m.now)?;
+        for v in &mut m.versions {
+            here(&mut v.text)?;
+        }
     }
     Ok(out)
 }
