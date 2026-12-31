@@ -90,6 +90,9 @@ pub(crate) enum Stop {
 }
 
 impl Queue {
+    /// How long a model may take to load, instead of the usual limit.
+    pub fn set_load_limit(&self, _: Duration) {}
+
     pub fn wake(&self) {
         self.wake.notify_one();
     }

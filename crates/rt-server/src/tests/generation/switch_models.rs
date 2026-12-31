@@ -1,0 +1,495 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! KoboldCpp in admin mode (#1197): a connection picks a model, a reply
+//! loads it, and everything on one address takes turns.
+
+use rt_gen::fake::{FakeFile, FakeLoad};
+use rt_store::generations as gens;
+
+use super::*;
+
+const SMALL: &str = "small.kcpps";
+const BIG: &str = "big.gguf";
+
+fn files() -> [FakeFile; 2] {
+    [
+        FakeFile::new(SMALL, "Small-7B", 4096),
+        FakeFile::new(BIG, "big", 16384),
+    ]
+}
+
+/// A chat on a KoboldCpp that was started with the small model.
+async fn admin(tokens: &[&str], delay_ms: u64, parallel: u32) -> Gen {
+    let delay = Duration::from_millis(delay_ms);
+    let fake = FakeKobold::start_admin(tokens, delay, &files(), parallel).await;
+    let url = fake.url();
+    setup_at(fake, &url, json!({})).await
+}
+
+impl Gen {
+    async fn connections(&self) -> Vec<Value> {
+        let (_, _, j) = send(&self.h.app, get("/api/connections", None)).await;
+        j.as_array().unwrap().clone()
+    }
+
+    /// The connection the chat uses, named after the model it found.
+    async fn first(&self) -> Value {
+        let all = self.connections().await;
+        all.into_iter().find(|c| c["name"] == "Small-7B").unwrap()
+    }
+
+    async fn update(&self, op: &str, c: &Value, change: Value) -> (StatusCode, Value) {
+        let mut body = change;
+        body["op_id"] = json!(op);
+        body["base_rev"] = c["rev"].clone();
+        let path = format!("/api/connections/{}/update", c["id"]);
+        let (s, _, j) = send(&self.h.app, post_local(&path, body)).await;
+        (s, j)
+    }
+
+    /// Picks a model for the chat's connection.
+    async fn pick(&self, op: &str, model: &str) -> Value {
+        let c = self.first().await;
+        let (s, j) = self.update(op, &c, json!({"model": model})).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        j
+    }
+
+    async fn add(&self, op: &str, name: &str, model: &str) -> i64 {
+        let body = json!({"op_id": op, "url": self.fake.url(), "name": name, "model": model});
+        let (s, _, j) = send(&self.h.app, post_local("/api/connections", body)).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        assert_eq!(j["load_model"], model, "{j}");
+        j["id"].as_i64().unwrap()
+    }
+
+    /// Asks for text that belongs to no chat. Gives the job.
+    async fn text(&self, connection: i64, background: bool) -> i64 {
+        let uid = self.me;
+        self.text_for(uid, connection, background).await
+    }
+
+    async fn text_for(&self, uid: i64, connection: i64, background: bool) -> i64 {
+        let job = serde_json::from_value(json!({
+            "label": "Test", "messages": [{"role": "user", "content": "Hi."}],
+            "connection_id": connection, "background": background,
+        }))
+        .unwrap();
+        let store = &self.h.store;
+        let queued = store
+            .write(Durability::Full, move |tx| {
+                Ok(rt_engine::text::queue(tx, uid, "core:test", &job)?.id)
+            })
+            .await;
+        self.h.state.engine.wake();
+        queued.unwrap()
+    }
+
+    async fn new_reply(&self, op: &str) -> i64 {
+        let (s, j) = self.generate(op, json!({"kind": "new"})).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        j["id"].as_i64().unwrap()
+    }
+
+    async fn loading(&self, id: i64) -> Value {
+        self.wait(id, |j| j["progress"]["loading"].is_string())
+            .await
+    }
+
+    async fn error_of(&self, id: i64) -> String {
+        let done = self.finished(id).await;
+        assert_eq!(done["status"], "error", "{done}");
+        done["error"].as_str().unwrap().to_string()
+    }
+}
+
+#[tokio::test]
+async fn the_files_in_the_admin_folder_are_the_models_to_pick() {
+    let g = admin(&["Hi."], 1, 1).await;
+    let c = g.first().await;
+    assert_eq!(c["caps"]["admin"], "on", "{c}");
+    assert_eq!(c["caps"]["models"], json!([SMALL, BIG, "initial_model"]));
+    assert_eq!(c["load_model"], Value::Null, "nothing is picked: {c}");
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local("/api/connections/probe", json!({"url": g.fake.url()})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["caps"]["models"], c["caps"]["models"]);
+}
+
+#[tokio::test]
+async fn a_model_that_is_not_in_the_folder_cannot_be_picked() {
+    let g = admin(&["Hi."], 1, 1).await;
+    let c = g.first().await;
+    for model in ["gone.gguf", "unload_model"] {
+        let op = format!("op-pick-{model}");
+        let (s, j) = g.update(&op, &c, json!({"model": model})).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+        assert!(j["message"].as_str().unwrap().contains(model), "{j}");
+    }
+}
+
+#[tokio::test]
+async fn a_stale_pick_is_a_conflict_and_a_repeated_one_counts_once() {
+    let g = admin(&["Hi."], 1, 1).await;
+    let old = g.first().await;
+    let (s, first) = g.update("op-pick-0001", &old, json!({"model": BIG})).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    let (s, again) = g.update("op-pick-0001", &old, json!({"model": BIG})).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["rev"], first["rev"]);
+    let (s, j) = g
+        .update("op-pick-0002", &old, json!({"model": SMALL}))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{j}");
+    assert_eq!(g.first().await["load_model"], BIG);
+}
+
+#[tokio::test]
+async fn the_admin_password_opens_the_list_and_never_comes_back() {
+    let g = admin(&["Hi."], 1, 1).await;
+    g.fake.set_admin_password("s3cret-admin");
+    let c = g.first().await;
+    let op = json!({"op_id": "op-again-0001"});
+    let path = format!("/api/connections/{}/refresh", c["id"]);
+    let (_, _, c) = send(&g.h.app, post_local(&path, op)).await;
+    assert_eq!(c["caps"]["admin"], "locked", "{c}");
+    assert_eq!(c["has_admin_password"], false);
+
+    let (s, j) = g
+        .update("op-pass-0001", &c, json!({"admin_password": "wrong-one"}))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+    let (s, c) = g
+        .update(
+            "op-pass-0002",
+            &c,
+            json!({"admin_password": "s3cret-admin"}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    assert_eq!(c["caps"]["admin"], "on");
+    assert_eq!(c["has_admin_password"], true);
+
+    g.pick("op-pick-0003", BIG).await;
+    let id = g.new_reply("op-gen-pass1").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    let (_, _, sent) = send(
+        &g.h.app,
+        get(&format!("/api/generations/{id}/request"), None),
+    )
+    .await;
+    let events = g.h.store.read(|c| {
+        let all: String = c.query_row("SELECT group_concat(payload, '') FROM events", [], |r| {
+            r.get(0)
+        })?;
+        Ok(all)
+    });
+    let seen = format!("{:?}{sent}{}", g.connections().await, events.await.unwrap());
+    assert!(!seen.contains("s3cret-admin"));
+    let sent = g.fake.authorized();
+    assert!(sent.iter().any(|(_, h)| h == "Bearer s3cret-admin"));
+    assert!(
+        sent.iter().all(|(path, _)| path.starts_with("/api/admin/")),
+        "{sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn without_a_pick_the_loaded_model_answers() {
+    let g = admin(&["Hi."], 1, 1).await;
+    let id = g.new_reply("op-gen-none1").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.fake.log(), ["reply Small-7B", "end Small-7B"]);
+}
+
+#[tokio::test]
+async fn a_reply_loads_its_model_first_and_the_prompt_fits_it() {
+    let g = admin(&["Hi."], 1, 1).await;
+    g.pick("op-pick-0004", BIG).await;
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(400));
+    let id = g.new_reply("op-gen-load1").await;
+    let waits = g.loading(id).await;
+    assert_eq!(waits["progress"]["loading"], BIG, "{waits}");
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hi.");
+    assert_eq!(done["progress"], Value::Null);
+    assert_eq!(g.fake.log(), ["load big.gguf", "reply big", "end big"]);
+    assert_eq!(g.fake.requests()[0]["max_context_length"], 16384);
+    let c = g.first().await;
+    assert_eq!(c["caps"]["model"], "big");
+    assert_eq!(c["caps"]["context_length"], 16384);
+
+    // It is loaded now.
+    let id = g.new_reply("op-gen-load2").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.fake.loads(), [BIG]);
+}
+
+#[tokio::test]
+async fn a_connection_without_a_pick_follows_what_another_one_loaded() {
+    let g = admin(&["Hi."], 1, 1).await;
+    let big = g.add("op-conn-big01", "Big", BIG).await;
+    let job = g.text(big, false).await;
+    assert_eq!(g.finished(job).await["status"], "done");
+    let id = g.new_reply("op-gen-foll1").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.fake.loads(), [BIG], "it uses whatever is loaded");
+    assert_eq!(g.fake.requests()[1]["max_context_length"], 16384);
+}
+
+#[tokio::test]
+async fn stop_works_while_a_model_loads() {
+    let g = admin(&["Hi."], 1, 1).await;
+    g.pick("op-pick-0005", BIG).await;
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    let id = g.new_reply("op-gen-stop1").await;
+    g.loading(id).await;
+    let path = format!("/api/generations/{id}/cancel");
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(&path, json!({"op_id": "op-stop-0001"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(g.finished(id).await["status"], "cancelled");
+
+    // The next one waits for the load that is under way, and uses it.
+    let id = g.new_reply("op-gen-stop2").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(g.job(id).await["status"], "queued");
+    g.fake.come_back();
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.fake.log(), ["load big.gguf", "reply big", "end big"]);
+}
+
+#[tokio::test]
+async fn a_failed_load_is_an_error_and_no_other_model_answers() {
+    for (load, says) in [
+        (FakeLoad::Fails, "Small-7B"),
+        (FakeLoad::Refused, "refused"),
+        (FakeLoad::Hangs, "did not come back"),
+        (FakeLoad::Ignored, "did not"),
+    ] {
+        let g = admin(&["Hi."], 1, 1).await;
+        g.h.state.engine.set_load_limit(Duration::from_millis(700));
+        g.pick("op-pick-0006", BIG).await;
+        g.fake.set_load(load, Duration::from_millis(50));
+        let id = g.new_reply("op-gen-fail1").await;
+        let error = g.error_of(id).await;
+        assert!(error.contains(BIG) && error.contains(says), "{error}");
+        assert!(g.fake.requests().is_empty(), "{load:?}");
+    }
+}
+
+/// The name of a `.kcpps` file does not say which model it loads, but the
+/// model KoboldCpp was started with is known.
+#[tokio::test]
+async fn coming_back_with_the_first_model_is_not_a_loaded_config() {
+    let mut all = files().to_vec();
+    all.push(FakeFile::new("other.kcpps", "Other-13B", 8192));
+    let fake = FakeKobold::start_admin(&["Hi."], Duration::from_millis(1), &all, 1).await;
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({})).await;
+    g.pick("op-pick-0007", "other.kcpps").await;
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(50));
+    let id = g.new_reply("op-gen-fail2").await;
+    let error = g.error_of(id).await;
+    assert!(error.contains("other.kcpps"), "{error}");
+    assert!(g.fake.requests().is_empty());
+
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(50));
+    let id = g.new_reply("op-gen-fail3").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.first().await["caps"]["model"], "Other-13B");
+}
+
+#[tokio::test]
+async fn a_model_changed_outside_is_noticed_before_the_next_reply() {
+    let g = admin(&["Hi."], 1, 1).await;
+    g.pick("op-pick-0008", BIG).await;
+    let id = g.new_reply("op-gen-out01").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    g.fake.load_outside(&files()[0]);
+    let id = g.new_reply("op-gen-out02").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    let want = ["load big.gguf", "reply big", "end big"];
+    assert_eq!(g.fake.log(), [want, want].concat());
+}
+
+#[tokio::test]
+async fn a_restart_during_a_load_leaves_no_job_stuck() {
+    let g = admin(&["Hi."], 1, 1).await;
+    g.pick("op-pick-0009", BIG).await;
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    let id = g.new_reply("op-gen-crash").await;
+    g.loading(id).await;
+
+    // A second server on what a crash leaves on disk.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(rt_store::DB_FILE);
+    let copy = move |c: &rt_store::rusqlite::Connection| {
+        c.execute("VACUUM INTO ?1", [file.to_str().unwrap()])?;
+        Ok(())
+    };
+    g.h.store.read(copy).await.unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    crate::engine::spawn(&AppState::new(store.clone(), AuthMode::Local));
+    let me = g.me;
+    let job = || async { store.read(move |c| gens::get(c, me, id)).await.unwrap() };
+
+    // KoboldCpp still loads, which is no reason to give up on the reply.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let now = job().await;
+    assert_eq!(now.status, "queued", "{:?}", now.error);
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(20));
+    g.fake.come_back();
+    for _ in 0..1000 {
+        if job().await.status != "queued" && job().await.status != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let now = job().await;
+    assert_eq!(now.status, "done", "{:?}", now.error);
+    assert_eq!(now.output, "Hi.");
+}
+
+/// No `load` in the log before the reply that ran has ended.
+fn assert_no_load_during_a_reply(log: &[String]) {
+    let mut writing = 0;
+    for l in log {
+        match l.split(' ').next().unwrap() {
+            "reply" => writing += 1,
+            "end" => writing -= 1,
+            _ => assert_eq!(writing, 0, "{log:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn connections_and_users_on_one_address_take_turns() {
+    // It says that it runs four requests at once.
+    let g = admin(&["a"; 10], 20, 4).await;
+    let small = g.add("op-conn-small", "Small", SMALL).await;
+    let big = g.add("op-conn-big02", "Big", BIG).await;
+    let approve = json!({"op_id": "op-approve-all", "url": g.fake.url(), "all_users": true});
+    send(&g.h.app, post_local("/api/endpoints/approve", approve)).await;
+    add_user(&g.h.store, "bob", "bobs-password").await;
+    let url = g.first().await["base_url"].as_str().unwrap().to_string();
+    let (bob, theirs) =
+        g.h.store
+            .write(Durability::Full, move |tx| {
+                let bob = tx.query_row("SELECT id FROM users WHERE handle = 'bob'", [], |r| {
+                    r.get::<_, i64>(0)
+                })?;
+                let new = rt_store::connections::NewConnection {
+                    name: "Bob's",
+                    kind: "koboldcpp",
+                    base_url: &url,
+                    caps: &json!({"parallel": 4, "models": [SMALL, BIG], "admin": "on"}),
+                };
+                let c = rt_store::connections::create(tx, bob, &new)?.id;
+                tx.execute(
+                    "UPDATE connections SET load_model = ?2 WHERE id = ?1",
+                    (c, BIG),
+                )?;
+                Ok((bob, c))
+            })
+            .await
+            .unwrap();
+    let mine = [
+        g.text(small, false).await,
+        g.text(big, false).await,
+        g.text(small, false).await,
+    ];
+    let bobs = g.text_for(bob, theirs, false).await;
+    for id in mine {
+        assert_eq!(g.finished(id).await["status"], "done");
+    }
+    for _ in 0..500 {
+        let j = g.h.store.read(move |c| gens::get(c, bob, bobs)).await;
+        let j = j.unwrap();
+        if j.status == "done" {
+            break;
+        }
+        assert_ne!(j.status, "error", "{:?}", j.error);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let log = g.fake.log();
+    assert_no_load_during_a_reply(&log);
+    let replies: Vec<&String> = log.iter().filter(|l| l.starts_with("reply")).collect();
+    assert_eq!(
+        replies,
+        ["reply Small-7B", "reply big", "reply Small-7B", "reply big"]
+    );
+}
+
+#[tokio::test]
+async fn jobs_for_the_loaded_model_run_together_up_to_the_limit() {
+    let g = admin(&["a"; 20], 30, 2).await;
+    let big = g.add("op-conn-big03", "Big", BIG).await;
+    let other = g.add("op-conn-big04", "Big too", BIG).await;
+    let ids = [
+        g.text(big, false).await,
+        g.text(other, false).await,
+        g.text(big, false).await,
+    ];
+    for id in ids {
+        assert_eq!(g.finished(id).await["status"], "done");
+    }
+    let log = g.fake.log();
+    assert_eq!(log[..3], ["load big.gguf", "reply big", "reply big"]);
+    assert_eq!(log[3], "end big", "a third one waits: {log:?}");
+    assert_eq!(g.fake.loads(), [BIG]);
+}
+
+#[tokio::test]
+async fn background_work_for_another_model_waits_for_every_reply() {
+    let g = admin(&["a"; 10], 20, 4).await;
+    let small = g.add("op-conn-smal2", "Small", SMALL).await;
+    let big = g.add("op-conn-big05", "Big", BIG).await;
+    let first = g.text(small, false).await;
+    g.wait(first, |j| j["status"] == "running").await;
+    let background = g.text(big, true).await;
+    let mut replies = vec![first];
+    for _ in 0..3 {
+        replies.push(g.text(small, false).await);
+    }
+    for id in replies {
+        assert_eq!(g.finished(id).await["status"], "done");
+    }
+    assert_eq!(g.finished(background).await["status"], "done");
+    assert_eq!(g.fake.loads(), [SMALL, BIG]);
+    assert_no_load_during_a_reply(&g.fake.log());
+}
+
+#[tokio::test]
+async fn a_reply_interrupts_background_work_for_another_model() {
+    let words = ["a"; 200];
+    let g = admin(&words, 20, 4).await;
+    let small = g.add("op-conn-smal3", "Small", SMALL).await;
+    let big = g.add("op-conn-big06", "Big", BIG).await;
+    let background = g.text(big, true).await;
+    g.wait(background, |j| j["status"] == "running").await;
+    let asked = g.text(small, false).await;
+    g.wait(asked, |j| j["status"] == "running").await;
+    assert_eq!(g.job(background).await["status"], "queued");
+    assert_eq!(g.fake.loads(), [BIG, SMALL]);
+}
+
+#[tokio::test]
+async fn a_queued_job_keeps_the_model_it_was_queued_with() {
+    let g = admin(&["a"; 20], 20, 1).await;
+    let busy = g.add("op-conn-smal4", "Small", SMALL).await;
+    g.pick("op-pick-0010", BIG).await;
+    let first = g.text(busy, false).await;
+    g.wait(first, |j| j["status"] == "running").await;
+    let id = g.new_reply("op-gen-kept1").await;
+    g.pick("op-pick-0011", SMALL).await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.fake.loads(), [SMALL, BIG]);
+}

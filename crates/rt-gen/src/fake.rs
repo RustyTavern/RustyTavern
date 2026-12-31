@@ -27,6 +27,77 @@ struct Inner {
     stale: usize,
     /// Replies arrive in one event.
     whole: bool,
+    admin: Option<Admin>,
+    /// Loads and replies, in the order they happened.
+    log: Vec<String>,
+    /// The `Authorization` header of each request that had one, by path.
+    authorized: Vec<(String, String)>,
+}
+
+/// A file in the admin folder and the model it loads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FakeFile {
+    pub file: String,
+    /// What `/api/v1/model` says while it is loaded.
+    pub model: String,
+    pub context: u32,
+    pub vision: bool,
+}
+
+impl FakeFile {
+    pub fn new(file: &str, model: &str, context: u32) -> FakeFile {
+        FakeFile {
+            file: file.into(),
+            model: model.into(),
+            context,
+            vision: false,
+        }
+    }
+}
+
+/// What the stand-in does when it is asked to load a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FakeLoad {
+    #[default]
+    Works,
+    /// The new model does not load, so it comes back with the one it was
+    /// started with.
+    Fails,
+    Refused,
+    /// It says yes and never comes back.
+    Hangs,
+    /// It says yes and goes on with the old model.
+    Ignored,
+}
+
+/// KoboldCpp started with `--admin --admindir`.
+struct Admin {
+    files: Vec<FakeFile>,
+    password: Option<String>,
+    started: FakeFile,
+    loaded: FakeFile,
+    /// What it comes back with, and when.
+    loading: Option<(Option<tokio::time::Instant>, FakeFile)>,
+    takes: Duration,
+    load: FakeLoad,
+}
+
+impl Inner {
+    /// The model loaded now; `None` while one loads.
+    fn model(&mut self) -> Option<FakeFile> {
+        let Some(a) = &mut self.admin else {
+            return Some(FakeFile::new("", "Fake-7B", 8192));
+        };
+        match &a.loading {
+            Some((Some(at), next)) if *at <= tokio::time::Instant::now() => {
+                a.loaded = next.clone();
+                a.loading = None;
+            }
+            Some(_) => return None,
+            None => {}
+        }
+        Some(a.loaded.clone())
+    }
 }
 
 #[derive(Clone)]
@@ -37,6 +108,8 @@ pub struct FakeKobold {
     delay: Duration,
     /// Says it has a vision projector loaded.
     vision: bool,
+    /// Requests it says it runs at once.
+    parallel: u32,
     inner: Arc<Mutex<Inner>>,
 }
 
@@ -61,7 +134,37 @@ impl FakeKobold {
         Self::start_replies(&[tokens], delay, vision).await
     }
 
+    /// A fake in admin mode with `files` in its folder, started with the
+    /// first one. `parallel` is how many requests it says it runs at once.
+    pub async fn start_admin(
+        tokens: &[&str],
+        delay: Duration,
+        files: &[FakeFile],
+        parallel: u32,
+    ) -> FakeKobold {
+        let fake = Self::start_parallel(&[tokens], delay, false, parallel).await;
+        fake.inner.lock().unwrap().admin = Some(Admin {
+            files: files.to_vec(),
+            password: None,
+            started: files[0].clone(),
+            loaded: files[0].clone(),
+            loading: None,
+            takes: Duration::from_millis(50),
+            load: FakeLoad::Works,
+        });
+        fake
+    }
+
     async fn start_replies(replies: &[&[&str]], delay: Duration, vision: bool) -> FakeKobold {
+        Self::start_parallel(replies, delay, vision, 1).await
+    }
+
+    async fn start_parallel(
+        replies: &[&[&str]],
+        delay: Duration,
+        vision: bool,
+        parallel: u32,
+    ) -> FakeKobold {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = FakeKobold {
             addr: listener.local_addr().unwrap(),
@@ -73,26 +176,41 @@ impl FakeKobold {
             ),
             delay,
             vision,
+            parallel,
             inner: Arc::default(),
         };
         let app = Router::new()
             .route(
                 "/api/extra/version",
                 get(|State(f): State<FakeKobold>| async move {
+                    let mut inner = f.inner.lock().unwrap();
+                    let vision = f.vision || inner.model().is_some_and(|m| m.vision);
+                    let admin = match &inner.admin {
+                        None => 0,
+                        Some(a) => 1 + u8::from(a.password.is_some()),
+                    };
                     Json(
-                        json!({"result": "KoboldCpp", "version": "1.99.0", "parallelrequests": 1,
-                                "vision": f.vision}),
+                        json!({"result": "KoboldCpp", "version": "1.99.0", "parallelrequests": f.parallel,
+                                "vision": vision, "admin": admin}),
                     )
                 }),
             )
             .route(
                 "/api/v1/model",
-                get(|| async { Json(json!({"result": "koboldcpp/Fake-7B"})) }),
+                get(|State(f): State<FakeKobold>| async move {
+                    let model = f.inner.lock().unwrap().model().map(|m| m.model).unwrap_or_default();
+                    Json(json!({"result": format!("koboldcpp/{model}")}))
+                }),
             )
             .route(
                 "/api/extra/true_max_context_length",
-                get(|| async { Json(json!({"value": 8192})) }),
+                get(|State(f): State<FakeKobold>| async move {
+                    let context = f.inner.lock().unwrap().model().map_or(0, |m| m.context);
+                    Json(json!({"value": context}))
+                }),
             )
+            .route("/api/admin/list_options", get(list_options))
+            .route("/api/admin/reload_config", post(reload_config))
             .route(
                 "/api/extra/tokencount",
                 post(
@@ -109,6 +227,10 @@ impl FakeKobold {
             )
             .route("/api/extra/abort", post(abort))
             .route("/api/extra/generate/stream", post(generate))
+            .layer(axum::middleware::from_fn_with_state(
+                fake.clone(),
+                while_loading,
+            ))
             .with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         fake
@@ -140,10 +262,124 @@ impl FakeKobold {
         self.inner.lock().unwrap().whole = true;
     }
 
+    fn admin(&self, change: impl FnOnce(&mut Admin)) {
+        change(self.inner.lock().unwrap().admin.as_mut().unwrap());
+    }
+
+    /// The admin calls need this password from now on.
+    pub fn set_admin_password(&self, password: &str) {
+        self.admin(|a| a.password = Some(password.into()));
+    }
+
+    /// How the next loads go, and how long each one takes.
+    pub fn set_load(&self, load: FakeLoad, takes: Duration) {
+        self.admin(|a| (a.load, a.takes) = (load, takes));
+    }
+
+    /// Somebody else loads another model.
+    pub fn load_outside(&self, file: &FakeFile) {
+        self.admin(|a| a.loaded = file.clone());
+    }
+
+    /// A load that never came back is over now.
+    pub fn come_back(&self) {
+        self.admin(|a| {
+            if let Some((at, _)) = &mut a.loading {
+                *at = Some(tokio::time::Instant::now());
+            }
+        });
+    }
+
+    /// Loads (`load <file>`) and replies (`reply <model>`, `end <model>`), in
+    /// the order they happened.
+    pub fn log(&self) -> Vec<String> {
+        self.inner.lock().unwrap().log.clone()
+    }
+
+    /// The files it was asked to load.
+    pub fn loads(&self) -> Vec<String> {
+        let log = self.log();
+        let files = log.iter().filter_map(|l| l.strip_prefix("load "));
+        files.map(str::to_string).collect()
+    }
+
+    /// Path and `Authorization` header of each request that had one.
+    pub fn authorized(&self) -> Vec<(String, String)> {
+        self.inner.lock().unwrap().authorized.clone()
+    }
+
     /// How many token counts were asked for.
     pub fn counts(&self) -> usize {
         self.inner.lock().unwrap().counts
     }
+}
+
+/// Nothing answers while a model loads: the real one is not running then.
+async fn while_loading(
+    State(f): State<FakeKobold>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    {
+        let mut inner = f.inner.lock().unwrap();
+        if let Some(h) = req.headers().get("authorization") {
+            let sent = (req.uri().path().into(), h.to_str().unwrap_or("").into());
+            inner.authorized.push(sent);
+        }
+        if inner.model().is_none() {
+            return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    }
+    next.run(req).await
+}
+
+fn may_admin(a: &Admin, headers: &axum::http::HeaderMap) -> bool {
+    let sent = headers.get("authorization").and_then(|h| h.to_str().ok());
+    let sent = sent.and_then(|h| h.strip_prefix("Bearer "));
+    a.password.is_none() || a.password.as_deref() == sent
+}
+
+/// An empty list when the password is wrong, as the real one gives.
+async fn list_options(
+    State(f): State<FakeKobold>,
+    headers: axum::http::HeaderMap,
+) -> Json<Vec<String>> {
+    let inner = f.inner.lock().unwrap();
+    let mut out = Vec::new();
+    if let Some(a) = inner.admin.as_ref().filter(|a| may_admin(a, &headers)) {
+        out.extend(a.files.iter().map(|x| x.file.clone()));
+        out.extend(["initial_model".to_string(), "unload_model".to_string()]);
+    }
+    Json(out)
+}
+
+async fn reload_config(
+    State(f): State<FakeKobold>,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<Value>,
+) -> Json<Value> {
+    let mut inner = f.inner.lock().unwrap();
+    let name = b["filename"].as_str().unwrap_or("").to_string();
+    let Some(a) = inner.admin.as_mut().filter(|a| may_admin(a, &headers)) else {
+        return Json(json!({"success": false}));
+    };
+    let wanted = match name.as_str() {
+        "initial_model" => Some(a.started.clone()),
+        _ => a.files.iter().find(|x| x.file == name).cloned(),
+    };
+    let Some(wanted) = wanted.filter(|_| a.load != FakeLoad::Refused) else {
+        return Json(json!({"success": false}));
+    };
+    let at = tokio::time::Instant::now() + a.takes;
+    a.loading = match a.load {
+        FakeLoad::Fails => Some((Some(at), a.started.clone())),
+        FakeLoad::Hangs => Some((None, wanted)),
+        FakeLoad::Ignored => None,
+        _ => Some((Some(at), wanted)),
+    };
+    inner.log.push(format!("load {name}"));
+    Json(json!({"success": true}))
 }
 
 async fn abort(State(f): State<FakeKobold>, Json(b): Json<Value>) -> Json<Value> {
@@ -160,8 +396,10 @@ async fn generate(
     let limit = b["max_length"].as_u64().map_or(usize::MAX, |n| n as usize);
     // An abort stops the streams already running under the key, not a
     // later request that reuses it (a job put back in the queue).
-    let (tokens, seen, stale, whole) = {
+    let (tokens, seen, stale, whole, model) = {
         let mut inner = f.inner.lock().unwrap();
+        let model = inner.model().map(|m| m.model).unwrap_or_default();
+        inner.log.push(format!("reply {model}"));
         let stale = (inner.stale > 0).then(|| inner.previous.clone());
         inner.stale = inner.stale.saturating_sub(1);
         let n = inner.requests.len().min(f.replies.len().saturating_sub(1));
@@ -171,6 +409,7 @@ async fn generate(
             inner.aborted.len(),
             stale,
             inner.whole,
+            model,
         )
     };
     // Like a real model, reaching the limit counts as cut off.
@@ -195,23 +434,26 @@ async fn generate(
             all
         }
     };
-    let state = (f, key, sent, 0usize);
-    let events = stream::unfold(state, move |(f, key, sent, i)| async move {
+    let state = (f, key, sent, 0usize, model);
+    let events = stream::unfold(state, move |(f, key, sent, i, model)| async move {
         loop {
-            if f.inner.lock().unwrap().aborted[seen..].contains(&key) {
-                return None;
+            {
+                let mut inner = f.inner.lock().unwrap();
+                let over =
+                    i >= sent.len() && written.is_none_or(|at| tokio::time::Instant::now() >= at);
+                if over || inner.aborted[seen..].contains(&key) {
+                    inner.log.push(format!("end {model}"));
+                    return None;
+                }
             }
             if i < sent.len() {
                 break;
-            }
-            if written.is_none_or(|at| tokio::time::Instant::now() >= at) {
-                return None;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         tokio::time::sleep(f.delay).await;
         let ev = Event::default().event("message").data(sent[i].to_string());
-        Some((Ok(ev), (f, key, sent, i + 1)))
+        Some((Ok(ev), (f, key, sent, i + 1, model)))
     });
     Sse::new(events)
 }

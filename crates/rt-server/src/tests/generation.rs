@@ -2487,6 +2487,7 @@ mod summary_catch_up;
 mod summary_changed;
 mod summary_job;
 mod swipes;
+mod switch_models;
 mod text;
 mod thinking;
 mod tools;
