@@ -1123,6 +1123,32 @@ fn the_first_update_fills_in_who_is_in_the_chat() {
 }
 
 #[test]
+fn a_name_taken_out_while_the_first_message_is_read_again_stays_out() {
+    with(|w| {
+        let t = w.on("outfit");
+        w.update(wears(json!("a red dress")));
+        let job = w.queue(w.plan(None, true).unwrap());
+        w.edit(t, json!({"3": {"You": null}}))?;
+        w.end(&job, &json!({}));
+        assert_eq!(w.values(t), json!({"3": {"Mira": {"1": "a red dress"}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_set_that_was_emptied_stays_empty() {
+    with(|w| {
+        let t = w.on("outfit");
+        w.update(wears(json!("a red dress")));
+        w.edit(t, json!({"3": null}))?;
+        w.say("Nobody is here.");
+        w.update(json!({}));
+        assert_eq!(w.values(t), json!({}));
+        Ok(())
+    });
+}
+
+#[test]
 fn an_edit_during_the_first_update_wins_and_the_names_are_still_filled_in() {
     with(|w| {
         let t = w.on("outfit");

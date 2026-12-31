@@ -17,6 +17,9 @@ pub const MAX_FIELDS: usize = 20;
 /// Most fields kept for each character.
 pub const MAX_CHARACTER_FIELDS: usize = 10;
 pub const MAX_CHARACTERS: usize = 30;
+/// Most names filled in at the start. The rest is room for whoever the story
+/// brings in.
+pub const MAX_CAST: usize = 20;
 pub const MAX_ITEMS: usize = 60;
 /// Most characters in one item of a list.
 pub const MAX_ITEM: usize = 300;
@@ -1000,13 +1003,15 @@ mod tests {
             with_cast(&made("scene"), &Values::new(), &cast),
             Values::new()
         );
-        // A long name cannot be stored, and a crowd has to fit.
-        let mut crowd: Vec<String> = (0..40).map(|n| format!("N{n}")).collect();
-        crowd.insert(0, "x".repeat(MAX_NAME + 1));
-        let start = with_cast(&stats, &Values::new(), &crowd);
-        let who = start["5"].as_object().unwrap();
-        assert_eq!(who.len(), MAX_CHARACTERS);
-        assert!(who.contains_key("N0"));
+        // A long name cannot be stored.
+        let long = ["x".repeat(MAX_NAME + 1), "Mira".into()];
+        let start = with_cast(&stats, &Values::new(), &long);
+        assert_eq!(Value::from(start), json!({"5": {"Mira": {}}}));
+        // A crowd would leave no room for anybody the model adds.
+        let crowd = |n: usize| (0..n).map(|n| format!("N{n}")).collect::<Vec<_>>();
+        let start = |n| with_cast(&stats, &Values::new(), &crowd(n));
+        assert_eq!(start(MAX_CAST)["5"].as_object().unwrap().len(), MAX_CAST);
+        assert_eq!(start(MAX_CAST + 1), Values::new());
     }
 
     #[test]
@@ -1028,6 +1033,15 @@ mod tests {
                 r#"{"Notes": {"Characters": {"Mira": {"Health": 70}}, "Sam": {"Health": 9}}}"#,
                 json!({"5": {"Mira": {"1": 70}, "Sam": {"1": 9}}}),
             ),
+            // The same one in both places.
+            (
+                r#"{"Notes": {"Characters": {"Mira": {"Health": 70}}, "Mira": {"Mood": "angry"}}}"#,
+                json!({"5": {"Mira": {"1": 70, "3": "angry"}, "Sam": {}}}),
+            ),
+            (
+                r#"{"Notes": {"Characters": null, "Mira": {"Health": 70}}}"#,
+                json!({"5": {"Mira": {"1": 70}, "Sam": {}}}),
+            ),
             // Without the name of the only tracker.
             (
                 r#"{"Mira": {"Mood": "calm"}}"#,
@@ -1040,6 +1054,8 @@ mod tests {
             r#"{"Notes": {"Bo": {"Colour": "red"}}}"#,
             r#"{"Notes": {"Bo": null}}"#,
             r#"{"Notes": {"Health": 5}}"#,
+            // The field with its name not quite right.
+            r#"{"Notes": {"character": {"Health": 5}}}"#,
             // Nobody knows whether this is a character.
             r#"{"Other": {"Mood": "calm"}}"#,
         ] {
