@@ -507,13 +507,17 @@ pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, St
     sized(join(base, mine, theirs))
 }
 
+/// The value of a key, which can be a character's name in another case.
+fn entry<'a>(values: &'a Values, key: &str) -> Option<&'a Value> {
+    let other = || values.iter().find(|(k, _)| same(k, key)).map(|(_, v)| v);
+    values.get(key).or_else(other)
+}
+
 fn join(base: &Values, mine: &Values, theirs: &Values) -> Values {
     let mut out = Values::new();
-    let keys = mine
-        .keys()
-        .chain(theirs.keys().filter(|k| !mine.contains_key(*k)));
+    let keys = mine.keys().chain(theirs.keys().filter(|k| !has(mine, k)));
     for key in keys {
-        let (b, m, t) = (base.get(key), mine.get(key), theirs.get(key));
+        let (b, m, t) = (entry(base, key), entry(mine, key), entry(theirs, key));
         let value = match (m, t) {
             _ if m == b => t.cloned(),
             _ if t == b => m.cloned(),
