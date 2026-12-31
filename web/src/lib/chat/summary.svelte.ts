@@ -295,15 +295,18 @@ export class SummaryState {
     }
   }
 
-  async clear(): Promise<void> {
+  /** Resolves what the clear stored, which a newer summary may already have replaced here, or null when there was none. */
+  async clear(): Promise<StoredSummary | null> {
     const s = this.summary;
-    if (!s) return;
+    if (!s) return null;
     this.error = null;
     try {
-      this.take(await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/clear`, { op_id: newOpId(), base_rev: s.rev }));
+      const cleared = await http.post<StoredSummary>(`/api/chats/${this.chat.id}/summary/clear`, { op_id: newOpId(), base_rev: s.rev });
+      this.take(cleared);
       await this.loadVersions();
+      return cleared;
     } catch (e) {
-      this.fail(e);
+      return this.fail(e);
     }
   }
 
