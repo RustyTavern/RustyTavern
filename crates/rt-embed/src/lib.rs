@@ -7,6 +7,7 @@
 
 pub mod bert;
 pub mod download;
+pub mod split;
 pub mod wordpiece;
 
 pub use bert::{BGE_SMALL, Builtin, ModelSpec};
@@ -28,6 +29,16 @@ pub type Result<T> = std::result::Result<T, EmbedError>;
 /// Cosine similarity of two normalized vectors.
 pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// The cosine similarity of `query` and a vector as [`to_bytes`] stored it.
+pub fn cosine_stored(query: &[f32], stored: &[u8]) -> f32 {
+    let stored = stored.as_chunks::<4>().0;
+    query
+        .iter()
+        .zip(stored)
+        .map(|(x, y)| x * f32::from_le_bytes(*y))
+        .sum()
 }
 
 /// Scales `v` to length 1 (a zero vector stays zero).
@@ -62,6 +73,7 @@ mod tests {
         assert_eq!(v, [0.6, 0.8]);
         assert!((cosine(&v, &v) - 1.0).abs() < 1e-6);
         assert_eq!(from_bytes(&to_bytes(&v)), v);
+        assert_eq!(cosine_stored(&v, &to_bytes(&v)), cosine(&v, &v));
         let mut zero = vec![0.0; 3];
         normalize(&mut zero);
         assert_eq!(zero, [0.0; 3]);

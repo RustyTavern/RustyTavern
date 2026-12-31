@@ -5,6 +5,7 @@
 //! cached in SQLite by model and text.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -16,6 +17,10 @@ pub trait Model: Send + Sync {
     /// Names the model in the cache, so vectors from two models never mix.
     fn id(&self) -> &str;
     fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String>;
+    /// Byte ranges of `text` short enough for the model to read whole.
+    fn split(&self, text: &str) -> Vec<Range<usize>> {
+        rt_embed::split::split(text, 90, |_| 1)
+    }
 }
 
 struct Builtin(rt_embed::Builtin, &'static str);
@@ -26,6 +31,9 @@ impl Model for Builtin {
     }
     fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
         self.0.embed(texts).map_err(|e| e.to_string())
+    }
+    fn split(&self, text: &str) -> Vec<Range<usize>> {
+        self.0.split(text)
     }
 }
 

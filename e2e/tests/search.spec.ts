@@ -85,3 +85,20 @@ test('a chat is read page by page', async () => {
   expect(after.messages.map((m: any) => m.id)).toEqual([last.messages[0].id]);
   expect(after.next).toBeNull();
 });
+
+test('meaning finds the end of a long message and shows that part', async ({ page }) => {
+  const filler = 'They walked along the river and talked about nothing much at all. '.repeat(40);
+  const ending = 'Grandmother baked blueberry pancakes for breakfast. Blueberry pancakes were her secret recipe, and everybody wanted seconds. '.repeat(4);
+  await env.api.post(`/api/chats/${chatId}/messages`, { text: `${filler}\n\n${ending}` });
+  await until('the long message to be prepared', async () => {
+    const j = await env.api.get<any>('/api/search/status');
+    return j.indexed === j.total ? j : null;
+  }, 90_000);
+  await page.goto(env.server.url);
+  await page.getByTitle('Search messages in all chats').click();
+  await page.getByRole('group', { name: 'Search by' }).getByRole('button', { name: 'Meaning' }).click();
+  const box = page.getByRole('searchbox', { name: 'Search messages' });
+  await box.fill('grandmothers baking blueberries, breakfasts of pancake recipes');
+  await box.press('Enter');
+  await expect(page.locator('.results .hit').first()).toContainText('blueberry pancakes', { ignoreCase: true });
+});
