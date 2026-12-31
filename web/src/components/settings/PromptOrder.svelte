@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- The order of the prompt's parts and their switches (PRM-18), for your
-     defaults, a connection or a preset. Made anew for each of them, so a save
+     defaults, a profile or a preset. Made anew for each of them, so a save
      on its way still goes to the one it was made for. -->
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
@@ -60,12 +60,13 @@
     return () => stops.forEach((stop) => stop());
   });
 
-  /** From the widest to the closest. */
-  const chain = $derived([
-    { settings: user, scope: 'user', from: t('settings.promptOrder.from.defaults') },
-    ...(connection ? [{ settings: conn, scope: `connection:${connection.id}`, from: t('settings.promptOrder.from.connection', { name: connection.name }) }] : []),
-    ...(active ? [{ settings: preset, scope: `preset:${active.id}`, from: t('settings.promptOrder.from.preset', { name: active.name }) }] : []),
-  ]);
+  /** From the widest to the closest. A preset is closer, unless the profile itself picks it. */
+  const chain = $derived.by(() => {
+    const ofProfile = connection ? [{ settings: conn, scope: `connection:${connection.id}`, from: t('settings.promptOrder.from.connection', { name: connection.name }) }] : [];
+    const ofPreset = active ? [{ settings: preset, scope: `preset:${active.id}`, from: t('settings.promptOrder.from.preset', { name: active.name }) }] : [];
+    const picks = active !== undefined && conn.entries['preset']?.value === active.id;
+    return [{ settings: user, scope: 'user', from: t('settings.promptOrder.from.defaults') }, ...(picks ? [...ofPreset, ...ofProfile] : [...ofProfile, ...ofPreset])];
+  });
   const closest = (from: typeof chain, key: string) => from.filter((c) => c.settings.has(key)).at(-1);
   const loaded = $derived(own.loaded && chain.every((c) => c.settings.loaded));
   const upToOwn = $derived(chain.slice(0, chain.findIndex((c) => c.settings === own) + 1));

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- "Change these for": all chats, a connection or a preset. -->
+<!-- "Change these for": all chats, a profile or a preset. -->
 <script lang="ts">
   import Select from '../ui/Select.svelte';
   import SettingRow from '../ui/SettingRow.svelte';

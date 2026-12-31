@@ -36,6 +36,7 @@
       case 'chat': return t('chat.connection.from.chat');
       case 'group': return t('chat.connection.from.group');
       case 'character': return t('chat.connection.from.character');
+      case 'connection': return t('chat.connection.from.connection');
       case 'user': return t('chat.connection.from.user');
       case 'fallback': return t('chat.connection.from.fallback');
     }

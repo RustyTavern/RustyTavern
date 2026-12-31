@@ -83,7 +83,7 @@ export const summary = {
   promptHint: 'Instructions for the model when it writes the summary. Blank uses the built-in prompt.',
   maxTokens: 'Longest summary',
   maxTokensHint: 'Blank uses {count}, and half the context is the most it can be. For a model that thinks before it answers, thinking counts toward this.',
-  connection: 'Connection for summaries',
+  connection: 'Profile for summaries',
   sameConnection: 'The one this chat replies with',
   sameConnectionAll: 'The one each chat replies with',
   autoEvery: 'Update the summary after',

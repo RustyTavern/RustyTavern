@@ -4,7 +4,7 @@
 
 import { app, errText } from '../app.svelte';
 import { ApiError, http, newOpId } from '../api/http';
-import type { AnswerToolCall, Message, ToolCallPart, ToolCallState, ToolResultPart } from '../api/types';
+import type { AnswerToolCall, Entry, Message, Tool, ToolCallPart, ToolCallState, ToolPermission, ToolResultPart } from '../api/types';
 import { t } from '../i18n/index.svelte';
 
 export interface ShownCall {
@@ -57,6 +57,14 @@ function builtIn(tool: string): (typeof BUILT_IN)[keyof typeof BUILT_IN] | undef
 export function toolName(tool: string, label: string): string {
   const own = builtIn(tool);
   return own ? t(own.name) : label || tool;
+}
+
+/** What all chats let the model do with a tool. */
+export function toolPermission(tool: Pick<Tool, 'name' | 'question'>, entries: Record<string, Entry>): ToolPermission {
+  const v = entries[`tool.${tool.name}`]?.value;
+  if (v !== 'always' && v !== 'ask') return 'off';
+  // A tool that asks you something needs no leave to ask first.
+  return tool.question ? 'always' : v;
 }
 
 export function toolAbout(tool: string, description: string): string {
