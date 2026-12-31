@@ -480,15 +480,20 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
         no_focus: args.no_focus,
         screenshot: args.screenshot,
     };
-    let mut result = rt_desktop::run(&options, &handle);
+    let result = rt_desktop::run(&options, &handle);
     #[cfg(target_os = "linux")]
-    while let Err(rt_desktop::Error::Libraries(missing)) = &result {
-        let url = rt.block_on(async { shell.running.lock().await.as_ref().map(|r| r.url.clone()) });
-        if !libraries_installed(missing, url, &options, &handle) {
-            break;
+    let result = {
+        let mut result = result;
+        while let Err(rt_desktop::Error::Libraries(missing)) = &result {
+            let url =
+                rt.block_on(async { shell.running.lock().await.as_ref().map(|r| r.url.clone()) });
+            if !libraries_installed(missing, url, &options, &handle) {
+                break;
+            }
+            result = rt_desktop::run(&options, &handle);
         }
-        result = rt_desktop::run(&options, &handle);
-    }
+        result
+    };
     let running = rt.block_on(async { shell.running.lock().await.take() });
     match (result, running) {
         (Ok(()), None) => Ok(()),
