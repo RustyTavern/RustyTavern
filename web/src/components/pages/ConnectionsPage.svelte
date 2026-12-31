@@ -267,7 +267,7 @@
               <button class="link" onclick={() => ((keyFor = c.id), (newKey = ''))}>{t('settings.connections.addKey')}</button>
             {/if}
           </div>
-          {#if sharing(c)}<div class="muted small">{t('settings.connections.sameServer', { names: sharing(c) })}</div>{/if}
+          {#if sharing(c)}<div class="muted small">{t(canSwitchStyle(c.caps) ? 'settings.connections.sameServerStyle' : 'settings.connections.sameServer', { names: sharing(c) })}</div>{/if}
         </div>
         <div class="row">
           {#if c.caps.models && c.caps.models.length > 12}

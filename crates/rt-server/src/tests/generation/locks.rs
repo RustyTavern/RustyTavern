@@ -455,3 +455,98 @@ async fn an_unreachable_lock_fails_the_reply_with_its_name_and_the_default() {
     assert_eq!(done["connection_id"], dead);
     assert_eq!((g.fake.requests().len(), beta.requests().len()), (0, 0));
 }
+
+/// The split into servers and models (#1196): what a reply is asked to use is
+/// the same before and after the upgrade, for a connection set on the chat,
+/// the character or nowhere.
+#[tokio::test]
+async fn the_api_servers_upgrade_changes_no_request() {
+    // The tables as they were before migration 0068.
+    const BEFORE: &str = "
+        CREATE TABLE connection_keys (
+            connection_id INTEGER PRIMARY KEY REFERENCES connections (id),
+            key TEXT NOT NULL, updated_at INTEGER NOT NULL) STRICT;
+        INSERT INTO connection_keys SELECT c.id, k.key, k.updated_at
+            FROM connections c JOIN api_server_keys k ON k.server_id = c.server_id;
+        ALTER TABLE connections ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+        ALTER TABLE connections ADD COLUMN base_url TEXT NOT NULL DEFAULT '';
+        UPDATE connections SET kind = s.kind, base_url = s.base_url,
+            caps = json_patch(s.facts, connections.caps)
+            FROM api_servers s WHERE s.id = connections.server_id;
+        DROP INDEX connections_server;
+        ALTER TABLE connections DROP COLUMN server_id;
+        DROP TABLE api_server_keys;
+        DROP TABLE api_servers;";
+    let (g, beta, a, b) = two(1).await;
+    let again = add_connection(&g, "op-up-again", &beta.url(), "Beta again").await;
+    let character = character_of(&g, g.chat).await;
+    let other = solo_chat(&g, "op-up-chat2", character).await;
+    set(&g, "op-up-s1", "user", "connection", json!(a)).await;
+    set(
+        &g,
+        "op-up-s2",
+        &format!("character:{character}"),
+        "connection",
+        json!(b),
+    )
+    .await;
+    set(
+        &g,
+        "op-up-s3",
+        &format!("chat:{other}"),
+        "connection",
+        json!(again),
+    )
+    .await;
+    set(
+        &g,
+        "op-up-s4",
+        &format!("connection:{b}"),
+        "max_tokens",
+        json!(111),
+    )
+    .await;
+    set(
+        &g,
+        "op-up-s5",
+        &format!("connection:{again}"),
+        "max_tokens",
+        json!(222),
+    )
+    .await;
+    let (me, chat) = (g.me, g.chat);
+    g.h.store
+        .write(Durability::Full, move |tx| {
+            // Beta has a key, which the second one shares.
+            let key = rt_store::connections::Change {
+                key: Some("k1"),
+                ..Default::default()
+            };
+            rt_store::connections::update(tx, me, b, &key)?;
+            let asked = |tx: &rt_store::rusqlite::Connection| {
+                let none = serde_json::Map::new();
+                [Some(chat), Some(other), None].map(|chat| {
+                    let (id, request) =
+                        rt_engine::request::snapshot(tx, me, chat, None, None, &none).unwrap();
+                    let key = rt_store::connections::key(tx, me, id).unwrap();
+                    let mut c = json!(rt_store::connections::get(tx, me, id).unwrap());
+                    c.as_object_mut().unwrap().remove("server_id");
+                    (id, request, key, c)
+                })
+            };
+            let before = asked(tx);
+            assert_eq!([before[0].0, before[1].0, before[2].0], [b, again, a]);
+            assert_eq!(before[1].1["settings"]["max_tokens"], 222);
+            assert_eq!(before[1].2.as_deref(), Some("k1"));
+            tx.execute_batch(BEFORE)?;
+            let split = rt_store::migrate::MIGRATIONS
+                .iter()
+                .find(|m| m.name.contains("api_servers"))
+                .unwrap();
+            tx.execute_batch(split.sql)?;
+            assert_eq!(asked(tx), before);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}

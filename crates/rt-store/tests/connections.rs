@@ -32,6 +32,16 @@ fn count(c: &Connection, table: &str) -> i64 {
         .unwrap()
 }
 
+/// The row of a connection that wrote a reply stays when it is deleted.
+fn wrote_a_reply(c: &Connection, user: i64, connection: i64) {
+    c.execute(
+        "INSERT INTO generations (user_id, connection_id, kind, status, position, request, created_at)
+         VALUES (?1, ?2, 'text', 'done', 1, '{}', 1)",
+        [user, connection],
+    )
+    .unwrap();
+}
+
 async fn with(f: impl FnOnce(&Connection, i64) + Send + 'static) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
@@ -101,46 +111,108 @@ async fn a_new_key_counts_for_every_connection_to_the_server() {
 }
 
 #[tokio::test]
-async fn another_address_moves_only_that_connection() {
+async fn another_address_counts_for_every_connection_to_the_server() {
     with(|c, me| {
+        const NEW: &str = "https://other.example/";
         let a = add(c, me, "a", Some("k1"));
         let b = add(c, me, "b", Some("k1"));
-        let new = caps("a", 2000);
-        let to = |base_url, seen| Change {
+        let d = add(c, me, "d", Some("k1"));
+        let apart = add(c, me, "a", Some("k2"));
+        let found = caps("a", 2000);
+        // The probe did not find the model of `d` there.
+        let others = [(b.clone(), caps("b", 3000))];
+        let to = |base_url, seen, others| Change {
             probe: Some(Probe {
                 kind: "openai_chat",
                 base_url,
-                caps: &new,
+                caps: &found,
                 seen,
+                others,
             }),
             ..Change::default()
         };
-        let moved = conns::update(c, me, a.id, &to("https://other.example/", None)).unwrap();
-        assert_ne!(moved.server_id, b.server_id);
-        assert_eq!(conns::key(c, me, a.id).unwrap().as_deref(), Some("k1"));
-        assert_eq!(
-            conns::get(c, me, b.id).unwrap(),
-            b,
-            "the other is untouched"
-        );
+        conns::update(c, me, a.id, &to(NEW, None, &others)).unwrap();
+        for (old, context) in [(&a, 2000), (&b, 3000), (&d, 1000)] {
+            let now = conns::get(c, me, old.id).unwrap();
+            assert_eq!(now.base_url, NEW);
+            assert_eq!(now.server_id, a.server_id);
+            assert_eq!(now.caps["model"], old.caps["model"]);
+            assert_eq!(now.caps["context_length"], context);
+            assert_eq!(now.rev, old.rev + 1);
+        }
+        assert_eq!(conns::get(c, me, apart.id).unwrap(), apart);
         // An answer from the old address does not bring it back.
-        let late = conns::update(c, me, a.id, &to(URL, Some(&a)));
+        let late = conns::update(c, me, a.id, &to(URL, Some(&a), &[]));
         assert!(matches!(late, Err(StoreError::Invalid(_))), "{late:?}");
-        // Back on purpose: it joins the server again and leaves none behind.
-        let back = conns::update(c, me, a.id, &to(URL, None)).unwrap();
-        assert_eq!(back.server_id, b.server_id);
-        assert_eq!(
-            (count(c, "api_servers"), count(c, "api_server_keys")),
-            (1, 1)
-        );
-        // With a key of its own it does not take the others along.
-        let own = Change {
-            key: Some("k9"),
-            ..to("https://other.example/", None)
+        // A model picked for another one meanwhile stays.
+        let other = caps("b2", 4000);
+        let probe = Some(Probe {
+            kind: "openai_chat",
+            base_url: NEW,
+            caps: &other,
+            seen: None,
+            others: &[],
+        });
+        conns::update(
+            c,
+            me,
+            b.id,
+            &Change {
+                probe,
+                ..Change::default()
+            },
+        )
+        .unwrap();
+        conns::update(c, me, a.id, &to(URL, None, &others)).unwrap();
+        let b = conns::get(c, me, b.id).unwrap();
+        assert_eq!((&b.caps["model"], b.base_url.as_str()), (&json!("b2"), URL));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn servers_that_become_the_same_are_joined() {
+    with(|c, me| {
+        let a = add(c, me, "a", Some("k1"));
+        let b = add(c, me, "b", None);
+        let gone = add(c, me, "d", None);
+        trash::delete(c, me, Kind::Connection, gone.id, gone.rev).unwrap();
+        let key = |key| Change {
+            key: Some(key),
+            ..Change::default()
         };
-        conns::update(c, me, a.id, &own).unwrap();
-        assert_eq!(conns::key(c, me, a.id).unwrap().as_deref(), Some("k9"));
-        assert_eq!(conns::key(c, me, b.id).unwrap().as_deref(), Some("k1"));
+        conns::update(c, me, b.id, &key("k1")).unwrap();
+        assert_eq!(count(c, "api_servers"), 1);
+        conns::update(c, me, a.id, &key("k2")).unwrap();
+        trash::restore(c, me, Kind::Connection, gone.id).unwrap();
+        for id in [b.id, gone.id] {
+            assert_eq!(conns::key(c, me, id).unwrap().as_deref(), Some("k2"));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_connection_deleted_forever_gets_no_later_key() {
+    with(|c, me| {
+        let a = add(c, me, "a", Some("k1"));
+        wrote_a_reply(c, me, a.id);
+        trash::delete(c, me, Kind::Connection, a.id, a.rev).unwrap();
+        assert!(!trash::purge(c, me, Kind::Connection, a.id).unwrap());
+        let b = add(c, me, "b", None);
+        let key = Some("k2");
+        conns::update(
+            c,
+            me,
+            b.id,
+            &Change {
+                key,
+                ..Change::default()
+            },
+        )
+        .unwrap();
+        trash::restore(c, me, Kind::Connection, a.id).unwrap();
+        assert_eq!(conns::key(c, me, a.id).unwrap(), None);
     })
     .await;
 }
@@ -156,6 +228,7 @@ async fn a_check_keeps_the_model_apart_from_the_server() {
                 base_url: URL,
                 caps,
                 seen: Some(&a),
+                others: &[],
             });
             conns::update(
                 c,
@@ -193,13 +266,7 @@ async fn deleting_one_forever_keeps_the_key_of_the_others() {
     with(|c, me| {
         let a = add(c, me, "a", Some("k1"));
         let b = add(c, me, "b", Some("k1"));
-        // One wrote a reply, so its row has to stay.
-        c.execute(
-            "INSERT INTO generations (user_id, connection_id, kind, status, position, request, created_at)
-             VALUES (?1, ?2, 'text', 'done', 1, '{}', 1)",
-            [me, a.id],
-        )
-        .unwrap();
+        wrote_a_reply(c, me, a.id);
         trash::delete(c, me, Kind::Connection, a.id, a.rev).unwrap();
         assert!(!trash::purge(c, me, Kind::Connection, a.id).unwrap());
         assert_eq!(conns::key(c, me, b.id).unwrap().as_deref(), Some("k1"));
@@ -216,7 +283,10 @@ async fn deleting_one_forever_keeps_the_key_of_the_others() {
         let d = conns::get(c, me, d.id).unwrap();
         trash::delete(c, me, Kind::Connection, d.id, d.rev).unwrap();
         assert!(trash::purge(c, me, Kind::Connection, d.id).unwrap());
-        assert_eq!((count(c, "api_servers"), count(c, "api_server_keys")), (1, 0));
+        assert_eq!(
+            (count(c, "api_servers"), count(c, "api_server_keys")),
+            (1, 0)
+        );
     })
     .await;
 }

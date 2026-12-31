@@ -349,7 +349,8 @@ service?: BackendService, };
 
 export type Connection = { id: number, 
 /**
- * Connections with the same one share the address and the API key.
+ * Connections with the same one share the address, the kind and the API
+ * key.
  */
 server_id: number, name: string, kind: BackendKind, base_url: string, caps: Caps, probed_at: number, rev: number, created_at: number, updated_at: number, 
 /**
@@ -418,8 +419,8 @@ service?: BackendService, };
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, model?: string, 
 /**
- * A new API key; an empty string removes the stored one. It counts for
- * every connection with the same `server_id`.
+ * A new API key; an empty string removes the stored one. The key,
+ * `url` and `kind` count for every connection with the same `server_id`.
  */
 api_key?: string, 
 /**

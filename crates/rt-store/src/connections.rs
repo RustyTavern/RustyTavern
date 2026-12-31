@@ -142,20 +142,33 @@ struct Server<'a> {
     key: Option<&'a str>,
 }
 
-/// The user's server like `s`, added when there is none.
-fn server_for(conn: &Connection, user_id: i64, s: &Server<'_>) -> Result<i64> {
+/// The user's server like `s`, other than `but`. One that only connections
+/// in the trash use does not count: a deleted one must not get a key that is
+/// entered later. It joins when it is restored.
+fn find_server(
+    conn: &Connection,
+    user_id: i64,
+    s: &Server<'_>,
+    but: Option<i64>,
+) -> Result<Option<i64>> {
     let service = s.facts.get("service").and_then(Value::as_str);
-    let known = conn
+    Ok(conn
         .query_row(
             "SELECT s.id FROM api_servers s LEFT JOIN api_server_keys k ON k.server_id = s.id
              WHERE s.user_id = ?1 AND s.kind = ?2 AND s.base_url = ?3
-               AND json_extract(s.facts, '$.service') IS ?4 AND k.key IS ?5
+               AND json_extract(s.facts, '$.service') IS ?4 AND k.key IS ?5 AND s.id IS NOT ?6
+               AND EXISTS (SELECT 1 FROM connections c
+                           WHERE c.server_id = s.id AND c.deleted_at IS NULL)
              ORDER BY s.id LIMIT 1",
-            params![user_id, s.kind, s.base_url, service, s.key],
+            params![user_id, s.kind, s.base_url, service, s.key, but],
             |r| r.get(0),
         )
-        .optional()?;
-    if let Some(id) = known {
+        .optional()?)
+}
+
+/// The user's server like `s`, added when there is none.
+fn server_for(conn: &Connection, user_id: i64, s: &Server<'_>) -> Result<i64> {
+    if let Some(id) = find_server(conn, user_id, s, None)? {
         return Ok(id);
     }
     let now = now_secs();
@@ -169,6 +182,28 @@ fn server_for(conn: &Connection, user_id: i64, s: &Server<'_>) -> Result<i64> {
         write_key(conn, id, Some(key))?;
     }
     Ok(id)
+}
+
+/// Joins a connection's server with one that has become the same, so the
+/// next change counts for all of them. Gives the server it is on now.
+pub(crate) fn join_same(conn: &Connection, user_id: i64, id: i64) -> Result<i64> {
+    let c = get(conn, user_id, id)?;
+    let key = read_key(conn, c.server_id)?;
+    let server = Server {
+        kind: &c.kind,
+        base_url: &c.base_url,
+        facts: &c.caps,
+        key: key.as_deref(),
+    };
+    let Some(same) = find_server(conn, user_id, &server, Some(c.server_id))? else {
+        return Ok(c.server_id);
+    };
+    conn.execute(
+        "UPDATE connections SET server_id = ?2 WHERE server_id = ?1",
+        params![c.server_id, same],
+    )?;
+    drop_unused(conn, c.server_id)?;
+    Ok(same)
 }
 
 /// Saves what a probe found about the server. True when that is news.
@@ -290,6 +325,10 @@ pub struct Probe<'a> {
     /// guards the change: an answer from an old address must not bring that
     /// address back.
     pub seen: Option<&'a ConnectionView>,
+    /// For another address or kind: the other connections to the server, and
+    /// what the probe found there for the model of each. One that is not
+    /// here, because the probe failed, keeps what it had.
+    pub others: &'a [(ConnectionView, Value)],
 }
 
 #[derive(Default)]
@@ -303,9 +342,8 @@ pub struct Change<'a> {
     pub key: Option<&'a str>,
 }
 
-/// Changes a connection. A new key is for the server, so every connection to
-/// it uses it. Another address or kind is another server: only this
-/// connection moves there, because the models of the others may not be there.
+/// Changes a connection. A new key, address or kind is for the server, so
+/// it counts for every connection to it. The name and the model are its own.
 pub fn update(
     conn: &Connection,
     user_id: i64,
@@ -333,36 +371,41 @@ pub fn update(
          WHERE id = ?1",
         params![id, name, now],
     )?;
+    let server_id = current.server_id;
     let mut shared_news = false;
-    let mut moved = false;
+    let mut facts = None;
     if let Some(p) = &change.probe {
-        let (model, facts) = split(p.caps);
-        conn.execute(
-            "UPDATE connections SET caps = ?2, probed_at = ?3 WHERE id = ?1",
-            params![id, model.to_string(), now],
-        )?;
-        let mut server_id = current.server_id;
+        let (model, server) = split(p.caps);
+        save_model(conn, id, &model)?;
         if p.kind != current.kind || p.base_url != current.base_url {
-            moved = true;
-            let kept = read_key(conn, current.server_id)?;
-            let server = Server {
-                kind: p.kind,
-                base_url: p.base_url,
-                facts: &facts,
-                key: new_key.unwrap_or(kept.as_deref()),
-            };
-            server_id = server_for(conn, user_id, &server)?;
             conn.execute(
-                "UPDATE connections SET server_id = ?2 WHERE id = ?1",
-                params![id, server_id],
+                "UPDATE api_servers SET kind = ?2, base_url = ?3 WHERE id = ?1",
+                params![server_id, p.kind, p.base_url],
             )?;
-            drop_unused(conn, current.server_id)?;
+            for (seen, caps) in p.others {
+                let now = get(conn, user_id, seen.id).ok();
+                // It may have got another model or server since.
+                if now.is_some_and(|c| {
+                    c.server_id == server_id && c.caps.get("model") == seen.caps.get("model")
+                }) {
+                    save_model(conn, seen.id, &split(caps).0)?;
+                }
+            }
+            shared_news = true;
         }
-        shared_news = save_facts(conn, server_id, &facts)?;
+        shared_news |= save_facts(conn, server_id, &server)?;
+        facts = Some(server);
     }
-    if let Some(key) = new_key.filter(|_| !moved) {
-        write_key(conn, current.server_id, key)?;
+    if let Some(key) = new_key {
+        write_key(conn, server_id, key)?;
         shared_news = true;
+    }
+    let joined = join_same(conn, user_id, id)?;
+    if joined != server_id {
+        shared_news = true;
+        if let Some(facts) = &facts {
+            save_facts(conn, joined, facts)?;
+        }
     }
     let view = get(conn, user_id, id)?;
     emit(conn, user_id, &view, "changed")?;
@@ -370,6 +413,14 @@ pub fn update(
         touch_others(conn, user_id, view.server_id, id)?;
     }
     Ok(view)
+}
+
+fn save_model(conn: &Connection, id: i64, facts: &Value) -> Result<()> {
+    conn.execute(
+        "UPDATE connections SET caps = ?2, probed_at = ?3 WHERE id = ?1",
+        params![id, facts.to_string(), now_secs()],
+    )?;
+    Ok(())
 }
 
 /// The connection's API key, for calling the backend only.

@@ -268,6 +268,9 @@ pub fn restore(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<i
     if kind == Kind::Memory {
         crate::memory::topic::recheck(conn, user_id, id)?;
     }
+    if kind == Kind::Connection {
+        crate::connections::join_same(conn, user_id, id)?;
+    }
     Ok(rev)
 }
 

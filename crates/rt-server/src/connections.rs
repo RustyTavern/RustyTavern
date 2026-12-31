@@ -269,6 +269,34 @@ pub struct UpdateBody {
     pub kind: Option<Kind>,
 }
 
+/// What the other connections to a server find at its new address or kind,
+/// each with its own model. One whose model is not there is left out.
+async fn probe_others(
+    state: &AppState,
+    user: &User,
+    current: &ConnectionView,
+    new: &Probed,
+    key: Option<String>,
+) -> ApiResult<Vec<(ConnectionView, Value)>> {
+    let uid = user.id;
+    let all = state.store.read(move |c| store::list(c, uid)).await?;
+    let probes = all
+        .into_iter()
+        .filter(|c| c.server_id == current.server_id && c.id != current.id)
+        .map(|c| {
+            let key = key.clone();
+            async move {
+                let model = c.caps.get("model").and_then(Value::as_str);
+                let (kind, service) = (Some(new.caps.kind), new.caps.service);
+                let p = probe_url(state, user, &new.base_url, model, key, kind, service).await;
+                let caps = serde_json::to_value(p.ok()?.caps).ok()?;
+                Some((c, caps))
+            }
+        });
+    let found = futures_util::future::join_all(probes).await;
+    Ok(found.into_iter().flatten().collect())
+}
+
 /// `POST /api/connections/{id}/update`
 pub async fn update(
     State(state): State<AppState>,
@@ -277,6 +305,7 @@ pub async fn update(
     headers: HeaderMap,
     Json(b): Json<UpdateBody>,
 ) -> ApiResult<Json<Value>> {
+    let mut others = Vec::new();
     let probed = if b.url.is_some() || b.model.is_some() || b.api_key.is_some() || b.kind.is_some()
     {
         let uid = user.id;
@@ -303,7 +332,20 @@ pub async fn update(
             Some(_) => None,
             None => service_of(&current),
         };
-        Some(probe_url(&state, &user, &url, model.as_deref(), key, kind, service).await?)
+        let p = probe_url(
+            &state,
+            &user,
+            &url,
+            model.as_deref(),
+            key.clone(),
+            kind,
+            service,
+        )
+        .await?;
+        if p.base_url != current.base_url || kind_str(p.caps.kind) != current.kind {
+            others = probe_others(&state, &user, &current, &p, key).await?;
+        }
+        Some(p)
     } else {
         None
     };
@@ -317,6 +359,7 @@ pub async fn update(
         b.name,
         probed,
         None,
+        others,
         b.api_key,
     )
     .await
@@ -365,6 +408,7 @@ pub async fn refresh(
         None,
         Some(probed),
         Some(current),
+        Vec::new(),
         None,
     )
     .await
@@ -381,6 +425,7 @@ async fn save(
     name: Option<String>,
     probed: Option<Probed>,
     seen: Option<ConnectionView>,
+    others: Vec<(ConnectionView, Value)>,
     api_key: Option<String>,
 ) -> ApiResult<Json<Value>> {
     let probe = match probed {
@@ -407,6 +452,7 @@ async fn save(
                     base_url,
                     caps,
                     seen: seen.as_ref(),
+                    others: &others,
                 }),
                 key: api_key.as_deref(),
             };

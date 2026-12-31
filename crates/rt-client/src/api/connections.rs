@@ -79,7 +79,8 @@ pub struct Caps {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Connection {
     pub id: i64,
-    /// Connections with the same one share the address and the API key.
+    /// Connections with the same one share the address, the kind and the API
+    /// key.
     pub server_id: i64,
     pub name: String,
     pub kind: BackendKind,
@@ -215,8 +216,8 @@ pub struct UpdateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
-    /// A new API key; an empty string removes the stored one. It counts for
-    /// every connection with the same `server_id`.
+    /// A new API key; an empty string removes the stored one. The key,
+    /// `url` and `kind` count for every connection with the same `server_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub api_key: Option<String>,

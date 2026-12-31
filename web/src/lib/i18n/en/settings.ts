@@ -298,6 +298,7 @@ export const settings = {
     noKey: 'No API key',
     addKey: 'Add key',
     sameServer: 'Same server as {names}. A key set here counts for all of them.',
+    sameServerStyle: 'Same server as {names}. The key and the chat completions choice count for all of them.',
     modelFor: 'Model for {name}',
     useForReplies: 'Use for replies',
     checkAgain: 'Check again',

@@ -458,7 +458,7 @@ These go in CI as benchmarks. Following TauriTavern's method, CI counts work (al
 - Samplers shown are only the ones that backend accepts.
 - Connection profiles can be assigned per character, group or chat (character locks), and per background task.
 
-**Connections and profiles (decided 2026-12-31, #1196).** A connection is the API: address, kind and key. A profile is a connection, a model, a preset and any reply settings of its own, and is what a chat picks. The storage has this split already (`api_servers` and `connections`, section 4); the Connections page still shows one list. A key is for the server, so changing it on one entry changes it for all entries of that server. Another address or API style is another server, and only the entry it was set on moves there.
+**Connections and profiles (decided 2026-12-31, #1196).** A connection is the API: address, kind and key. A profile is a connection, a model, a preset and any reply settings of its own, and is what a chat picks. The storage has this split already (`api_servers` and `connections`, section 4); the Connections page still shows one list. The key, the address and the API style are for the server, so changing one of them on one entry changes it for all entries of that server. Two servers that become the same are joined.
 
 - When a profile and the preset it picks both set a value, the profile wins. A preset picked closer to the chat still wins over the profile.
 - A profile can turn a tool off, never on.

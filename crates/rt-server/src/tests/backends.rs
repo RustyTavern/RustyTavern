@@ -101,7 +101,7 @@ async fn api_keys_are_used_but_never_sent_back() {
 }
 
 /// Two connections on one server (#1196): each keeps its model, a key is
-/// entered once, and the style of one is not the style of the other.
+/// entered once, and so is the API style.
 #[tokio::test]
 async fn connections_to_one_server_share_its_key() {
     let h = harness(AuthMode::Local).await;
@@ -151,10 +151,10 @@ async fn connections_to_one_server_share_its_key() {
         let mut all = list.as_array().unwrap().iter();
         all.find(|c| c["id"] == *id).unwrap()
     };
-    assert_eq!(of(&two["id"])["kind"], "openai");
+    assert_eq!(of(&two["id"])["kind"], "openai_chat");
     assert_eq!(of(&two["id"])["caps"]["model"], "m-2");
     assert_eq!(
         of(&two["id"])["rev"].as_i64(),
-        two["rev"].as_i64().map(|r| r + 1)
+        two["rev"].as_i64().map(|r| r + 2)
     );
 }
