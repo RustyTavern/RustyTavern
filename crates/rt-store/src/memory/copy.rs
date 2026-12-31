@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, params};
+use rt_core::knowledge::History;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::entries::{self, Insert, MadeFrom, Memory, MemoryKind, MessageRef, NewMemory};
 use super::{Range, Told, copied_part, topic, up_to};
@@ -61,10 +62,11 @@ pub(crate) fn copy_books(
                 (m.chat_id, m.ranges.clone())
             };
             if m.kind.is_item() {
-                let Some((told, ended)) = item_in_copy(conn, &m, (from_chat, to_chat), map)? else {
+                let Some(copy) = item_in_copy(conn, &m, (from_chat, to_chat), map)? else {
                     continue;
                 };
-                (m.tells_of, m.ended) = (told, ended);
+                (m.tells_of, m.ended) = (copy.tells_of, copy.ended);
+                m.stale |= copy.lost_an_end;
             } else {
                 m.tells_of = told_in_copy(conn, &m, (from_chat, to_chat), map)?;
             }
@@ -217,17 +219,44 @@ fn fate(conn: &Connection, id: i64, map: &HashMap<i64, i64>) -> Result<Fate> {
     Ok(Fate::Elsewhere)
 }
 
+/// Whether a member of the chat only knows what they were there for (GRP-07).
+fn is_limited(conn: &Connection, chat_id: i64, character: i64) -> Result<bool> {
+    let history: Option<String> = conn
+        .prepare_cached(
+            "SELECT history FROM chat_members WHERE chat_id = ?1 AND character_id = ?2",
+        )?
+        .query_row(params![chat_id, character], |r| r.get(0))
+        .optional()?;
+    Ok(history.is_some_and(|h| History::parse(&h).unwrap_or_default() != History::All))
+}
+
+/// An item as it is in a copy of its chat.
+struct ItemCopy {
+    tells_of: Vec<Told>,
+    ended: Vec<MessageRef>,
+    /// It ended at a message that its character missed and the copy does not
+    /// have. The out of date mark is all that is left to say so.
+    lost_an_end: bool,
+}
+
 /// What an item tells of and where it ended in the copy. `None` when it stays
 /// behind: it did not happen there, had ended before, or comes from a message
 /// that is not in the copy and that its character was not there for. Without
 /// that message nothing would keep it from them, also when they know
 /// everything now and are limited later.
+///
+/// One that ended at a message its character missed goes along when they only
+/// know what they were there for now, as [`super::item::holds`] has it. The
+/// copy has no message to end it at, so it counts for them there also when
+/// they are set to know everything later. When they know everything now it
+/// stays behind: to them it is over. What replaced it does too, so the copy
+/// has neither for them, also when they are limited later.
 fn item_in_copy(
     conn: &Connection,
     m: &Memory,
     (from_chat, to_chat): (i64, i64),
     map: &HashMap<i64, i64>,
-) -> Result<Option<(Vec<Told>, Vec<MessageRef>)>> {
+) -> Result<Option<ItemCopy>> {
     let mut told = Vec::with_capacity(m.tells_of.len());
     for t in &m.tells_of {
         if t.chat_id != from_chat {
@@ -255,6 +284,7 @@ fn item_in_copy(
         }
     }
     let mut ended = Vec::with_capacity(m.ended.len());
+    let mut lost_an_end = false;
     for e in &m.ended {
         if e.chat_id != from_chat {
             ended.push(*e);
@@ -265,11 +295,27 @@ fn item_in_copy(
                 chat_id: to_chat,
                 message_id,
             }),
-            Fate::Above => return Ok(None),
+            Fate::Above => {
+                let missed = match m.character_id {
+                    Some(who) => {
+                        is_limited(conn, from_chat, who)?
+                            && crate::presence::seen_by(conn, who, &[e.message_id])?.is_empty()
+                    }
+                    None => false,
+                };
+                if !missed {
+                    return Ok(None);
+                }
+                lost_an_end = true;
+            }
             Fate::Elsewhere => {}
         }
     }
-    Ok(Some((told, ended)))
+    Ok(Some(ItemCopy {
+        tells_of: told,
+        ended,
+        lost_an_end,
+    }))
 }
 
 /// The ranges with the copies' ids, or `None` when a live message in them
