@@ -65,6 +65,8 @@ When the system webview is needed and WebKitGTK is missing, RustyTavern names th
 
 ## What Windows needs
 
+Nothing has to be installed. `vcruntime140.dll` and `vcruntime140_1.dll` in the release folder, and those two and `msvcp140.dll` in `lib`, are Microsoft's Visual C++ runtime, which Windows does not come with. `NOTICE` names their license. Keep them next to the programs: without them the programs only start when another program has installed that runtime. Up to 0.5.1 they were missing from the archive.
+
 The Servo window draws through Direct3D 11, which Windows always has: without a graphics driver, as in a virtual machine, the processor does the drawing. Two libraries next to `rustytavern-servo.exe` translate Servo's OpenGL for it, `libEGL.dll` and `libGLESv2.dll`. They are [ANGLE](https://chromium.googlesource.com/angle/angle), built from source together with Servo (the `no-wgl` feature in `crates/rt-servo-host/Cargo.toml`). On a computer with Intel graphics and a second card, the second card draws. Up to 0.5 the window needed a graphics card maker's OpenGL driver, and without one the system webview opened instead.
 
 ## Using a server on another computer
