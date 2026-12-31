@@ -596,7 +596,7 @@ fn summary_parses() {
 fn memory_books_parse() {
     use rt_store::memory::books::{FullBook, MemoryBook};
     use rt_store::memory::entries::{
-        MadeFrom, Memory, MemoryKind, MemoryVersion, MessageRef, Mode, Place, Voice,
+        End, MadeFrom, Memory, MemoryKind, MemoryVersion, MessageRef, Mode, Place, Voice,
     };
     use rt_store::memory::{Range, Source};
     let range = Range { first: 3, last: 9 };
@@ -639,9 +639,10 @@ fn memory_books_parse() {
                 chat_id: 5,
                 message_id: 9,
             }),
-            ended: vec![MessageRef {
+            ended: vec![End {
                 chat_id: 5,
                 message_id: 12,
+                read: vec![10, 11],
             }],
             source: Source::Generated,
             connection_id: Some(6),

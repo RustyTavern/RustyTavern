@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
-use super::entries::{self, Insert, MadeFrom, Memory, MemoryKind, MessageRef, NewMemory};
+use super::entries::{self, End, Insert, MadeFrom, Memory, MemoryKind, NewMemory};
 use super::{Range, Told, copied_part, summary, topic, up_to};
 use crate::error::Result;
 use crate::migrate::now_secs;
@@ -230,7 +230,7 @@ fn item_in_copy(
     m: &Memory,
     (from_chat, to_chat): (i64, i64),
     map: &HashMap<i64, i64>,
-) -> Option<(Vec<Told>, Vec<MessageRef>)> {
+) -> Option<(Vec<Told>, Vec<End>)> {
     let mut told = Vec::with_capacity(m.tells_of.len());
     for t in &m.tells_of {
         if t.chat_id != from_chat {
@@ -250,11 +250,14 @@ fn item_in_copy(
     let mut ended = Vec::with_capacity(m.ended.len());
     for e in &m.ended {
         if e.chat_id != from_chat {
-            ended.push(*e);
+            ended.push(e.clone());
         } else if let Some(&message_id) = map.get(&e.message_id) {
-            ended.push(MessageRef {
+            // Those read are above it, so they were copied with it.
+            let read = e.read.iter().filter_map(|id| map.get(id).copied());
+            ended.push(End {
                 chat_id: to_chat,
                 message_id,
+                read: read.collect(),
             });
         }
     }
