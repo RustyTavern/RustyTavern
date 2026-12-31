@@ -101,6 +101,18 @@
     });
   }
 
+  /**
+   * Text typed over the summary that was cleared stands on the clear, so
+   * saving it is no conflict. Text from before a newer one still is.
+   */
+  async function clear() {
+    await run(async () => {
+      const over = stored?.rev;
+      const cleared = await sum.clear();
+      if (cleared && shownRev === over) basedOn(cleared);
+    });
+  }
+
   const when = (secs: number) => fmt.dateTime(secs * 1000);
 </script>
 
@@ -184,7 +196,7 @@
       <div class="row">
         <!-- Saving clears the out of date mark, so it works on an unchanged text too. -->
         <button class="primary" disabled={busy || !(dirty || canConfirm) || !text.trim() || chat.head === null} onclick={() => save()}>{t('summary.save')}</button>
-        <button disabled={busy || !stored || stored.cleared} onclick={() => run(() => sum.clear())}>{t('summary.clear')}</button>
+        <button disabled={busy || !stored || stored.cleared} onclick={clear}>{t('summary.clear')}</button>
         <span class="spacer"></span>
         <button disabled={busy || working || reviewing} title={t('summary.summarizeHint')} onclick={() => run(() => sum.summarize())}>{t('summary.summarize')}</button>
       </div>

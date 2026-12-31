@@ -164,11 +164,16 @@ test('a cleared summary with none of its messages left can be written by hand (#
   await open(page, title);
   await openPanel(page);
   const box = panel(page).getByRole('textbox', { name: 'Summary text' });
+  const save = panel(page).getByRole('button', { name: 'Save', exact: true });
   await expect(box).toHaveValue('A greeting.');
+  // Refused with what to do; doing that saves the text that was typed.
+  await box.fill('Alpha to echo.');
+  await save.click();
+  await expect(panel(page).getByRole('alert')).toContainText('clear the summary, then write a new one');
   await panel(page).getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(panel(page).getByRole('button', { name: 'Clear', exact: true })).toBeDisabled();
-  await box.fill('Alpha to echo.');
-  await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(box).toHaveValue('Alpha to echo.');
+  await save.click();
   await expect(panel(page).getByTestId('summary-reach')).toHaveText(`Covers messages 1 to ${WORDS.length}`);
   await expect(panel(page).getByRole('alert')).toHaveCount(0);
   const saved = (await env.api.get<any>(`/api/chats/${id}/summary`)).summary;

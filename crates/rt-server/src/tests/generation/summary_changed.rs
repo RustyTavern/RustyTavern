@@ -278,6 +278,30 @@ async fn starting_over_by_hand_leaves_out_the_newest_messages_as_set() {
     }
 }
 
+/// The summary told of branch A, and the chat is on B.
+#[tokio::test]
+async fn starting_over_by_hand_ends_on_the_branch_the_chat_is_on() {
+    let g = setup(&["Recap."], 1).await;
+    let (_, _, chat) = send(&g.h.app, get(&format!("/api/chats/{}", g.chat), None)).await;
+    let greeting = chat["messages"][0]["id"].as_i64().unwrap();
+    let a = g.say("op-sc-say01", "Branch A.").await["id"]
+        .as_i64()
+        .unwrap();
+    hand(&g, "op-sc-hand1", 0, "Tells of A.", a).await;
+    g.say("op-sc-say02", "Further down A.").await;
+    let path = format!("/api/chats/{}/messages", g.chat);
+    let b = json!({"op_id": "op-sc-say03", "text": "Branch B.", "parent_id": greeting});
+    ok(&g, &path, b).await;
+    let end = g.say("op-sc-say04", "Further down B.").await["id"].clone();
+    delete(&g, "op-sc-del01", a).await;
+    delete(&g, "op-sc-del02", greeting).await;
+    let clear = format!("/api/chats/{}/summary/clear", g.chat);
+    ok(&g, &clear, json!({"op_id": "op-sc-clr01", "base_rev": 1})).await;
+    let (s, j) = hand(&g, "op-sc-hand2", 2, "Tells of B.", a).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!((&j["last_message_id"], &j["stale"]), (&end, &json!(false)));
+}
+
 /// With no message left there is nothing to cover.
 #[tokio::test]
 async fn an_empty_chat_cannot_start_a_summary_over() {
