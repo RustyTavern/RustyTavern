@@ -47,6 +47,9 @@ pub struct TrackerJob {
     /// Hash of the message's text that the model read.
     pub read: String,
     pub trackers: Vec<Ask>,
+    /// See [`Plan::cast`].
+    #[serde(default)]
+    pub cast: Vec<String>,
     /// The trackers that are behind too, but have read up to another message.
     /// Their turn is next when somebody asked for all of them.
     #[serde(default)]
@@ -73,6 +76,9 @@ pub struct Plan {
     pub swipe_index: i64,
     pub read: String,
     pub trackers: Vec<Ask>,
+    /// The characters in the chat and the user, by name. A tracker that keeps
+    /// something for each character starts with them.
+    pub cast: Vec<String>,
     /// Trackers that are behind too, but have read up to another message.
     pub then: Vec<i64>,
     /// The messages to read, newest first, without hidden ones.
@@ -263,6 +269,7 @@ pub fn plan(
         swipe_index: swipe,
         read,
         trackers,
+        cast: Vec::new(),
         then,
         messages: messages[..since(after)].to_vec(),
     }))

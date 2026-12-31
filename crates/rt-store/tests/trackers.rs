@@ -130,6 +130,7 @@ impl W<'_> {
             swipe_index: Some(plan.swipe_index),
             read: plan.read,
             trackers: plan.trackers,
+            cast: plan.cast,
             then: plan.then,
             again: false,
             left: 0,
@@ -1091,6 +1092,60 @@ fn many_failing_trackers_are_asked_once_each() {
             w.end(&w.queue(p), &json!("no"));
         }
         assert_eq!(n, 22);
+        Ok(())
+    });
+}
+
+fn wears(what: Value) -> Value {
+    json!({"outfit": {"Characters": {"Mira": {"Wears": what}}}})
+}
+
+#[test]
+fn the_first_update_fills_in_who_is_in_the_chat() {
+    with(|w| {
+        // Ids: 1 and 2 are the fields for each, 3 is the set.
+        let t = w.on("outfit");
+        w.update(wears(json!("a red dress")));
+        assert_eq!(
+            w.values(t),
+            json!({"3": {"Mira": {"1": "a red dress"}, "You": {}}})
+        );
+        // Who was taken out stays out.
+        w.edit(t, json!({"3": {"You": null}}))?;
+        w.say("I look at you.");
+        w.update(json!({}));
+        assert_eq!(w.values(t), json!({"3": {"Mira": {"1": "a red dress"}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_during_the_first_update_wins_and_the_names_are_still_filled_in() {
+    with(|w| {
+        let t = w.on("outfit");
+        let job = w.queue(w.plan(None, false).unwrap());
+        w.edit(t, json!({"3": {"Mira": {"1": "a blue coat"}}}))?;
+        w.end(&job, &wears(json!("a red dress")));
+        assert_eq!(
+            w.values(t),
+            json!({"3": {"Mira": {"1": "a blue coat"}, "You": {}}})
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn an_update_queued_before_names_were_filled_in_is_read_as_it_was() {
+    with(|w| {
+        let t = w.on("outfit");
+        let job = w.queue(w.plan(None, false).unwrap());
+        w.c.execute(
+            "UPDATE generations SET detail = json_remove(detail, '$.cast') WHERE id = ?1",
+            [job.id],
+        )?;
+        let done = w.end(&job, &wears(json!("a red dress")));
+        assert_eq!(done.status, "done");
+        assert_eq!(w.values(t), json!({"3": {"Mira": {"1": "a red dress"}}}));
         Ok(())
     });
 }

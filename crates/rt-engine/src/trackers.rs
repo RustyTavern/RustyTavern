@@ -246,6 +246,7 @@ fn send(
         swipe_index: Some(plan.swipe_index),
         read: plan.read,
         trackers: plan.trackers,
+        cast: plan.cast,
         then: plan.then,
         again,
         left,

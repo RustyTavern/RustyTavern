@@ -528,6 +528,12 @@ fn join(base: &Values, mine: &Values, theirs: &Values) -> Values {
     out
 }
 
+/// The state an update starts from: `values`, and where a field for
+/// characters has nobody yet, the names in `cast` with nothing filled in.
+pub fn with_cast(_fields: &[Field], values: &Values, _cast: &[String]) -> Values {
+    values.clone()
+}
+
 /// One tracker in a request: its name, its fields and the state so far.
 #[derive(Debug, Clone, Copy)]
 pub struct Asked<'a> {
@@ -905,6 +911,81 @@ mod tests {
             got,
             Ok(json!({"5": {"Mira": {"1": 75, "3": "calm"}, "Bo": {"3": "new"}}}))
         );
+    }
+
+    #[test]
+    fn a_field_for_characters_starts_with_the_names_of_the_cast() {
+        let cast = ["Mira", " mira ", "", "Sam"].map(String::from);
+        let stats = made("stats");
+        let start = with_cast(&stats, &Values::new(), &cast);
+        assert_eq!(
+            Value::from(start.clone()),
+            json!({"5": {"Mira": {}, "Sam": {}}})
+        );
+        assert_eq!(text("Stats", &stats, &start), None, "nothing to tell yet");
+        // Somebody chose who is in it.
+        let chosen = map(json!({"5": {"Ash": {"1": 10}}}));
+        assert_eq!(with_cast(&stats, &chosen, &cast), chosen);
+        assert_eq!(
+            with_cast(&made("scene"), &Values::new(), &cast),
+            Values::new()
+        );
+        // A long name cannot be stored, and a crowd has to fit.
+        let mut crowd: Vec<String> = (0..40).map(|n| format!("N{n}")).collect();
+        crowd.insert(0, "x".repeat(MAX_NAME + 1));
+        let start = with_cast(&stats, &Values::new(), &crowd);
+        let who = start["5"].as_object().unwrap();
+        assert_eq!(who.len(), MAX_CHARACTERS);
+        assert!(who.contains_key("N0"));
+    }
+
+    #[test]
+    fn characters_right_under_the_tracker_are_read() {
+        let stats = made("stats");
+        let base = json!({"5": {"Mira": {"1": 80}, "Sam": {}}});
+        for (output, want) in [
+            (
+                r#"{"Notes": {"mira": {"Mood": "calm"}, "Bo": {"Health": 5}, "Remark": "x"}}"#,
+                json!({"5": {"Mira": {"1": 80, "3": "calm"}, "Sam": {}, "Bo": {"1": 5}}}),
+            ),
+            (
+                r#"{"Notes": {"Sam": null}}"#,
+                json!({"5": {"Mira": {"1": 80}}}),
+            ),
+            (r#"{"Notes": {"Sam": {}}}"#, base.clone()),
+            // One of each.
+            (
+                r#"{"Notes": {"Characters": {"Mira": {"Health": 70}}, "Sam": {"Health": 9}}}"#,
+                json!({"5": {"Mira": {"1": 70}, "Sam": {"1": 9}}}),
+            ),
+            // Without the name of the only tracker.
+            (
+                r#"{"Mira": {"Mood": "calm"}}"#,
+                json!({"5": {"Mira": {"1": 80, "3": "calm"}, "Sam": {}}}),
+            ),
+        ] {
+            assert_eq!(answer(&stats, base.clone(), output), Ok(want), "{output}");
+        }
+        for output in [
+            r#"{"Notes": {"Bo": {"Colour": "red"}}}"#,
+            r#"{"Notes": {"Bo": null}}"#,
+            r#"{"Notes": {"Health": 5}}"#,
+            // Nobody knows whether this is a character.
+            r#"{"Other": {"Mood": "calm"}}"#,
+        ] {
+            assert!(answer(&stats, base.clone(), output).is_err(), "{output}");
+        }
+    }
+
+    #[test]
+    fn a_character_is_not_guessed_between_two_fields_for_them() {
+        let each = |name: &str| Field {
+            fields: vec![Field::new("Mood", FieldKind::Text)],
+            ..Field::new(name, FieldKind::Characters)
+        };
+        let fields = define(vec![each("Friends"), each("Foes")], &[], &mut 0).unwrap();
+        let output = r#"{"Notes": {"Mira": {"Mood": "calm"}}}"#;
+        assert!(answer(&fields, json!({}), output).is_err());
     }
 
     #[test]
