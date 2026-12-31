@@ -198,11 +198,7 @@ async fn post(
 
 /// The innermost cause, which is the part that helps ("connection refused").
 fn reason(e: &reqwest::Error) -> String {
-    let mut cause: &dyn std::error::Error = e;
-    while let Some(next) = cause.source() {
-        cause = next;
-    }
-    p::cut(&cause.to_string(), 300)
+    p::cut(&rt_http::reason(e), 300)
 }
 
 async fn read(res: reqwest::Response, id: u64) -> Result<Value, String> {

@@ -15,5 +15,17 @@ reqwest.workspace = true
 rustls.workspace = true
 webpki-root-certs = "1"
 
+[target.'cfg(all(unix, not(target_os = "android"), not(target_vendor = "apple")))'.dependencies]
+rustls.workspace = true
+# The version reqwest uses, so both read the same list.
+rustls-platform-verifier = "0.7"
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace = true
+
 [lints]
 workspace = true

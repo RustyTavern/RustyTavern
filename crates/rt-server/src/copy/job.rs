@@ -336,13 +336,7 @@ fn unreachable(server: &Guarded, reason: impl Into<String>) -> ApiError {
 
 /// Why a request failed, without the address: the message names it.
 fn why(e: reqwest::Error) -> String {
-    use std::error::Error;
-    let e = e.without_url();
-    let mut last: &dyn Error = &e;
-    while let Some(next) = last.source() {
-        last = next;
-    }
-    last.to_string()
+    rt_http::reason(&e.without_url())
 }
 
 async fn post(server: &Guarded, path: &str, code: &str) -> ApiResult<reqwest::Response> {
