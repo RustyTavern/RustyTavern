@@ -93,8 +93,8 @@ pub(crate) fn check_webview(program: &Path) -> Result<(), String> {
     Err(match missing_library(&said) {
         Some(library) => format!(
             "it needs {library}, which is not installed. Install WebKitGTK 4.1 with your package \
-             manager (libwebkit2gtk-4.1-0 on Debian and Ubuntu, webkit2gtk4.1 on Fedora, \
-             webkit2gtk-4.1 on Arch Linux, libwebkit2gtk41 on Void Linux)"
+             manager ({})",
+            crate::libraries::webkit_packages()
         ),
         None => format!("{} does not run here: {}", program.display(), said.trim()),
     })

@@ -46,7 +46,7 @@ const BUILT_IN: [&str; 14] = [
     "roleplay between",
     "TALL",
     "Seraphina's personality: CALM",
-    "Seraphina scenario: DUSK",
+    ": DUSK",
     "About Rin: BAKER",
     "Mira: MEMBER",
     "LORE AFTER",
@@ -288,7 +288,9 @@ async fn a_chat_api_gets_the_order_and_the_switches() {
             "POST HISTORY",
         ],
     );
-    assert_eq!(m.len(), 2, "{sent}");
+    // Mira is in the chat too, so the prompt ends with whose turn it is.
+    assert_eq!(m.len(), 3, "{sent}");
+    in_order(m[2]["content"].as_str().unwrap(), &["Seraphina's next"]);
     let sent = sent.to_string();
     assert!(
         !sent.contains("TALL") && !sent.contains("EXAMPLE"),

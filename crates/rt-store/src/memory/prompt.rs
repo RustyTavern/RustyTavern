@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
-use super::entries::{COLUMNS, Memory, MemoryKind, row};
-use super::{Range, item, up};
+use super::entries::{COLUMNS, Memory, row};
+use super::{Range, item, told_ids, up};
 use crate::error::Result;
 
 /// A memory that applies to a prompt.
@@ -18,9 +18,11 @@ pub struct ForPrompt {
     pub book_priority: i64,
     /// The messages of this prompt's branch that it covers.
     pub covered: Vec<i64>,
-    /// The messages of this prompt's branch that its text tells of: those it
-    /// covers, or for a topic those the memories it was written from did, or
-    /// for an item those it was learned from.
+    /// The messages of this chat that its text tells of: those it covers and
+    /// those deleted before it was saved. For a topic, those that the
+    /// memories it was written from tell of; for an item, those it was
+    /// learned from. They can be off the branch: deleted from the end of the
+    /// chat (#1063), or on another one (#1060).
     pub tells_of: Vec<i64>,
     /// What to use when this one is not: the memories it was made from that
     /// combining turned off and that apply themselves.
@@ -58,7 +60,7 @@ impl Branch {
                 return instead;
             }
             f.covered = self.within(&f.memory.ranges);
-            f.tells_of.clone_from(&f.covered);
+            f.tells_of.extend(&f.covered);
         }
         f.instead = instead;
         vec![f]
@@ -71,12 +73,15 @@ impl Branch {
 /// its last covered message; on another, a combined memory gives way to
 /// those it was made from. An item counts only on a branch with the messages
 /// it was learned from, until one it ended at. One of another
-/// chat counts unless it ended there.
+/// chat counts unless it ended there. For a speaker who only knows what they
+/// were there for (`limited`), an end they missed does not count; the caller
+/// leaves out what tells of messages they missed.
 pub fn books_for_prompt(
     conn: &Connection,
     user_id: i64,
     chat_id: i64,
     speaker: Option<i64>,
+    limited: bool,
     end: Option<i64>,
 ) -> Result<Vec<ForPrompt>> {
     let mut found: Vec<ForPrompt> = conn
@@ -106,22 +111,27 @@ pub fn books_for_prompt(
         let m = &f.memory;
         !m.kind.is_item() || (m.enabled && m.character_id.is_some() && m.character_id == speaker)
     });
-    let told = |f: &ForPrompt| f.memory.kind == MemoryKind::Topic || f.memory.kind.is_item();
     let here = found
         .iter()
-        .any(|f| f.memory.chat_id == Some(chat_id) || told(f));
+        .any(|f| f.memory.chat_id == Some(chat_id) || f.memory.kind.is_item());
     let path = match end {
         Some(end) if here => up(conn, end)?,
         _ => Vec::new(),
     };
     if found.iter().any(|f| f.memory.kind.is_item()) {
         let path: HashSet<i64> = path.iter().copied().collect();
-        found.retain(|f| !f.memory.kind.is_item() || item::holds(&f.memory, chat_id, &path));
+        let mut kept = Vec::with_capacity(found.len());
+        for f in found {
+            if !f.memory.kind.is_item() || item::holds(conn, &f.memory, chat_id, &path, limited)? {
+                kept.push(f);
+            }
+        }
+        found = kept;
     }
     let branch = Branch { chat_id, path };
-    for f in found.iter_mut().filter(|f| f.memory.enabled && told(f)) {
-        let list = f.memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
-        f.tells_of = branch.within(&list.map(|t| t.range).collect::<Vec<_>>());
+    // Also the ones that are off: they can be used instead of another.
+    for f in &mut found {
+        f.tells_of = told_ids(conn, chat_id, &f.memory.tells_of)?;
     }
     let (on, off): (Vec<_>, Vec<_>) = found.into_iter().partition(|f| f.memory.enabled);
     let mut off = off.into_iter().map(|f| (f.memory.id, f)).collect();

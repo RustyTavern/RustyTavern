@@ -15,6 +15,8 @@ Pick one in Settings, Tabs and notifications, under Desktop window. The choice s
 
 If Servo fails to start, or stops within 30 seconds of starting, the window switches to the system webview and says why. The setting is kept, so the next start tries Servo again.
 
+If the window crashes later, the server keeps running. The tray icon opens the window again. Where nothing shows tray icons, RustyTavern says that the window stopped and which address to open in a browser.
+
 **Why Servo is a separate program.** Servo links its own, older SQLite, and Cargo allows only one SQLite per program, so Servo cannot be built into the server binary. Running it as its own process has two side benefits: a Servo crash never takes the server down, and Servo upgrades never have to agree with the server's dependency versions. `rustytavern` starts it, talks to it over standard input and output (`crates/rt-servo-host/src/main.rs` describes the protocol), and it quits when its standard input closes, so it never outlives the server.
 
 **Why the system webview is a separate program on Linux.** Linux refuses to start a program when a library it links is missing, and many systems do not have WebKitGTK. In its own program only the system webview needs it; the server and the Servo window start without it. It speaks the same protocol as the Servo program. `crates/rt-server/tests/linux_libraries.rs` fails when `rustytavern` links a window library again.
@@ -27,18 +29,45 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 
 | What you use | What has to be installed |
 |---|---|
-| The server: `--headless`, the command line | The `ca-certificates` package, which nearly every system has |
-| The Servo window (default) | fontconfig and EGL (Mesa or your graphics driver); on X11 also libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
+| The server: `--headless`, the command line | Nothing more. For https addresses (card sites, online models, extension downloads) the `ca-certificates` package, which nearly every system has. Without it those requests fail with a message that names it, and work once it is installed |
+| The Servo window (default) | fontconfig and EGL with a graphics driver (Mesa or the one for your graphics card); on X11 also libX11, libXcursor, libXi and libxkbcommon-x11; on Wayland libwayland and libxkbcommon. A desktop with a web browser usually has them all |
 | The system webview: `--webview=system`, or when Servo cannot start | WebKitGTK 4.1, which brings GTK 3 |
 
-| System | Servo window | System webview |
-|---|---|---|
-| Debian, Ubuntu | `libfontconfig1 libegl1 libxcursor1 libxi6 libxkbcommon-x11-0` | `libwebkit2gtk-4.1-0` |
-| Fedora | `fontconfig mesa-libEGL libXcursor libXi libxkbcommon-x11` | `webkit2gtk4.1` |
-| Arch Linux | `fontconfig mesa libxcursor libxi libxkbcommon-x11` | `webkit2gtk-4.1` |
-| Void Linux | `fontconfig libglvnd libXcursor libXi libxkbcommon-x11` | `libwebkit2gtk41` |
+| System | Servo window | and on X11 | and on Wayland | System webview |
+|---|---|---|---|---|
+| Debian, Ubuntu | `libfontconfig1 libegl1 libegl-mesa0` | `libx11-6 libx11-xcb1 libxcursor1 libxi6 libxkbcommon0 libxkbcommon-x11-0` | `libwayland-client0 libwayland-egl1 libxkbcommon0` | `libwebkit2gtk-4.1-0` |
+| Fedora | `fontconfig mesa-libEGL` | `libX11 libX11-xcb libXcursor libXi libxkbcommon libxkbcommon-x11` | `libwayland-client libwayland-egl libxkbcommon` | `webkit2gtk4.1` |
+| Arch Linux | `fontconfig mesa` | `libx11 libxcursor libxi libxkbcommon libxkbcommon-x11` | `wayland libxkbcommon` | `webkit2gtk-4.1` |
+| Void Linux | `fontconfig mesa-dri` | `libX11 libXcursor libXi libxkbcommon libxkbcommon-x11` | `wayland libxkbcommon` | `libwebkit2gtk41` |
+
+With a graphics driver that brings its own EGL, such as NVIDIA's, the Mesa package is not needed.
+
+### Installing what is missing
+
+RustyTavern looks for these libraries each time it opens the Servo window. When some are missing, one message names them all, in the terminal and on screen, with the command that installs them on your system. The server keeps running, and the message has its address. If WebKitGTK is installed, the system webview opens instead.
+
+```
+./rustytavern --install-libraries
+```
+
+This installs what is missing on Debian, Ubuntu, systems based on them, Fedora and Void Linux. When RustyTavern starts without a terminal, its message has a button that does the same.
+
+- It shows the packages and the exact command, and does nothing without a yes. The package names come only from the table above.
+- Only the package manager runs as root, through `sudo` in a terminal and `pkexec` on the desktop. Where neither is installed, or no program can ask for the password, it shows the command to run by hand.
+- The package manager first says what it would do. When it would remove, update or downgrade other packages, RustyTavern shows that plan and stops.
+- On Arch Linux it installs nothing, because a package added without a full update can break other programs. It shows the command, which includes that update.
+- On systems it does not know, and on read-only ones such as Fedora Silverblue, it lists what is missing without a command.
+- Afterwards it checks again and says whether the window can open.
+
+On screen the message needs `zenity`, `kdialog` or a desktop that shows notifications. Without them it is only in the terminal and in `<data>/logs/rustytavern.log`.
 
 When the system webview is needed and WebKitGTK is missing, RustyTavern names the missing library, keeps serving and shows the address to open in a browser. Up to 0.5.0 `rustytavern` did not start at all without WebKitGTK and GTK.
+
+## What Windows needs
+
+Nothing has to be installed. `vcruntime140.dll` and `vcruntime140_1.dll` in the release folder, and those two and `msvcp140.dll` in `lib`, are Microsoft's Visual C++ runtime, which Windows does not come with. `NOTICE` names their license. Keep them next to the programs: without them the programs only start when another program has installed that runtime. Up to 0.5.1 they were missing from the archive.
+
+The Servo window draws through Direct3D 11, which Windows always has: without a graphics driver, as in a virtual machine, the processor does the drawing. Two libraries next to `rustytavern-servo.exe` translate Servo's OpenGL for it, `libEGL.dll` and `libGLESv2.dll`. They are [ANGLE](https://chromium.googlesource.com/angle/angle), built from source together with Servo (the `no-wgl` feature in `crates/rt-servo-host/Cargo.toml`). On a computer with Intel graphics and a second card, the second card draws. Up to 0.5 the window needed a graphics card maker's OpenGL driver, and without one the system webview opened instead.
 
 ## Using a server on another computer
 
@@ -58,6 +87,22 @@ The window can show a RustyTavern server that runs somewhere else, such as a hom
 - The page that asks for the address runs on its own loopback port and needs a random token, so a server cannot read or change the choice. The most it can do is open that page.
 - The certificate must be one this computer trusts; there is no way to skip a bad one when connecting. For a private authority, install it in the operating system's certificate store. See [https.md](https.md).
 - An `http://` address is not encrypted. Use one only at home or over a VPN.
+
+## Size of the Servo window
+
+The window opens at 1280x860, or smaller when the screen has no room for that. On Windows the whole window lies off the taskbar. On macOS and on X11 room is left for the title bar and panels, and with several screens the smallest one counts, because the window can open on any of them. On Wayland the desktop says how much room there is. The rules are in `crates/rt-servo-host/src/fit.rs`.
+
+## Picking files on Linux
+
+On Linux the Servo window has its own file picker, so choosing a file works on every system, with nothing to install. It covers the app while it is open and follows the app's dark or light theme.
+
+- It starts in the last folder used, or in your home folder. Home, Downloads, mounted drives and the whole computer are on the left. Type a path at the top to go straight there; `~` is your home folder.
+- Only the file types that fit are listed. "Show all file types" lists the rest.
+- Keys: arrows, Page Up and Page Down, Home and End move; typing a name finds it; Enter opens; Alt+Up or Backspace goes up a folder; Ctrl+L goes to the path; Ctrl+H shows hidden files; Escape cancels. Where several files are allowed, Shift with the arrows, Space and Ctrl+A select more. Ctrl+Enter confirms, also when choosing a folder.
+
+Windows, macOS and the system webview use the system's own file dialog.
+
+For developers: Linux has no file dialog of its own, only ones a desktop may bring. The picker is a page in the window program (`crates/rt-servo-host/src/picker.html`), drawn by Servo in a second webview, so it needs no widget toolkit. The program reads the folders (`folder.rs`) and tells the page what to list (`picker.rs`). RustyTavern's own page, which may come from another server, cannot reach any of this: it gets the picked files and never a path or a listing. The last folder is kept in `last-folder` in the window's profile, one for each server.
 
 ## Tray icon and closing
 
@@ -84,15 +129,15 @@ cargo build -p rt-webview-host              # Linux: rustytavern-webview, the sy
 cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-dir target/servo-host
 ```
 
-The last command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. `rustytavern-webview` needs no copying: Cargo puts it next to `rustytavern`, and `RUSTYTAVERN_WEBVIEW_HOST` can point elsewhere. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build it.
+The last command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. On Windows it needs `libEGL.dll` and `libGLESv2.dll` beside it, which the build leaves in `target/servo-host/release/build`, in the `out` folder of `mozangle`; `scripts/build-part.sh servo FOLDER` collects all three. `rustytavern-webview` needs no copying: Cargo puts it next to `rustytavern`, and `RUSTYTAVERN_WEBVIEW_HOST` can point elsewhere. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build it.
 
-Pull requests do not compile this program, so test a change to it by hand. On Linux without a display (needs `xvfb` and `libxkbcommon-x11-0`), this also opens the window, quits it and checks that the sign-in survives:
+A pull request that changes this program, or a file it includes from `rt-desktop`, compiles it and its tests on Linux and Windows (`.github/workflows/servo.yml`). That check links and starts nothing and leaves macOS out, so still run the tests by hand. On Linux without a display (needs `xvfb` and `libxkbcommon-x11-0`), this also opens the window, quits it and checks that the sign-in survives:
 
 ```
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
 
-It also closes the window on Wayland, in a `sway` without a screen, and picks a file with a real click, so it needs `sway` and `xdotool` installed.
+It also closes the window on Wayland, in a `sway` without a screen, and picks files on X11 and on Wayland, so it needs `sway`, `wtype` and `xdotool` installed. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
 
 The window of the system webview on Linux has the same kind of test:
 
@@ -110,7 +155,8 @@ Nothing has to be installed. `vcruntime140.dll` and `vcruntime140_1.dll` in the 
 
 ## Known limits
 
-- `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker.
+- `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker, except on Linux ([above](#picking-files-on-linux)).
 - A file picked in the Servo window is read into memory before it is sent (`crates/rt-servo-host/src/upload.js`), because Servo 0.9 crashes when it sends one from disk. When Servo is updated, run `tests/upload.rs` without that script and delete it if the test passes.
+- Shared workers are off in the Servo window, because Servo 0.9 never ends one and then hangs and crashes when it stops. The page opens its own event stream instead. When Servo is updated, run `tests/exit.rs` with them on and remove the setting in `src/main.rs` if the test passes.
 - Files dropped on the Servo window are read by the window program and handed to the page (`crates/rt-servo-host/src/drop.rs`), up to 256 MB per drop. Only Windows says where they were dropped. On macOS and Linux they go to the focused pane, or to the middle of the window. The "Drop images" hint does not show while dragging. On Linux this needs an X11 session: the window library (winit 0.30) has no file drops on Wayland.
 - Only Windows has been run so far. The release workflow builds macOS and Linux; they need a manual check before each release.

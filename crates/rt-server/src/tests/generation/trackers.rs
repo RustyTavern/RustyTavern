@@ -392,12 +392,75 @@ async fn a_member_who_was_not_there_does_not_get_the_state() {
         assert_eq!(s, StatusCode::OK, "{j}");
     }
     g.say("op-tr-k-say", "Welcome aboard.").await;
-    for (who, knows) in [(sera, true), (json!(ann), false)] {
-        let body = json!({"kind": "new", "target": who});
-        let (s, p) = g.send_to(&format!("/api/chats/{chat}/prompt"), body).await;
-        assert_eq!(s, StatusCode::OK, "{p}");
-        assert_eq!(p.to_string().contains("Health: 60"), knows, "{p}");
+    let check = async || {
+        for (who, knows) in [(&sera, true), (&json!(ann), false)] {
+            let body = json!({"kind": "new", "target": who});
+            let (s, p) = g.send_to(&format!("/api/chats/{chat}/prompt"), body).await;
+            assert_eq!(s, StatusCode::OK, "{p}");
+            assert_eq!(p.to_string().contains("Health: 60"), knows, "{p}");
+        }
+    };
+    check().await;
+    // Nor once the messages it tells of are hidden (#851).
+    for m in chat_view(&g, chat).await["messages"].as_array().unwrap() {
+        if m["parts"][0]["content"] == "Welcome aboard." {
+            continue;
+        }
+        let id = m["id"].as_i64().unwrap();
+        let body = json!({"op_id": format!("op-tr-k-hide{id}"), "base_rev": m["rev"],
+                          "hidden": true});
+        let (s, j) = g.send_to(&format!("/api/messages/{id}/edit"), body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
     }
+    check().await;
+}
+
+/// The state is of a message Ann was there for, but it also tells of earlier
+/// ones that she missed and that are deleted by now (#1029).
+#[tokio::test]
+async fn a_state_of_deleted_messages_still_stays_from_who_missed_them() {
+    let g = script(&[&[HURT]], 1).await;
+    let chat = g.chat;
+    let view = chat_view(&g, chat).await;
+    let sera = view["members"][0]["character_id"].clone();
+    let missed = view["messages"].as_array().unwrap().iter();
+    let missed: Vec<Value> = missed
+        .map(|m| json!({"id": m["id"], "base_rev": m["rev"]}))
+        .collect();
+    let ann = json!(named_character(&g.h.store, g.me, "Ann", "A sailor.").await);
+    for (path, op, history) in [
+        ("", "op-tr-d-mem1", None),
+        ("/update", "op-tr-d-mem2", Some("present")),
+    ] {
+        let mut body = json!({"character_id": ann, "op_id": op});
+        if let Some(history) = history {
+            body["history"] = json!(history);
+        }
+        body["base_rev"] = chat_view(&g, chat).await["rev"].clone();
+        let (s, j) = g
+            .send_to(&format!("/api/chats/{chat}/members{path}"), body)
+            .await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+    }
+    g.say("op-tr-d-say", "Welcome aboard.").await;
+    g.track("op-tr-d").await;
+    let (_, job) = g.run_trackers("op-tr-d-run").await;
+    g.finished(job["id"].as_i64().unwrap()).await;
+    let check = async || {
+        for (who, knows) in [(&sera, true), (&ann, false)] {
+            let body = json!({"kind": "new", "target": who});
+            let (s, p) = g.send_to(&format!("/api/chats/{chat}/prompt"), body).await;
+            assert_eq!(s, StatusCode::OK, "{p}");
+            assert_eq!(p.to_string().contains("Health: 60"), knows, "{p}");
+        }
+    };
+    check().await;
+    let body = json!({"op_id": "op-tr-d-del", "items": missed});
+    let (s, j) = g
+        .send_to(&format!("/api/chats/{chat}/messages/delete"), body)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    check().await;
 }
 
 #[tokio::test]

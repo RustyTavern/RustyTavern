@@ -40,6 +40,7 @@ import { SettingRequests } from '../settings/heard';
 import { KeyTurns } from '../settings/keyTurns';
 import { SummaryState } from './summary.svelte';
 import { MemoryDrafts } from '../memory/drafts.svelte';
+import { Trackers } from './trackers.svelte';
 import { isReply, queue, type ReplyJob } from './generation.svelte';
 import { t } from '../i18n/index.svelte';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
@@ -58,6 +59,8 @@ export interface PendingMessage {
   images?: string[];
   /** Who it is written as; the user when absent. */
   send_as?: string;
+  /** The group members who hear it; everybody when absent or empty. */
+  heard_by?: number[];
   /** A try failed, so it waits until the server can be reached. */
   waiting?: boolean;
   /** Why the server refused it. */
@@ -117,6 +120,8 @@ export class ChatState {
   readonly summary = new SummaryState(this);
   /** The memories being written for this chat or waiting for review, and the panel (MEM-02). */
   readonly memories = new MemoryDrafts(this);
+  /** This chat's trackers and their panel (MEM-09). */
+  readonly trackers = new Trackers(this);
   /** Grammar fixes that wait for the user to accept or reject them (#988). */
   readonly fixes = new GrammarFixes(this);
   /** Asks for a reply the way the open chat does, with its instruction bar. Null while no view shows this chat. */
@@ -533,9 +538,10 @@ export class ChatState {
    * Writes a message as one of the members (GRP-02), the narrator or a
    * system note. No reply is asked for.
    */
-  sendAs(who: number | 'narrator' | 'system', text: string, images: string[] = []): Promise<void> {
+  sendAs(who: number | 'narrator' | 'system', text: string, images: string[] = [], heard_by: number[] = []): Promise<void> {
     const body: SendMessage = typeof who === 'number' ? { op_id: newOpId(), text, send_as: 'character', character_id: who } : { op_id: newOpId(), text, send_as: who };
     if (images.length) body.images = images;
+    if (heard_by.length) body.heard_by = heard_by;
     return outbox
       .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message', chat_title: this.title })
       .then((c) => this.applyChanged(c));
@@ -549,10 +555,11 @@ export class ChatState {
    * it and everything typed after it is stored. Resolves true once stored,
    * false when it was refused or removed.
    */
-  send(text: string, images: string[] = [], reply = false): Promise<boolean> {
+  send(text: string, images: string[] = [], reply = false, heard_by: number[] = []): Promise<boolean> {
     const op_id = newOpId();
     const body: SendMessage = images.length ? { op_id, text, images } : { op_id, text };
-    this.pending.push({ op_id, text, images });
+    if (heard_by.length) body.heard_by = heard_by;
+    this.pending.push({ op_id, text, images, heard_by });
     return outbox
       .send<Changed>(this.lane, { path: `/api/chats/${this.id}/messages`, body: { ...body }, label: 'Send message', reply, chat_title: this.title })
       .then((c) => {
@@ -646,6 +653,24 @@ export class ChatState {
         path: `/api/messages/${m.id}/edit`,
         body: { ...body },
         label: hidden ? 'Hide message' : 'Show message',
+      });
+      this.applyChanged(c);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'conflict' && e.current) this.replaceMessage(e.current as Message);
+      this.error = e instanceof Error ? e.message : String(e);
+      return false;
+    }
+  }
+
+  /** Changes who hears a message of a group; an empty list is everybody. */
+  async setHeardBy(m: Message, heard_by: number[]): Promise<boolean> {
+    const body: EditMessage = { op_id: newOpId(), base_rev: m.rev, heard_by };
+    try {
+      const c = await outbox.send<Changed>(this.lane, {
+        path: `/api/messages/${m.id}/edit`,
+        body: { ...body },
+        label: 'Change who hears a message',
       });
       this.applyChanged(c);
       return true;

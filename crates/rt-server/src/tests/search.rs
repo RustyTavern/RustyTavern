@@ -204,6 +204,157 @@ async fn search_by_meaning_once_indexed() {
     assert_eq!(r[0]["score"], 1.0);
 }
 
+/// A server that searches by meaning with `model`, and a chat to write in.
+async fn by_meaning(model: impl crate::embed::Model + 'static) -> (Harness, i64) {
+    let h = harness_with(AuthMode::Local, move |s| {
+        s.embedder = std::sync::Arc::new(crate::embed::Embedder::with(std::sync::Arc::new(model)));
+    })
+    .await;
+    let me = local_user_id(&h.store).await;
+    let character = add_character(&h.store, me).await;
+    let (_, _, j) = send(
+        &h.app,
+        post_local(
+            "/api/chats",
+            json!({"op_id": "op-chat-long", "character_id": character}),
+        ),
+    )
+    .await;
+    let (s, _, _) = send(
+        &h.app,
+        post_local(
+            "/api/settings",
+            json!({"op_id": "op-set-long", "changes": [{"scope": "user", "key": "search.meaning", "value": true, "base_rev": 0}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    (h, j["chat_id"].as_i64().unwrap())
+}
+
+async fn write(h: &Harness, chat: i64, op: &str, text: &str) -> Value {
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/chats/{chat}/messages"),
+            json!({"op_id": op, "text": text}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    j["message"].clone()
+}
+
+async fn indexed(h: &Harness) -> (i64, i64) {
+    let (_, _, st) = send(&h.app, get("/api/search/status", None)).await;
+    (
+        st["indexed"].as_i64().unwrap(),
+        st["total"].as_i64().unwrap(),
+    )
+}
+
+/// #994: the model reads only so much of a text, and the rest of a long
+/// message could not be found.
+#[tokio::test]
+async fn meaning_finds_any_part_of_a_long_message() {
+    let (h, chat) = by_meaning(Topics).await;
+    let filler = "They walked along the road and talked. ".repeat(100);
+    let text = format!("The ship had left. {filler}Then a wyrm landed. {filler}A dragon at last.");
+    let long = write(&h, chat, "op-say-long1", &text).await;
+    write(&h, chat, "op-say-long2", "Nothing else happened.").await;
+
+    // A round ends inside the long message: it does not count yet, and the
+    // next round goes on from there.
+    assert_eq!(crate::search::index_once(&h.state, 1).await, 16);
+    assert_eq!(indexed(&h).await, (1, 3));
+    let rest = crate::search::index_once(&h.state, 100).await;
+    assert!((1..16).contains(&rest), "only what was left: {rest}");
+    assert_eq!(indexed(&h).await, (3, 3));
+    assert_eq!(crate::search::index_once(&h.state, 100).await, 0);
+
+    // Two of its pieces match, and it is listed once.
+    for q in ["dragons", "sea"] {
+        let j = search(&h, &format!("q={q}&mode=meaning")).await;
+        let r = j["results"].as_array().unwrap();
+        assert_eq!(r.len(), 1, "{j}");
+        assert_eq!(r[0]["message_id"], long["id"]);
+        assert_eq!(r[0]["score"], 1.0);
+    }
+    let j = search(&h, "q=ship&mode=meaning").await;
+    let found = j["results"][0]["snippet"].as_str().unwrap();
+    assert!(found.starts_with("The ship had left."), "{found}");
+    let j = search(&h, "q=dragon&mode=meaning").await;
+    let found = j["results"][0]["snippet"].as_str().unwrap();
+    // Which of the two equally close pieces is not said.
+    assert!(
+        found.contains("dragon at last") || found.starts_with('…'),
+        "{found}"
+    );
+}
+
+/// Waits in the first call to `embed` until the test lets it go on.
+pub(super) struct Held {
+    started: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Held {
+    /// The model, what says that it was called, and what lets it go on.
+    pub(super) fn new() -> (
+        Held,
+        tokio::sync::oneshot::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (started, called) = tokio::sync::oneshot::channel();
+        let (go, held) = std::sync::mpsc::channel();
+        let model = Held {
+            started: std::sync::Mutex::new(Some(started)),
+            go: std::sync::Mutex::new(held),
+        };
+        (model, called, go)
+    }
+}
+
+impl crate::embed::Model for Held {
+    fn id(&self) -> &str {
+        "topics"
+    }
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
+        if let Some(s) = self.started.lock().unwrap().take() {
+            s.send(()).unwrap();
+            self.go.lock().unwrap().recv().unwrap();
+        }
+        Topics.embed(texts)
+    }
+}
+
+#[tokio::test]
+async fn an_edit_while_indexing_leaves_no_vector_of_the_old_text() {
+    let (model, called, go) = Held::new();
+    let (h, chat) = by_meaning(model).await;
+    let m = write(&h, chat, "op-say-edit1", "A dragon.").await;
+    let state = h.state.clone();
+    let round = tokio::spawn(async move { crate::search::index_once(&state, 100).await });
+    called.await.unwrap();
+    let (s, _, j) = send(
+        &h.app,
+        post_local(
+            &format!("/api/messages/{}/edit", m["id"]),
+            json!({"op_id": "op-edit-held", "base_rev": m["rev"], "text": "A ship."}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    go.send(()).unwrap();
+    round.await.unwrap();
+
+    assert_eq!(indexed(&h).await, (2, 2), "the new text was indexed after");
+    let j = search(&h, "q=dragon&mode=meaning").await;
+    assert_eq!(j["results"], json!([]));
+    let j = search(&h, "q=sea&mode=meaning").await;
+    assert_eq!(j["results"][0]["message_id"], m["id"]);
+}
+
 #[tokio::test]
 async fn finds_chinese_japanese_and_korean_text() {
     let h = harness(AuthMode::Local).await;

@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests a Windows release archive in a Windows 11 virtual machine.
+
+  scripts/vm-test-windows ARCHIVE     test the archive on a clean copy of the machine
+  scripts/vm-test-windows --prepare   only download Windows and build the machine
+
+Needs Linux with KVM and swtpm, and no root. docs/development.md, "The Windows
+release in a virtual machine", explains it.
+"""
+
+import argparse
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+_loader = importlib.machinery.SourceFileLoader("vm_test", str(HERE / "vm-test"))
+_spec = importlib.util.spec_from_loader("vm_test", _loader)
+base = importlib.util.module_from_spec(_spec)
+_loader.exec_module(base)
+Failed, say, run, wait_for = base.Failed, base.say, base.run, base.wait_for
+
+NAME = "windows-11"
+TOOLS = ["qemu-system-x86_64", "qemu-img", "swtpm", "ssh", "scp", "ssh-keygen", "genisoimage"]
+# Microsoft publishes no checksum next to the image. This one is of the file it served on 2026-12-31.
+WINDOWS = {
+    "url": "https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/"
+           "26200.6584.250915-1905.25h2_ge_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso",
+    "sha256": "a61adeab895ef5a4db436e0a7011c92a2ff17bb0357f58b13bbc4062e535e7b9",
+}
+OPENSSH = {
+    "url": "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip",
+    "sha256": "b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957",
+}
+# Microsoft changes this file in place, so Windows checks its signature instead of a checksum here.
+RUNTIME = {"url": "https://aka.ms/vs/17/release/vc_redist.x64.exe", "sha256": None}
+SEED = ["autounattend.xml", "setup.ps1", "window.ps1"]
+# The evaluation runs for 90 days. After that Windows shuts down every hour.
+EVALUATION_DAYS = 85
+DLL_NOT_FOUND = -1073741515  # 0xC0000135
+ARCHIVE_END = "-x86_64-pc-windows-msvc.zip"
+# Both in one run, the second on top of the first.
+STAGES = {
+    "clean": "Windows as installed",
+    "runtime": "with Microsoft's Visual C++ runtime, which many programs bring",
+}
+WINDOW_PROGRAM = {"system": "rustytavern", "servo": "rustytavern-servo"}
+
+
+def download(source, folder):
+    target = folder / source["url"].rsplit("/", 1)[1]
+    if target.exists():
+        return target
+    say(f"  downloading {source['url']}")
+    part = target.with_name(target.name + ".part")
+    got = hashlib.sha256()
+    with urllib.request.urlopen(source["url"], timeout=60) as answer, open(part, "wb") as out:
+        while block := answer.read(1 << 20):
+            got.update(block)
+            out.write(block)
+    if source["sha256"] and got.hexdigest() != source["sha256"]:
+        part.unlink()
+        raise Failed(f"{target.name} is not the expected file (checksum {got.hexdigest()})")
+    part.rename(target)
+    return target
+
+
+def firmware():
+    """UEFI with Secure Boot and Microsoft's keys: (program, empty settings), each (path, format)."""
+    for file in sorted(Path("/usr/share/qemu/firmware").glob("*.json")):
+        about = json.loads(file.read_text())
+        mapping = about["mapping"]
+        if ({"secure-boot", "enrolled-keys", "requires-smm"} <= set(about["features"])
+                and mapping["device"] == "flash" and "nvram-template" in mapping
+                and any(t["architecture"] == "x86_64" for t in about["targets"])):
+            return [(mapping[k]["filename"], mapping[k]["format"]) for k in ("executable", "nvram-template")]
+    raise Failed("QEMU has no UEFI firmware with Secure Boot: install edk2-ovmf (Debian: ovmf)")
+
+
+class WindowsVm(base.Vm):
+    """A machine in a folder: disk.qcow2, the firmware's settings and the TPM's memory."""
+
+    def __init__(self, home, folder, extra=(), start_seconds=300):
+        super().__init__(home, folder / "disk.qcow2", folder / "console.log")
+        self.folder, self.start_seconds = folder, start_seconds
+        (code, code_format), (_, vars_format) = firmware()
+        # Only devices that Windows has drivers for. The screen is the firmware's:
+        # no graphics driver, so everything is drawn by the processor.
+        self.args = [
+            "qemu-system-x86_64", "-machine", "q35,smm=on", "-accel", "kvm",
+            "-cpu", "host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time", "-smp", "4", "-m", "8192",
+            "-global", "driver=cfi.pflash01,property=secure,value=on", "-global", "ICH9-LPC.disable_s3=1",
+            "-drive", f"if=pflash,unit=0,format={code_format},readonly=on,file={code}",
+            "-drive", f"if=pflash,unit=1,format={vars_format},file={folder / 'vars'}",
+            "-chardev", f"socket,id=tpm,path={self.tmp}/tpm", "-tpmdev", "emulator,id=tpm0,chardev=tpm",
+            "-device", "tpm-crb,tpmdev=tpm0",
+            "-drive", f"file={folder / 'disk.qcow2'},if=none,id=disk,format=qcow2,discard=unmap",
+            "-device", "nvme,drive=disk,serial=rt-vm,bootindex=2",
+            "-display", "none", "-device", "VGA,edid=on,xres=1920,yres=1080",
+            "-device", "qemu-xhci", "-device", "usb-tablet",
+            "-nic", f"user,model=e1000e,hostfwd=tcp:127.0.0.1:{self.port}-:22",
+            "-qmp", f"unix:{self.tmp}/qmp,server=on,wait=off", *extra,
+        ]
+
+    def start(self, **popen):
+        self.tpm = subprocess.Popen(
+            ["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={self.folder / 'tpm'}",
+             "--ctrl", f"type=unixio,path={self.tmp}/tpm", "--terminate"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.errors = Path(self.tmp) / "qemu.log"
+        try:
+            wait_for("the TPM", 10, (Path(self.tmp) / "tpm").exists)
+            with open(self.errors, "w") as errors:
+                self.process = subprocess.Popen(
+                    self.args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors, **popen)
+            self.while_starting()
+            wait_for("signing in over SSH", self.start_seconds, self._answers)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                self.screenshot(self.folder / "not-started.png")
+            self.__exit__()
+            raise
+        return self
+
+    def while_starting(self):
+        pass
+
+    def __exit__(self, *_):
+        if hasattr(self, "process"):
+            super().__exit__()
+        else:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+        # It ends by itself when the machine does, unless the machine never started.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.tpm.wait(5)
+        if self.tpm.poll() is None:
+            self.tpm.kill()
+            self.tpm.wait()
+
+    def _answers(self):
+        if self.process.poll() is not None:
+            raise Failed(f"the virtual machine stopped: {self.errors.read_text(errors='replace')[-1000:]}")
+        return "ready" in self.ssh("echo ready", check=False, timeout=15).stdout
+
+    def ssh(self, command, user="tester", check=True, timeout=120):
+        return super().ssh(command, user, check, timeout)
+
+    def ssh_args(self, command, user="tester", extra=()):
+        return super().ssh_args(command, user, extra)
+
+    def powershell(self, script, **options):
+        # Windows quoting rules differ in every layer; there are no double quotes in the scripts here.
+        return self.ssh(f'powershell -NoProfile -ExecutionPolicy Bypass -Command "{script}"', **options)
+
+    def shut_down(self):
+        self.ssh("shutdown /s /t 0", check=False, timeout=30)
+        try:
+            self.process.wait(300)
+        except subprocess.TimeoutExpired:
+            raise Failed("the virtual machine did not shut down") from None
+
+    def colors_in(self, window):
+        """How many different colors are inside a window. A blank one has a few."""
+        path = Path(self.tmp) / "screen.ppm"
+        self.screenshot(path, "ppm")
+        header, data = path.read_bytes().split(b"\n255\n", 1)
+        width, height = map(int, header.split()[1:3])
+        left, right = max(window["x"], 0), min(window["x"] + window["width"], width)
+        found = set()
+        for y in range(max(window["y"], 0), min(window["y"] + window["height"], height)):
+            row = data[(y * width + left) * 3:(y * width + right) * 3]
+            found.update(row[i:i + 3] for i in range(0, len(row), 3))
+        return len(found)
+
+
+class Installer(WindowsVm):
+    def while_starting(self):
+        # The disc only starts when somebody presses a key. After the first
+        # restart nobody does, so the machine goes on from its disk.
+        for _ in range(12):
+            time.sleep(1)
+            self.control("send-key", keys=[{"type": "qcode", "data": "spc"}])
+
+
+def recipe_id():
+    """Changes when anything the machine is made from changes, so an old one is not reused."""
+    parts = [WINDOWS["sha256"].encode(), OPENSSH["sha256"].encode()]
+    parts += [(HERE / "vm-windows" / name).read_bytes() for name in SEED]
+    return hashlib.sha256(b"\0".join(parts)).hexdigest()[:10]
+
+
+def prepare(home):
+    """Installs Windows unless there is a machine that still works. Returns its folder."""
+    for folder in ("images", "prepared"):
+        (home / folder).mkdir(parents=True, exist_ok=True)
+    if not (home / "ssh-key").exists():
+        run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "rt-vm-test", "-f", str(home / "ssh-key")])
+    ready = home / "prepared" / f"{NAME}-{recipe_id()}"
+    if ready.exists():
+        if time.time() - (ready / "installed").stat().st_mtime < EVALUATION_DAYS * 86400:
+            return ready
+        say(f"{NAME}: the evaluation of Windows is running out, so the machine is made again")
+        shutil.rmtree(ready)
+    windows, openssh = (download(source, home / "images") for source in (WINDOWS, OPENSSH))
+    say(f"{NAME}: installing Windows, which takes a while")
+    # Those of an older recipe, or cut off half way, are of no use and take more than 10 GB each.
+    for old in (home / "prepared").glob(f"{NAME}-*"):
+        shutil.rmtree(old)
+    part = ready.with_name(ready.name + ".part")
+    (part / "tpm").mkdir(parents=True)
+    shutil.copyfile(firmware()[1][0], part / "vars")
+    run(["qemu-img", "create", "-q", "-f", "qcow2", str(part / "disk.qcow2"), "64G"])
+    seed = part / "seed.iso"
+    run(["genisoimage", "-quiet", "-o", str(seed), "-V", "RTSEED", "-r", "-J", str(openssh), str(home / "ssh-key.pub"),
+         *(str(HERE / "vm-windows" / name) for name in SEED)])
+    discs = []
+    for port, (file, boot) in enumerate(((windows, ",bootindex=1"), (seed, ""))):
+        discs += ["-drive", f"file={file},if=none,id=cd{port},media=cdrom,format=raw,readonly=on",
+                  "-device", f"ide-cd,drive=cd{port},bus=ide.{port}{boot}"]
+    with Installer(home, part, discs, start_seconds=1800) as vm:
+        (part / "about.txt").write_text(vm.powershell(
+            "(Get-CimInstance Win32_OperatingSystem).Caption; [Environment]::OSVersion.VersionString;"
+            " 'Secure Boot: ' + (Confirm-SecureBootUEFI); 'TPM: ' + (Get-Tpm).TpmReady;"
+            " cscript //nologo C:\\Windows\\System32\\slmgr.vbs /xpr").stdout)
+        vm.shut_down()
+    seed.unlink()
+    (part / "installed").touch()
+    part.rename(ready)
+    return ready
+
+
+def clean_copy(ready, folder):
+    folder.mkdir(parents=True)
+    run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", str(ready / "disk.qcow2"),
+         str(folder / "disk.qcow2")])
+    shutil.copyfile(ready / "vars", folder / "vars")
+    shutil.copytree(ready / "tpm", folder / "tpm")
+
+
+# --- Checks -----------------------------------------------------------------
+
+
+def printed(vm, flag):
+    # The app is not a console program: PowerShell only waits for it, and only
+    # gets its text, when the output goes into a pipe.
+    says = vm.powershell(f"& C:\\rt\\app\\rustytavern.exe {flag} | Out-String; 'exit code ' + $LASTEXITCODE").stdout
+    text, _, code = says.rpartition("exit code ")
+    if code.strip() == str(DLL_NOT_FOUND):
+        raise Failed("Windows does not start the program: it needs a library that is not there")
+    if code.strip() != "0":
+        raise Failed(f"exit code {code.strip()}: {text.strip()[-500:]}")
+    return text.strip()
+
+
+def check_version(vm, out, version):
+    says = printed(vm, "--version")
+    (out / "version.log").write_text(says + "\n")
+    if version not in says.split():
+        raise Failed(f"the archive is {version} but the program says: {says}")
+
+
+def check_help(vm, out, version):
+    says = printed(vm, "--help")
+    (out / "help.log").write_text(says + "\n")
+    if "--headless" not in says:
+        raise Failed("--help does not mention --headless")
+
+
+def stop_app(vm):
+    vm.ssh("taskkill /f /t /im rustytavern.exe", check=False)
+
+
+@contextlib.contextmanager
+def connection(vm, log, port, command):
+    """Runs a command in the machine with a port of it reachable here."""
+    local = base.free_port()
+    with open(log, "w") as sink:
+        ssh = subprocess.Popen(
+            vm.ssh_args(command, extra=["-L", f"127.0.0.1:{local}:127.0.0.1:{port}"]),
+            stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT)
+        try:
+            yield local, log, ssh
+        finally:
+            stop_app(vm)
+            ssh.terminate()
+            ssh.wait()
+
+
+def check_headless(vm, out, version):
+    command = f'start "" /b /wait C:\\rt\\app\\rustytavern.exe --headless --port 8801 --data-dir C:\\rt\\{out.name}-headless'
+    with connection(vm, out / "headless.log", 8801, command) as running:
+        base.page_loads(*running)
+
+
+def check_window(engine):
+    def check(vm, out, version):
+        name, port = f"window-{engine}", {"system": 8802, "servo": 8803}[engine]
+        data = f"C:\\rt\\{out.name}-{engine}"
+        task = f"powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\\rt\\window.ps1 {engine} {port} {data}"
+        vm.ssh(f'schtasks /create /f /it /ru tester /sc once /st 00:00 /tn {name} /tr "{task}"')
+
+        def app_log():
+            return vm.ssh(f"type {data}\\logs\\rustytavern.log", check=False).stdout
+
+        def look():
+            """The window, once it is there. Fails when the app stopped or used the other engine."""
+            text = vm.ssh(f"type C:\\rt\\{name}.json", check=False).stdout
+            try:
+                now = json.loads(text)
+            except ValueError:
+                return None
+            if now["exit"] is not None:
+                raise Failed(f"the program stopped with exit code {now['exit']}")
+            for window in now["windows"]:
+                if window["program"] == WINDOW_PROGRAM[engine]:
+                    return window
+                _, _, why = app_log().partition("using the system webview reason=")
+                raise Failed(f"the window was opened by {window['program']}, not {WINDOW_PROGRAM[engine]}."
+                             f" Its log says: {why.splitlines()[0] if why else 'nothing about it'}")
+            return None
+
+        def drawn():
+            window = look()
+            return window and vm.colors_in(window) > 60
+
+        # The second connection only carries the port. It lives as long as the check.
+        with connection(vm, out / f"{name}.connection.log", port, "ping -t 127.0.0.1 >nul") as running:
+            try:
+                vm.ssh(f"schtasks /run /tn {name}")
+                base.page_loads(*running)
+                wait_for("a visible window", 60, look)
+                wait_for("a drawn page in the window", 90, drawn)
+                # Servo that crashes soon after its start is replaced by the system webview.
+                time.sleep(35)
+                if not drawn():
+                    raise Failed("the page went away again")
+            finally:
+                vm.screenshot(out / f"{name}.png")
+                (out / f"{name}.log").write_text(app_log())
+                (out / f"{name}.json").write_text(vm.ssh(f"type C:\\rt\\{name}.json", check=False).stdout)
+    return check
+
+
+CHECKS = {
+    "version": check_version,
+    "help": check_help,
+    "headless": check_headless,
+    "window-system": check_window("system"),
+    "window-servo": check_window("servo"),
+}
+
+
+def install_runtime(vm, file):
+    vm.copy_in(file, "tester")
+    vm.powershell(f"$s = Get-AuthenticodeSignature {file.name};"
+                  " if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*')"
+                  " { 'its signature is not from Microsoft'; exit 1 };"
+                  f" $p = Start-Process .\\{file.name} '/install /quiet /norestart' -Wait -PassThru; exit $p.ExitCode",
+                  timeout=600)
+
+
+def test(home, ready, archive, out):
+    """Runs every check. Returns [(machine, stage, check, reason or None)]."""
+    version = archive.name.removeprefix("rustytavern-").removesuffix(ARCHIVE_END).removeprefix("v")
+    folder, rows = out / NAME, []
+    try:
+        runtime = download(RUNTIME, home / "images")
+        clean_copy(ready, folder)
+        with WindowsVm(home, folder) as vm:
+            vm.copy_in(archive, "tester")
+            vm.powershell(f"Expand-Archive {archive.name} C:\\rt\\unpacked;"
+                          " Move-Item (Get-ChildItem C:\\rt\\unpacked).FullName C:\\rt\\app", timeout=300)
+            for stage in STAGES:
+                (folder / stage).mkdir()
+                if stage == "runtime":
+                    install_runtime(vm, runtime)
+                starts = True
+                for name, check in CHECKS.items():
+                    try:
+                        if not starts:
+                            raise Failed("not tried, because the program does not start")
+                        check(vm, folder / stage, version)
+                        reason = None
+                    except Failed as e:
+                        reason = str(e)
+                        starts = starts and name != "version"
+                        (folder / stage / f"{name}.failed.txt").write_text(reason + "\n")
+                    rows.append((NAME, stage, name, reason))
+                    say(f"  {'ok  ' if reason is None else 'FAIL'} {NAME} {stage} {name}")
+    except Failed as e:
+        done = {row[1:3] for row in rows}
+        rows += [(NAME, s, c, f"the machine: {e}") for s in STAGES for c in CHECKS if (s, c) not in done]
+        say(f"  FAIL {NAME}: {e}")
+    finally:
+        for file in ("disk.qcow2", "vars"):
+            (folder / file).unlink(missing_ok=True)
+        shutil.rmtree(folder / "tpm", ignore_errors=True)
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prepare", action="store_true", help="only download Windows and build the machine")
+    parser.add_argument("--dir", type=Path, default=Path(os.environ.get("RT_VM_DIR", "~/rt-vms")),
+                        help="folder for images and results (default: $RT_VM_DIR or ~/rt-vms)")
+    parser.add_argument("archive", nargs="?", type=Path)
+    options = parser.parse_args()
+    archive = options.archive and options.archive.resolve()
+    if bool(archive) == options.prepare:
+        parser.error(f"name a release archive (rustytavern-...{ARCHIVE_END}), or --prepare")
+    if archive and not (archive.is_file() and archive.name.endswith(ARCHIVE_END)):
+        parser.error(f"not a Windows x86_64 release archive: {archive}")
+    lost = [t for t in TOOLS if not shutil.which(t)]
+    problems = [f"these programs are not installed: {', '.join(lost)}"] if lost else []
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        problems.append("/dev/kvm is missing or this user cannot open it")
+    if problems:
+        print("Cannot run virtual machines here: " + "; ".join(problems) + ".", file=sys.stderr)
+        return 2
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    home = options.dir.expanduser().resolve()
+    try:
+        ready = prepare(home)
+    except Failed as e:
+        say(f"{NAME}: could not prepare the machine: {e}")
+        return 1
+    if not archive:
+        say(f"{NAME}: ready in {ready}")
+        return 0
+    say(f"{NAME}: testing {archive.name}")
+    out = home / "results" / time.strftime("%Y%m%d-%H%M%S-windows")
+    rows = test(home, ready, archive, out)
+    base.report(archive, rows, out)
+    return 1 if any(row[3] for row in rows) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

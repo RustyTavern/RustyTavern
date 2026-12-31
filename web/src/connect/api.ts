@@ -5,7 +5,7 @@ import { t } from '../lib/i18n/index.svelte';
 
 export type Problem =
   | { code: 'invalid' | 'credentials' }
-  | { code: 'unreachable' | 'timeout' | 'certificate' | 'no_https' | 'not_rustytavern'; address: string }
+  | { code: 'unreachable' | 'timeout' | 'certificate' | 'no_authorities' | 'no_https' | 'not_rustytavern'; address: string }
   | { code: 'redirected'; address: string; to: string }
   | { code: 'not_saved' | 'local_failed'; reason: string };
 
@@ -22,6 +22,7 @@ export function problemText(p: Problem): string {
     case 'unreachable': return t('connect.problem.unreachable', { address: p.address });
     case 'timeout': return t('connect.problem.timeout', { address: p.address });
     case 'certificate': return t('connect.problem.certificate', { address: p.address });
+    case 'no_authorities': return t('connect.problem.noAuthorities', { address: p.address });
     case 'no_https': return t('connect.problem.noHttps', { address: p.address });
     case 'not_rustytavern': return t('connect.problem.notRustytavern', { address: p.address });
     case 'redirected': return t('connect.problem.redirected', { address: p.address, to: p.to });

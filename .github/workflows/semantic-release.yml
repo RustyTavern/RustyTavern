@@ -38,20 +38,25 @@ jobs:
       actions: read
       checks: read
       pull-requests: read
-    uses: AbyssinianSystems/release-workflows/.github/workflows/start.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
+    uses: AbyssinianSystems/release-workflows/.github/workflows/start.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       branch: ${{ inputs.branch }}
       mode: ${{ inputs.mode }}
 
+  # The tests, the server and the Servo window each get a runner of their own.
   build:
     needs: start
     if: needs.start.outputs.sha != ''
-    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
+    uses: AbyssinianSystems/release-workflows/.github/workflows/build-parts.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
       mode: ${{ inputs.mode }}
       systems: '["windows-latest", "ubuntu-22.04", "ubuntu-22.04-arm"]'
+      # They share no compiled output. See scripts/build-part.sh.
+      # The script comes from the released commit: adding or renaming a part here
+      # stops patches of versions whose script does not know it.
+      parts: '["server", "servo"]'
       # Ubuntu 22.04, the oldest Linux the archives are built for.
       glibc: '2.35'
       cache-workspaces: &caches |
@@ -170,10 +175,11 @@ jobs:
           retention-days: 90
 
   # Last: macOS runners are the ones that keep a run waiting (#490), so a
-  # failure elsewhere should show before anyone waits for them.
+  # failure elsewhere should show before anyone waits for them. One job for each
+  # system, not one for each part, for the same reason.
   build-mac:
     needs: [start, build, e2e, docker]
-    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
+    uses: AbyssinianSystems/release-workflows/.github/workflows/build.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}
@@ -190,7 +196,7 @@ jobs:
       contents: write
       actions: read
       id-token: write
-    uses: AbyssinianSystems/release-workflows/.github/workflows/finish.yml@f263b44ed3dfff800798ba3a0fbf21e1df7a1a9e # v1.2.1
+    uses: AbyssinianSystems/release-workflows/.github/workflows/finish.yml@d24895b536c104e1219d24e13c9b547a7d11ae56 # v1.4.0
     with:
       sha: ${{ needs.start.outputs.sha }}
       tag: ${{ needs.start.outputs.tag }}

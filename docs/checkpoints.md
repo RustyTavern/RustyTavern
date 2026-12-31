@@ -63,6 +63,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 
 - [ ] With your usual model, turn on Stats and Scene in a chat you know and write ten messages. The states match the story, failed updates are rare, and a reply never waits for an update.
 - [ ] The next replies take the states into account without quoting them.
+- [ ] On the phone, the tracker sheet opens from the chat menu, and the keyboard does not cover the value you type.
 
 ## JSONL destination
 
@@ -184,6 +185,14 @@ Settings, Tools and skills: set Ask you questions to **On**. In a chat, write "A
 - [ ] Open a card whose greeting has images and one with a video. Allow the site: both show, in the browser, the Servo window and on the phone.
 - [ ] On the phone, the video plays and can be moved to a later point.
 
+## Servo through Direct3D on Windows
+
+On a Windows computer with an NVIDIA or AMD card, and on one whose only graphics card is Intel's. The virtual machine has none.
+
+- [ ] The window opens with Servo (`engine=servo` in the log) and text, pictures and colors look as before. Scrolling a long chat, resizing the window and moving it to another screen leave no blank or smeared parts.
+- [ ] While scrolling a long chat, Task Manager shows `rustytavern-servo.exe` using the graphics card, not only the processor. With Intel graphics and a second card, it is the second card.
+- [ ] With the window open for more than 30 seconds, Win+Ctrl+Shift+B restarts the graphics driver. The window draws again, or its end is reported (save your work first: other programs can stop).
+
 ## File drop in the Servo window
 
 - [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.
@@ -221,6 +230,15 @@ With a real model, in Settings, Prompt, Prompt order:
 - [ ] Move Post-history instructions or the system prompt after the chat history, on a KoboldCpp connection and on a hosted chat service: both answer normally. Some hosted services refuse or move a system message that comes late.
 - [ ] Switch Example dialogue off: replies stay in character and get shorter prompts.
 
+## Recall earlier messages (0.6)
+
+In a real long chat, with a real model, switch on **Recall earlier messages** in Settings, Long chats:
+
+- [ ] Mention something from near the start, in other words around the same key word. **See and edit the prompt** lists the message it came from, and the reply knows it.
+- [ ] Play ten ordinary turns on **Balanced** and look at what was recalled each time: about a third of the turns, mostly something that fits. Note what does not belong, and whether **Quiet** or **Catch nearly every mention** suits the chat better.
+- [ ] Replies treat the excerpts as past and do not repeat them.
+- [ ] On KoboldCpp, the time before the first word stays about the same as with it off. Use a chat longer than the context: the size of the excerpts changes from turn to turn, and with it the oldest message that fits.
+
 ## DRY range (#990)
 
 With a real model on KoboldCpp, in Settings, Reply settings, More samplers:
@@ -231,6 +249,8 @@ With a real model on KoboldCpp, in Settings, Reply settings, More samplers:
 
 - [ ] The desktop window opens with Servo, falls back to the system webview when Servo is missing, and the tray keeps the server running after the window closes.
 - [ ] On a Linux desktop with Wayland, with each engine: closing the window makes it go away within 3 seconds. With tray icons (KDE Plasma) the tray opens it again; without them (plain GNOME) RustyTavern quits.
+- [ ] On Linux without tray icons (plain GNOME): wait 30 seconds, then end `rustytavern-servo` in the system monitor. A message says that the window stopped and names an address, and that address works in a browser before and after the message is closed.
+- [ ] On a Mac laptop (macOS): the Servo window opens with its bottom row above the Dock.
 - [ ] The phone PWA installs and reconnects after sleep without losing typed text.
 
 ## Extension catalog (0.4)
@@ -244,3 +264,11 @@ Needs `catalog/extensions.json` on `main`. The tests use a site on the same mach
 ## Message box text layers (#949)
 
 - [ ] On Windows, in the Servo window and the system webview: edit a message long enough to scroll that has actions, speech and em dashes. The caret stays on its letter at the start, middle and end.
+
+## File picker of the Servo window on Linux
+
+- [ ] On a normal Linux desktop, a USB stick that is plugged in shows on the left of the file picker, and a card on it can be imported. At a display scale other than 100% the picker is sharp and a click lands on the right row.
+
+## Missing libraries of the window on Linux
+
+- [ ] On a KDE Plasma or GNOME computer without `libxkbcommon-x11` (X11 session), start `rustytavern` from the file manager. A message names it, **Install...** shows the command, the system asks for the password, and then the window opens. Closing the password prompt installs nothing and says so.

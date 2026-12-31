@@ -44,8 +44,8 @@ export function toCharacter(m: Memory, name: string): Promise<boolean> {
   });
 }
 
-/** Moves a book or a memory to the trash, with a way back. */
-export function trash(kind: 'memory' | 'memory_book', x: { id: number; rev: number }, said: string): Promise<boolean> {
+/** Moves a book, a memory or a tracker to the trash, with a way back. */
+export function trash(kind: 'memory' | 'memory_book' | 'tracker', x: { id: number; rev: number }, said: string): Promise<boolean> {
   return attempt(async () => {
     await http.post('/api/trash/delete', { op_id: newOpId(), kind, id: x.id, base_rev: x.rev } satisfies TrashTarget);
     const back = () => void attempt(() => http.post('/api/trash/restore', { op_id: newOpId(), kind, id: x.id } satisfies TrashTarget));

@@ -19,8 +19,12 @@ function files(dir: string): string[] {
 
 /** Comments are for developers; only what can reach the screen is checked. */
 function withoutComments(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, '')
+  let left = text;
+  for (let before = ''; before !== left; ) {
+    before = left;
+    left = left.replace(/<!--[\s\S]*?-->/g, '');
+  }
+  return left
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '');
 }

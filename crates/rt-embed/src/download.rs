@@ -94,11 +94,13 @@ pub async fn ensure(
     let url = base
         .join(file.path)
         .map_err(|e| EmbedError::Download(e.to_string()))?;
-    let res = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| EmbedError::Download(e.to_string()))?;
+    let res = client.get(url).send().await.map_err(|e| {
+        EmbedError::Download(if rt_http::is_no_authorities(&e) {
+            rt_http::NO_AUTHORITIES.into()
+        } else {
+            e.to_string()
+        })
+    })?;
     if !res.status().is_success() {
         return Err(EmbedError::Download(format!(
             "{} answered {}",

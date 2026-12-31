@@ -43,6 +43,11 @@ impl SummaryRead {
         }
     }
 
+    /// Whether the text builds on a summary.
+    pub fn builds_on_summary(&self) -> bool {
+        self.summary_stale.is_some()
+    }
+
     fn was_hidden(&self, id: i64) -> bool {
         // In the order of the branch, so ids rise.
         let at = self.hidden.partition_point(|r| r.last < id);

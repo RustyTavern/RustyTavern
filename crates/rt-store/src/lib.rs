@@ -29,6 +29,7 @@ pub mod extension_sources;
 pub mod extensions;
 pub mod generations;
 pub mod groups;
+pub mod hearing;
 pub mod inbox;
 pub mod jsonl;
 pub mod library;

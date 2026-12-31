@@ -64,7 +64,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// Where `name` first appears in `text` as a whole word, case-insensitively.
-fn mention(text: &str, name: &str) -> Option<usize> {
+pub fn mention(text: &str, name: &str) -> Option<usize> {
     let name = name.trim().to_lowercase();
     if name.is_empty() {
         return None;
@@ -82,6 +82,32 @@ fn mention(text: &str, name: &str) -> Option<usize> {
         from = start + name.chars().next().map_or(1, char::len_utf8);
     }
     None
+}
+
+/// Whether `text` names this member by the whole name or by a part of it, as
+/// "Bo" for "Bo Hale". A part that `others` share does not count.
+pub fn named(text: &str, name: &str, others: &[String]) -> bool {
+    const SMALL: [&str; 9] = ["the", "of", "and", "an", "de", "la", "le", "von", "van"];
+    let parts = |name: &str| -> Vec<String> {
+        name.to_lowercase()
+            .split(|c| !is_word(c))
+            .map(str::to_string)
+            .collect()
+    };
+    let shared: Vec<String> = others.iter().flat_map(|o| parts(o)).collect();
+    mention(text, name).is_some()
+        || parts(name)
+            .iter()
+            .filter(|p| p.chars().count() > 1 && !SMALL.contains(&p.as_str()))
+            .filter(|p| !shared.contains(p))
+            .any(|p| {
+                // Scripts without letter case mostly put no space around a
+                // name, or join endings to it.
+                let caseless = p
+                    .chars()
+                    .all(|c| !c.is_ascii() && !c.is_lowercase() && !c.is_uppercase());
+                mention(text, p).is_some() || (caseless && text.contains(p.as_str()))
+            })
 }
 
 fn weighted(candidates: &[&Member], roll: f64) -> Option<i64> {
@@ -214,5 +240,21 @@ mod tests {
             next_speaker(&m, TurnOrder::Natural, &Last::default(), 0.5),
             None
         );
+    }
+
+    #[test]
+    fn a_member_is_named_by_any_part_only_they_have() {
+        let others = ["Ann Hale".to_string()];
+        let is = |text, name| named(text, name, &others);
+        assert!(is("bo, can you mend this?", "Bo Hale"));
+        assert!(is("Ask Bo Hale.", "Bo Hale"));
+        assert!(!is("Is Hale your name?", "Bo Hale"), "both have it");
+        assert!(!is("The boat is late.", "Bo the Smith"));
+        assert!(!is("Look at the sky.", "Bo the Smith"));
+        assert!(is("Is it O'Brien's?", "Kit O'Brien"));
+        assert!(!is("It's o so late.", "Kit O'Brien"));
+        assert!(is("托宾你好", "托宾"));
+        assert!(!is("你好", "托宾"));
+        assert!(!is("Hello.", ""));
     }
 }

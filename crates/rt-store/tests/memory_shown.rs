@@ -66,6 +66,7 @@ fn say(c: &Connection, user: i64, chat: i64) -> i64 {
         author_name: "Alice",
         text: "line",
         parent_id: None,
+        heard_by: &[],
         extra: None,
     };
     conv::append(c, user, chat, &turn).unwrap().message.id
@@ -631,7 +632,7 @@ async fn a_change_where_a_fact_ended_does_not_mark_its_older_texts() {
             chat_id: w.chat,
             message_id: w.ids[3],
         };
-        item::end(w.c, w.user, (m, 1), at)?;
+        item::end(w.c, w.user, (m, 1), at.into())?;
         w.reword(3);
         assert!(w.stale(m));
         w.change(m, &patch("other"));
@@ -656,7 +657,7 @@ async fn the_first_text_of_a_fact_from_a_message_that_changed_meanwhile_stays_ma
             prompt: None,
             changed: true,
         };
-        let new = item::replace(w.c, w.user, (old, 1), at, new)?;
+        let new = item::replace(w.c, w.user, (old, 1), at.into(), new)?;
         assert!(new.stale);
         w.change(new.id, &patch("right"));
         assert!(!w.stale(new.id));
@@ -792,6 +793,7 @@ async fn a_version_that_covers_another_branch_is_not_marked() {
             author_name: "Alice",
             text: "another way",
             parent_id: Some(w.ids[0]),
+            heard_by: &[],
             extra: None,
         };
         let beside = conv::append(w.c, w.user, w.chat, &turn)?.message.id;
@@ -921,6 +923,7 @@ async fn deleting_several_messages_marks_only_summaries_that_cover_one_of_them()
             author_name: "Alice",
             text: "another way",
             parent_id: Some(w.ids[0]),
+            heard_by: &[],
             extra: None,
         };
         let beside = conv::append(w.c, w.user, w.chat, &turn)?.message.id;
@@ -1053,6 +1056,7 @@ impl World<'_> {
             author_name: "Sera",
             text: "Reply.",
             parent_id: None,
+            heard_by: &[],
             extra: None,
         };
         let id = conv::append(self.c, self.user, self.chat, &turn)

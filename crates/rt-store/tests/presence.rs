@@ -86,6 +86,7 @@ impl World {
                     author_name: "Alice",
                     text,
                     parent_id: parent,
+                    heard_by: &[],
                     extra: None,
                 },
             )
@@ -304,4 +305,54 @@ async fn migration_reads_old_join_and_leave_points() {
     .unwrap();
     assert_eq!(w.seen(b, vec![one, gap]).await, vec![one]);
     assert_eq!(w.listed(gap).await, vec![s]);
+}
+
+/// A list names who hears a message (#1155). Were one of them purged, it could
+/// end up empty, and the message would be for everybody.
+#[tokio::test]
+async fn who_is_on_a_list_is_not_purged() {
+    use rt_store::trash::{self, Kind};
+    let w = world().await;
+    let (u, sera, bram) = (w.user, w.sera, w.bram);
+    let chat = w
+        .w(move |tx| {
+            use rt_core::group::GroupGreeting;
+            let made = groups::create_group_chat(
+                tx,
+                u,
+                &[sera, bram],
+                None,
+                &GroupGreeting::Member { character_id: sera },
+            )?;
+            Ok(made.chat_id)
+        })
+        .await
+        .unwrap();
+    let id = w.say(chat, "Only for you.").await;
+    let list = async |who: Vec<i64>, rev| {
+        w.w(move |tx| {
+            let edit = conv::Edit {
+                heard_by: Some(who),
+                ..conv::Edit::default()
+            };
+            conv::edit(tx, u, id, rev, &edit).map(|c| c.message.heard_by)
+        })
+        .await
+    };
+    assert_eq!(list(vec![bram], 1).await.unwrap(), [bram]);
+    assert!(list(vec![sera], 1).await.is_err(), "a stale revision");
+    let purged = w
+        .w(move |tx| {
+            // As if nothing else named him.
+            tx.execute("DELETE FROM message_presence", [])?;
+            tx.execute("DELETE FROM chat_members WHERE character_id = ?1", [bram])?;
+            let rev = tx.query_row("SELECT rev FROM characters WHERE id = ?1", [bram], |r| {
+                r.get(0)
+            })?;
+            trash::delete(tx, u, Kind::Character, bram, rev)?;
+            trash::purge(tx, u, Kind::Character, bram)
+        })
+        .await
+        .unwrap();
+    assert!(!purged);
 }

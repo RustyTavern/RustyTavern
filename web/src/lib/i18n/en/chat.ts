@@ -171,6 +171,15 @@ export const chat = {
     narrator: 'Narrator',
     system: 'System note',
   },
+  heardBy: {
+    label: 'Heard by',
+    everyone: 'Everyone',
+    all: 'Everyone hears this',
+    change: 'Who hears this',
+    hint: 'For the others, the prompt says that something was whispered, without the words',
+    only: { one: 'Only {names} hears this', other: 'Only {names} hear this' },
+    unknown: 'someone else',
+  },
   conflict: {
     title: 'Changed on another device',
     body: 'This message was edited somewhere else after you started. Nothing was overwritten. Choose what to keep.',
@@ -432,6 +441,8 @@ export const chat = {
     },
     scenario: 'Scenario for the whole group',
     scenarioPlaceholder: "Leave empty to use each character's own scenario",
+    scenarioHint:
+      'Says where everyone is, which keeps the characters together in one place. It is used instead of the scenarios on their cards.',
   },
   greeting: {
     title: 'How the chat opens',
@@ -488,7 +499,13 @@ export const chat = {
       one: '{name} was not in the chat for {count} message, so it is left out.',
       other: '{name} was not in the chat for {count} messages, so they are left out.',
     },
-    summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for.',
+    unheard: {
+      one: '{name} did not hear {count} message, so the prompt only says that it was whispered.',
+      other: '{name} did not hear {count} messages, so the prompt only says that they were whispered.',
+    },
+    summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for or did not hear.',
+    recalled: { one: 'Recalled {count} earlier message', other: 'Recalled {count} earlier messages' },
+    recalledFor: 'Message {number}, {name}. Matched: {words}',
     firstCalls: 'The preset starts the reply with: {calls}. The results are added when they have run.',
     countExactly: 'Count exactly',
     parts: 'Parts',
@@ -509,6 +526,7 @@ export const chat = {
     text: 'Prompt text',
     undoEdits: 'Undo my edits',
     switchConfirm: 'Switching throws away your edits to the prompt. Continue?',
+    editedFromTooLong: 'This prompt did not fit in the context, so the newest message may be missing from the text. Your edited prompt is sent as written: shorten it and add the message if you need it.',
     editedOnce: 'Your edited prompt is sent once; settings are not changed.',
     send: 'Send',
     sendEdited: 'Send edited prompt',

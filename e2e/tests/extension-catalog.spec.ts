@@ -174,7 +174,8 @@ test('install from an address, after allowing it', { tag: '@phone' }, async ({ p
   const update = page.getByRole('dialog', { name: 'Update Notes to 1.1.0?' });
   await expect(update).toContainText('No notes for this update.');
   await update.getByRole('button', { name: 'Update' }).click();
-  await expect(card(page, 'Notes')).toContainText('1.1.0');
+  // Not the card: it names 1.1.0 while the update is only on offer (#987).
+  await expect.poll(async () => (await find(env.api, 'notes'))?.version).toBe('1.1.0');
 });
 
 test('one with a server part, from the catalog and from an address', { tag: '@phone' }, async ({ page }) => {

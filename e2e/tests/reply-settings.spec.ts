@@ -184,12 +184,14 @@ test('an on or off setting can stay the same for a connection', { tag: '@phone' 
 test('a change made in another tab is shown and not overwritten', { tag: '@phone' }, async ({ page }) => {
   await open(page, 'Reply settings');
   await expect(box(page, 'sampler.min_p')).toBeVisible();
-  // The other tab saves while this one is on its way.
+  // The other tab saves while this one is on its way. The route stays on, as in `holdNextSave`.
+  let first = true;
   await page.route('**/api/settings', async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback();
+    if (!first || route.request().method() !== 'POST') return route.fallback();
+    first = false;
     await env.api.setUserSetting('sampler.min_p', 0.05);
     await route.continue();
-  }, { times: 1 });
+  });
   await set(page, 'sampler.min_p', '0.2');
   await expect(page.locator('.toast').filter({ hasText: /changed somewhere else/ })).toBeVisible();
   await expect(box(page, 'sampler.min_p')).toHaveValue('0.05');

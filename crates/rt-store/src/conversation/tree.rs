@@ -46,8 +46,18 @@ impl Tree {
         !self.deleted.get(&id).copied().unwrap_or(true)
     }
 
-    /// Live message ids from the root to `head`, oldest first.
-    pub(crate) fn path(&self, head: Option<i64>) -> Vec<i64> {
+    /// `id` and every message above it, deleted ones included, newest first.
+    pub(super) fn up(&self, id: i64) -> impl Iterator<Item = i64> {
+        let known = |id: &i64| self.parent.contains_key(id);
+        std::iter::successors(Some(id).filter(known), move |id| {
+            self.parent.get(id).copied().flatten().filter(known)
+        })
+    }
+
+    /// Live message ids from the root to `head`, oldest first. Kept as the
+    /// reference `walk_up` is tested against.
+    #[cfg(test)]
+    fn path(&self, head: Option<i64>) -> Vec<i64> {
         let mut out = Vec::new();
         let mut at = head;
         while let Some(id) = at {
@@ -173,7 +183,7 @@ pub(crate) fn walk_up(
 }
 
 /// [`walk_up`] with trashed messages too: `visit(id, trashed)`.
-pub(super) fn walk_up_all(
+pub(crate) fn walk_up_all(
     conn: &Connection,
     chat_id: i64,
     head: Option<i64>,

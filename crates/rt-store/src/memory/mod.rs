@@ -18,12 +18,14 @@ pub mod summary;
 mod told;
 pub mod topic;
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, StoreError};
 
-pub(crate) use copy::copy_books;
+pub(crate) use copy::{ToldInCopies, copy_books, told_in_copies};
 pub use prompt::{ForPrompt, books_for_prompt};
 pub use summary::*;
 pub use told::{BranchNow, SummaryRead, branch_now};
@@ -123,6 +125,99 @@ fn up_to(conn: &Connection, id: i64, first: i64) -> Result<Vec<i64>> {
     )?;
     let rows = st.query_map(params![id, first], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// `more` added to `before`, each once.
+fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
+    let mut all = before.to_vec();
+    for t in more {
+        if !all.contains(&t) {
+            all.push(t);
+        }
+    }
+    all
+}
+
+/// The messages of `chat_id` among what a text tells of, deleted ones and
+/// those on other branches included.
+pub fn told_ids(conn: &Connection, chat_id: i64, told: &[Told]) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
+    for t in told.iter().filter(|t| t.chat_id == chat_id) {
+        ids.extend(up_to(conn, t.range.last, t.range.first)?);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+impl Range {
+    /// Every message.
+    pub const EVERY: Range = Range {
+        first: 0,
+        last: i64::MAX,
+    };
+}
+
+/// Whether a memory tells of a message, in any chat, that `who` did not hear
+/// (#1155). Without `who`, of one that not everybody heard.
+pub fn tells_unheard(conn: &Connection, who: Option<i64>, m: &entries::Memory) -> Result<bool> {
+    let own = m.chat_id.into_iter();
+    let own = own.flat_map(|chat| m.ranges.iter().map(move |r| (chat, *r)));
+    for (chat, range) in own.chain(m.tells_of.iter().map(|t| (t.chat_id, t.range))) {
+        let found = crate::hearing::unheard(conn, who, chat, range)?;
+        // One in between can be on another branch.
+        if !found.is_empty()
+            && up_to(conn, range.last, range.first)?
+                .iter()
+                .any(|id| found.contains(id))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a memory in a book of `scope` tells of a message that a character
+/// who gets it did not hear. For a group or a chat, that not everybody heard.
+/// Such a memory is turned off where the messages themselves will be missing.
+pub(crate) fn tells_too_much(
+    conn: &Connection,
+    scope: rt_core::settings::Scope,
+    m: &entries::Memory,
+) -> Result<bool> {
+    let who = match scope {
+        // Only the character an item is about gets it.
+        _ if m.kind.is_item() => m.character_id,
+        rt_core::settings::Scope::Character(id) => Some(id),
+        _ => None,
+    };
+    tells_unheard(conn, who, m)
+}
+
+/// Those of `ids` that are not on `branch` and every message between them and
+/// it, each with the one it follows there; `None` when that is on the branch.
+/// Messages deleted from the end of a chat are there: the next one follows the
+/// last that was left.
+pub fn beside(
+    conn: &Connection,
+    branch: &HashSet<i64>,
+    ids: &[i64],
+) -> Result<HashMap<i64, Option<i64>>> {
+    let mut found = HashMap::new();
+    let mut parent = conn.prepare_cached("SELECT parent_id FROM messages WHERE id = ?1")?;
+    for &id in ids {
+        let mut next = Some(id).filter(|id| !branch.contains(id));
+        // Stops where an earlier walk was: a topic can tell of a whole branch.
+        while let Some(id) = next.filter(|id| !found.contains_key(id)) {
+            let above: Option<i64> = parent
+                .query_row(params![id], |r| r.get(0))
+                .optional()?
+                .flatten();
+            next = above.filter(|id| !branch.contains(id));
+            found.insert(id, next);
+        }
+    }
+    Ok(found)
 }
 
 /// Marks what covers any of `ids` out of date. Called by the message

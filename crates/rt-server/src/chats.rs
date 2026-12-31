@@ -439,6 +439,10 @@ pub struct SendBody {
     /// Hashes from `POST /api/attachments`, shown after the text.
     #[serde(default)]
     pub images: Vec<String>,
+    /// In a group chat, the members who hear it; empty for everybody. The
+    /// prompt of the others only says that something was whispered.
+    #[serde(default)]
+    pub heard_by: Vec<i64>,
 }
 
 /// `POST /api/chats/{id}/messages`: the user sends a message.
@@ -492,6 +496,7 @@ pub async fn send(
         b.op_id,
         format!("chat/{id}/send"),
         move |tx| {
+            let mut heard_by = b.heard_by;
             let (author, name, extra) = match b.send_as {
                 SendAs::User => {
                     let persona = match b.persona_id {
@@ -521,6 +526,11 @@ pub async fn send(
                         .ok_or_else(|| {
                             rt_store::StoreError::NotFound(format!("Character {who} in chat {id}"))
                         })?;
+                    // The message does not say which member it is from, so
+                    // the list has to: they know what they said.
+                    if !heard_by.is_empty() {
+                        heard_by.push(who);
+                    }
                     (AuthorKind::Character, member.name, None)
                 }
             };
@@ -535,6 +545,7 @@ pub async fn send(
                     text: &b.text,
                     images: &b.images,
                     parent_id: b.parent_id,
+                    heard_by: &heard_by,
                     extra,
                 },
             )?;
@@ -711,6 +722,8 @@ pub struct EditBody {
     pub text: Option<String>,
     pub reasoning: Option<String>,
     pub hidden: Option<bool>,
+    /// In a group chat, who hears it from now on; empty for everybody.
+    pub heard_by: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -769,6 +782,7 @@ pub async fn edit(
                     text: b.text,
                     reasoning: b.reasoning,
                     hidden: b.hidden,
+                    heard_by: b.heard_by,
                 },
             )?;
             let rev = changed.message.rev;

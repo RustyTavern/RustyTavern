@@ -53,6 +53,8 @@ export interface UnsentMessage {
   text: string;
   images: string[];
   send_as: string;
+  /** The group members who hear it; empty for everybody. */
+  heard_by: number[];
   /** A try of it or of one before it failed, so it waits for the connection. */
   waiting: boolean;
   /** Why the server refused it. */
@@ -178,7 +180,7 @@ export class Outbox {
     const view = (op_id: string, op: OutgoingOp, waiting: boolean): UnsentMessage | null => {
       const chat_id = messageChat(op);
       if (chat_id === null) return null;
-      const images = op.body.images;
+      const { images, heard_by } = op.body;
       return {
         op_id,
         chat_id,
@@ -186,6 +188,7 @@ export class Outbox {
         text: textOf(op),
         images: Array.isArray(images) ? images.map(String) : [],
         send_as: String(op.body.send_as ?? 'user'),
+        heard_by: Array.isArray(heard_by) ? heard_by.map(Number) : [],
         waiting,
         refused: op.refused,
       };

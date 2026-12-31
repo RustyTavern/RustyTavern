@@ -29,6 +29,10 @@
       "activated": 200,
       "alloc_bytes": 1092174,
       "allocs": 2393
+    },
+    "recall_41000": {
+      "alloc_bytes": 6646996,
+      "allocs": 92
     }
   },
   "windows": {

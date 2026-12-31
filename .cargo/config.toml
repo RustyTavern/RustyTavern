@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[env]
+# For the Servo window on Windows (crates/rt-servo-host). Building mozangle reads
+# Microsoft's C++ headers with whatever clang is installed, and they refuse one that
+# is older than they are, such as the one on GitHub's runners. It only reads a few
+# declarations, so an older one is fine. The libraries are compiled by Microsoft's
+# compiler, which this does not touch.
+BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc = "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"

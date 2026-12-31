@@ -650,6 +650,8 @@ async fn purge_knows_every_reference_to_what_it_deletes() {
         "memory_entries.first_message_id",
         "memory_entries.last_message_id",
         "memory_entry_versions.entry_id",
+        "message_listeners.character_id",
+        "message_listeners.message_id",
         "message_lore.message_id",
         "message_parts.message_id",
         "message_presence.character_id",

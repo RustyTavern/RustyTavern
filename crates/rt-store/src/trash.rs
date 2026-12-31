@@ -316,7 +316,8 @@ fn in_use(conn: &Connection, kind: Kind, id: i64) -> Result<bool> {
                               AND json_extract(detail, '$.character_id') = ?1)
                  OR EXISTS (SELECT 1 FROM chat_members WHERE character_id = ?1)
                  OR EXISTS (SELECT 1 FROM messages WHERE author_id = ?1)
-                 OR EXISTS (SELECT 1 FROM message_presence WHERE character_id = ?1)"
+                 OR EXISTS (SELECT 1 FROM message_presence WHERE character_id = ?1)
+                 OR EXISTS (SELECT 1 FROM message_listeners WHERE character_id = ?1)"
         }
         // Every reply records the connection that wrote it.
         Kind::Connection => "SELECT EXISTS (SELECT 1 FROM generations WHERE connection_id = ?1)",
@@ -351,6 +352,7 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
         Kind::Chat => {
             crate::memory::purge_chat(conn, user_id, id)?;
             crate::presence::purge_chat(conn, id)?;
+            crate::hearing::purge_chat(conn, id)?;
             crate::conversation::removed_swipes::purge_chat(conn, id)?;
             crate::chat_shelves::purge_chat(conn, id)?;
             crate::trackers::purge_chat(conn, id)?;

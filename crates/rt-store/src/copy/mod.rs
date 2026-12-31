@@ -32,6 +32,7 @@ pub use memory_books::{BookMemory, BookMemoryText, BookMemoryVersion, MemoryBook
 pub use trackers::{ChatTracker, Tracker, TrackerState};
 
 use crate::error::Result;
+use crate::memory::Told;
 
 /// What the user picked.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +156,12 @@ pub struct Records {
 }
 
 impl Records {
+    /// Whether some message is only for some members to hear.
+    pub fn has_private(&self) -> bool {
+        let mut messages = self.chats.iter().flat_map(|c| &c.messages);
+        messages.any(|m| !m.heard_by.is_empty())
+    }
+
     /// The hashes of every image the records name.
     pub fn images(&self) -> BTreeSet<&str> {
         let mut out = BTreeSet::new();
@@ -341,6 +348,9 @@ pub struct Message {
     pub edits: Vec<Edit>,
     pub lore: Vec<Lore>,
     pub present: Vec<i64>,
+    /// Who hears it, when not everybody does (#1155).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard_by: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -388,6 +398,10 @@ pub struct MemoryText {
     pub last: i64,
     pub source: String,
     pub prompt: Option<String>,
+    /// Deleted messages it can still tell of. Left out by a server from before
+    /// that was noted (#1063).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tells_of: Vec<Told>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

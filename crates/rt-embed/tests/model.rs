@@ -10,13 +10,21 @@ fn live() -> Option<std::path::PathBuf> {
     Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/models"))
 }
 
+/// One test at a time downloads: the others find the files.
+static DOWNLOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn fetch(dir: &std::path::Path) -> Builtin {
+    let _one = DOWNLOAD.lock().await;
+    Builtin::fetch(BGE_SMALL, dir).await.unwrap()
+}
+
 #[tokio::test]
 async fn the_builtin_model_groups_similar_tags() {
     let Some(dir) = live() else {
         eprintln!("skipped: set RT_EMBED_LIVE=1 to download and run the model");
         return;
     };
-    let m = Builtin::fetch(BGE_SMALL, &dir).await.unwrap();
+    let m = fetch(&dir).await;
 
     // The hand-written tokenizer matches the reference one.
     let tokenizer_json = rt_embed::download::ensure(
@@ -82,4 +90,35 @@ async fn the_builtin_model_groups_similar_tags() {
         sim(4, 5),
         sim(4, 0)
     );
+}
+
+/// #994: only the start of a long text had an effect on its vector.
+#[tokio::test]
+async fn the_pieces_of_a_long_text_reach_its_end() {
+    let Some(dir) = live() else {
+        eprintln!("skipped: set RT_EMBED_LIVE=1 to download and run the model");
+        return;
+    };
+    let m = fetch(&dir).await;
+    let start = "They walked along the river for hours and talked about the weather. ".repeat(12);
+    let texts = [
+        format!("{start}Then she gave him a silver locket."),
+        format!("{start}Then the dragon burned the castle."),
+    ];
+    let asked = "a necklace as a present";
+    let best = |text: &str| {
+        let pieces: Vec<&str> = m.split(text).into_iter().map(|r| &text[r]).collect();
+        assert!(pieces.len() > 1);
+        assert!(
+            pieces.iter().all(|p| p.split(' ').count() > 40),
+            "{pieces:?}"
+        );
+        let v = m.embed(&pieces).unwrap();
+        let q = m.embed(&[asked]).unwrap();
+        v.iter().map(|v| cosine(v, &q[0])).fold(0.0, f32::max)
+    };
+    let whole = m.embed(&[&texts[0], &texts[1]]).unwrap();
+    assert_eq!(whole[0], whole[1], "the whole text is cut");
+    let (locket, dragon) = (best(&texts[0]), best(&texts[1]));
+    assert!(locket > dragon + 0.02, "{locket} vs {dragon}");
 }

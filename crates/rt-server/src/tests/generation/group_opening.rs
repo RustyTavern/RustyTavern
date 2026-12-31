@@ -291,3 +291,69 @@ async fn the_group_scenario_replaces_the_cards() {
         StatusCode::CONFLICT
     );
 }
+
+#[tokio::test]
+async fn a_member_new_in_the_chat_is_told_who_is_there() {
+    let g = setup(&["Sure."], 1).await;
+    let ann = v3_character(&g, "Ann").await;
+    let bo = v3_character(&g, "Bo").await;
+    let told = async |chat: i64, body: Value| -> bool {
+        let (s, j) = post(&g, &format!("/api/chats/{chat}/prompt"), body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        let text = j["prompt"].as_str().unwrap();
+        assert!(text.contains("own scenario."), "{text}");
+        text.contains(" has come to where ")
+    };
+    let new = |who: i64| json!({"kind": "new", "target": who});
+
+    // Bo joins Ann's chat.
+    let chat = solo_chat(&g, "op-scene-0001", ann).await;
+    assert!(!told(chat, new(ann)).await, "a solo chat");
+    let rev = chat_view(&g, chat).await["rev"].clone();
+    let body = json!({"op_id": "op-scene-0002", "base_rev": rev, "character_id": bo});
+    let (s, j) = post(&g, &format!("/api/chats/{chat}/members"), body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let body = json!({"op_id": "op-scene-0003", "text": "Hello."});
+    let (s, j) = post(&g, &format!("/api/chats/{chat}/messages"), body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert!(told(chat, new(bo)).await);
+    assert!(!told(chat, new(ann)).await, "it is her scene");
+
+    // Another version of his first reply is told so too, a second reply is
+    // not, also when the first is hidden.
+    let body = json!({"op_id": "op-scene-0004", "kind": "new", "target": bo});
+    let (s, j) = post(&g, &format!("/api/chats/{chat}/generate"), body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let reply = g.finished(j["id"].as_i64().unwrap()).await["message_id"].clone();
+    assert!(told(chat, json!({"kind": "swipe", "target": reply})).await);
+    assert!(!told(chat, new(bo)).await);
+    memory_drafts::hide(&g, "op-scene-0005", reply.as_i64().unwrap(), true).await;
+    assert!(!told(chat, new(bo)).await);
+
+    // Everyone who greeted is in the scene already.
+    let chat = group(&g, "op-scene-0006", &[ann, bo], Value::Null).await;
+    for who in [ann, bo] {
+        assert!(!told(chat, new(who)).await);
+    }
+    let one = json!({"mode": "member", "character_id": bo});
+    let chat = group(&g, "op-scene-0007", &[ann, bo], one).await;
+    assert!(told(chat, new(ann)).await);
+    assert!(!told(chat, new(bo)).await);
+
+    // A reply that failed before its first word is not a first reply.
+    g.fake.send_previous(usize::MAX);
+    let body = json!({"op_id": "op-scene-0008", "kind": "new", "target": ann});
+    let (s, j) = post(&g, &format!("/api/chats/{chat}/generate"), body).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let done = g.finished(j["id"].as_i64().unwrap()).await;
+    assert_eq!(done["status"], "error", "{done}");
+    assert_eq!(done["output"], "");
+    assert!(told(chat, new(ann)).await);
+
+    // After a written greeting whoever answers first is told so too.
+    let written = json!({"mode": "written", "texts": ["The inn is full."]});
+    let chat = group(&g, "op-scene-0009", &[ann, bo], written).await;
+    for who in [ann, bo] {
+        assert!(told(chat, new(who)).await);
+    }
+}
