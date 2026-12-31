@@ -44,6 +44,10 @@ tempfile = "3"
 webdriver = { path = "vendor/webdriver" }
 
 [target.'cfg(windows)'.dependencies]
+# Draws through ANGLE on Direct3D, as Servo's own browser does. Without it Servo needs an
+# OpenGL extension that only the graphics card makers' drivers have (#1169). The build then
+# makes libEGL.dll and libGLESv2.dll, which must be next to the program.
+servo = { version = "=0.9.0", features = ["no-wgl"] }
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Gdi"] }
 
 [lints.rust]

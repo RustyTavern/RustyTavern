@@ -5,7 +5,8 @@
 #
 #   server   rustytavern, with the web UI built into it, and on Linux also
 #            rustytavern-webview. Needs Node.js and npm for the web UI
-#   servo    rustytavern-servo
+#   servo    rustytavern-servo, and on Windows also libEGL.dll and
+#            libGLESv2.dll, which draw its window through Direct3D
 #
 #   scripts/build-part.sh PART FOLDER [target-triple]
 #
@@ -44,6 +45,12 @@ case "$part" in
     cargo build --release --locked --manifest-path crates/rt-servo-host/Cargo.toml \
       --target-dir target/servo-host ${target_args[@]+"${target_args[@]}"}
     cp "target/servo-host/$built/rustytavern-servo$exe" "$out/"
+    if [[ "$triple" == *windows* ]]; then
+      # mozangle builds them in a folder with a hash in its name. A target folder
+      # that is kept can hold several, and the newest is the one just built.
+      egl=$(ls -t "target/servo-host/$built"/build/mozangle-*/out/libEGL.dll | head -n 1)
+      cp "$egl" "$(dirname "$egl")/libGLESv2.dll" "$out/"
+    fi
     ;;
   *) echo "scripts/build-part.sh server|servo FOLDER [target-triple]" >&2; exit 2 ;;
 esac

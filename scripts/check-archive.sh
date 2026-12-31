@@ -28,6 +28,12 @@ cd "$(dirname "$0")/.."
 ls -R "$folder"
 [[ "$(cd "$folder" && echo rustytavern*)" == "rustytavern$exe" ]] || { echo "::error::The top folder must hold one program, rustytavern$exe"; exit 1; }
 [[ -x "$folder/lib/rustytavern-servo$exe" ]] || { echo "::error::lib/rustytavern-servo$exe is missing"; exit 1; }
+if [[ "$name" == *windows* ]]; then
+  # Without them the Servo window never opens, and the system webview hides that.
+  for file in libEGL.dll libGLESv2.dll; do
+    [[ -f "$folder/lib/$file" ]] || { echo "::error::lib/$file is missing"; exit 1; }
+  done
+fi
 says=$("$folder/rustytavern$exe" --version)
 echo "$says"
 [[ " $says " == *" $version "* ]] || { echo "::error::The archive for $version says: $says"; exit 1; }

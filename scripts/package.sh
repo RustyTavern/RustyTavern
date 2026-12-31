@@ -5,7 +5,8 @@
 # the window programs in lib/, the license and the docs. The top folder holds
 # one program, so it is clear which one to open. The window programs are
 # rustytavern-servo and, on Linux, rustytavern-webview: the system webview is a
-# program of its own there, so that rustytavern starts without WebKitGTK.
+# program of its own there, so that rustytavern starts without WebKitGTK. On
+# Windows, lib/ also holds the two libraries that Servo draws with.
 #
 #   scripts/package.sh [version] [target-triple]
 #
@@ -41,6 +42,7 @@ mkdir -p "$out/docs" "$out/lib"
 cp "$PARTS/server/rustytavern$exe" "$out/"
 cp "$PARTS/servo/rustytavern-servo$exe" "$out/lib/"
 if [[ "$triple" == *linux* ]]; then cp "$PARTS/server/rustytavern-webview" "$out/lib/"; fi
+if [[ "$triple" == *windows* ]]; then cp "$PARTS/servo/libEGL.dll" "$PARTS/servo/libGLESv2.dll" "$out/lib/"; fi
 cp LICENSE README.md "$out/"
 cp docs/desktop.md docs/docker.md "$out/docs/"
 
