@@ -632,7 +632,7 @@ async fn a_change_where_a_fact_ended_does_not_mark_its_older_texts() {
             chat_id: w.chat,
             message_id: w.ids[3],
         };
-        item::end(w.c, w.user, (m, 1), at)?;
+        item::end(w.c, w.user, (m, 1), at.into())?;
         w.reword(3);
         assert!(w.stale(m));
         w.change(m, &patch("other"));
@@ -657,7 +657,7 @@ async fn the_first_text_of_a_fact_from_a_message_that_changed_meanwhile_stays_ma
             prompt: None,
             changed: true,
         };
-        let new = item::replace(w.c, w.user, (old, 1), at, new)?;
+        let new = item::replace(w.c, w.user, (old, 1), at.into(), new)?;
         assert!(new.stale);
         w.change(new.id, &patch("right"));
         assert!(!w.stale(new.id));

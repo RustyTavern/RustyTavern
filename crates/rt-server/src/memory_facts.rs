@@ -13,7 +13,7 @@ use rt_core::facts::{self, Change, Proposal};
 use rt_engine::scene::{FactsAsk, queue_facts};
 use rt_store::StoreError;
 use rt_store::generations::{self as gens, About, Facts, GenView, MemoryJob, ReadItem};
-use rt_store::memory::entries::{Memory, MemoryKind, MessageRef, NewMemory};
+use rt_store::memory::entries::{End, Memory, MemoryKind, NewMemory};
 use rt_store::memory::{Range, Source, Told, books, item};
 use rt_store::rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -330,12 +330,14 @@ fn apply(
             source: p.message.is_some(),
         })
         .collect();
-    // Where the story changed: the message named, else the last one read.
+    // Where the story changed: the message named, else the last one read, with
+    // the others it can be from.
     let at = from
-        .last()
-        .map(|m| MessageRef {
+        .split_last()
+        .map(|(last, others)| End {
             chat_id,
-            message_id: m.id,
+            message_id: last.id,
+            read: others.iter().map(|m| m.id).collect(),
         })
         .ok_or_else(|| StoreError::Invalid("this job read no messages".into()))?;
     let hashes: Vec<(i64, &str)> = from.iter().map(|m| (m.id, m.hash.as_str())).collect();

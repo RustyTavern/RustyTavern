@@ -14,7 +14,7 @@ use super::apply::{Apply, damaged};
 use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope, arcs};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
-use crate::memory::entries::{self, MadeFrom, MemoryKind, MessageRef, Mode, Place, Voice};
+use crate::memory::entries::{self, End, MadeFrom, MemoryKind, Mode, Place, Voice};
 use crate::memory::item;
 use crate::memory::{Range, Source, Told, copied_part, json_column};
 
@@ -48,7 +48,7 @@ pub struct BookMemory {
     pub character: Option<i64>,
     /// Where an item ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ended: Vec<MessageRef>,
+    pub ended: Vec<End>,
     /// What a combined one was made from that is not in the copy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<arcs::LeftOut>,
@@ -154,15 +154,11 @@ pub(super) fn gather(
             }
             // An item without the messages it was learned from, or ended at,
             // would count on every branch.
-            let at = |e: &MessageRef| Range {
-                first: e.message_id,
-                last: e.message_id,
-            };
             let mut told = m.tells_of.iter().map(|t| (t.chat_id, t.range));
-            let mut ended = m.ended.iter().map(|e| (e.chat_id, at(e)));
+            let mut ended = m.ended.iter().map(|e| (e.chat_id, end_messages(e)));
             if m.kind.is_item()
                 && !(told.all(|(chat, r)| covers(Some(chat), &[r]))
-                    && ended.all(|(chat, r)| covers(Some(chat), &[r])))
+                    && ended.all(|(chat, all)| covers(Some(chat), &all)))
             {
                 continue;
             }
@@ -361,7 +357,7 @@ impl Apply<'_> {
             return Ok(());
         }
         let ends = self.ends_here(&m.ended)?;
-        let Some(rev) = item::add_ends(self.conn, self.user_id, here, &ends)? else {
+        let Some(rev) = item::add_ends(self.conn, self.user_id, here, ends)? else {
             return Ok(());
         };
         if from_there {
@@ -508,7 +504,7 @@ impl Apply<'_> {
         &self,
         t: &BookMemoryText,
         character: Option<i64>,
-        ended: &[MessageRef],
+        ended: &[End],
     ) -> Result<Checked> {
         checked(entries::text_ok(&t.title, &t.content))?;
         let keywords = checked(entries::clean_keywords(&t.keywords))?;
@@ -530,19 +526,18 @@ impl Apply<'_> {
 
     /// Where an item ended, by the ids here. Without those in a chat that is
     /// in the trash here.
-    fn ends_here(&self, ended: &[MessageRef]) -> Result<Vec<MessageRef>> {
+    fn ends_here(&self, ended: &[End]) -> Result<Vec<End>> {
         let mut ends = Vec::with_capacity(ended.len());
         for e in ended {
-            let at = Range {
-                first: e.message_id,
-                last: e.message_id,
+            // On one branch with the last, or somebody made it up.
+            let (Some(chat_id), mut here) = self.covers(Some(e.chat_id), &end_messages(e))? else {
+                continue;
             };
-            if let (Some(chat_id), _) = self.covers(Some(e.chat_id), &[at])?
-                && let Some(message_id) = self.known(MESSAGE, Some(e.message_id))
-            {
-                ends.push(MessageRef {
+            if let Some(at) = here.pop() {
+                ends.push(End {
                     chat_id,
-                    message_id,
+                    message_id: at.last,
+                    read: here.into_iter().map(|r| r.last).collect(),
                 });
             }
         }
@@ -590,6 +585,16 @@ impl Apply<'_> {
             }
         }
     }
+}
+
+/// The messages an end is about, the one it is at last.
+fn end_messages(e: &End) -> Vec<Range> {
+    let all = e.read.iter().chain([&e.message_id]);
+    all.map(|&id| Range {
+        first: id,
+        last: id,
+    })
+    .collect()
 }
 
 struct Checked {
