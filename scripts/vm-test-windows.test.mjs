@@ -31,6 +31,7 @@ test("tells a blank window from a drawn one, whatever is around it", () => {
   // A 40x40 screen full of colors, with a white window in it that is then painted.
   const python = `
 import sys, tempfile
+sys.dont_write_bytecode = True
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
