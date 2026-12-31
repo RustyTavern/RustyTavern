@@ -62,6 +62,29 @@ struct JobContext {
     /// The last message the job may see.
     history_end: Option<i64>,
     speaker: speaker::Speaker,
+    hears: Hears,
+}
+
+/// Which messages of a group chat the job may have the words of (#1155).
+#[derive(Clone, Copy)]
+enum Hears {
+    /// The user's own words are written, and the user hears everything.
+    Everything,
+    /// What this character heard.
+    Character(i64),
+    /// What everybody heard: nobody knows who will read the text of a feature
+    /// or an extension.
+    WhatAllDo,
+}
+
+impl Hears {
+    fn of(kind: GenKind, speaker: &speaker::Speaker) -> Hears {
+        match (kind, speaker.id) {
+            (GenKind::Impersonate, _) => Hears::Everything,
+            (GenKind::New | GenKind::Swipe | GenKind::Continue, Some(id)) => Hears::Character(id),
+            _ => Hears::WhatAllDo,
+        }
+    }
 }
 
 /// What a part can use while it adds to the prompt.
@@ -113,12 +136,14 @@ pub(crate) async fn preview(
             let conn_view = connections::get(c, gc.user_id, gc.connection_id)?;
             let user = users::by_id(c, gc.user_id)?
                 .ok_or_else(|| rt_store::StoreError::NotFound(format!("User {}", gc.user_id)))?;
+            let speaker = speaker::load(c, &gc, chat_id)?;
             let cx = JobContext {
                 history_end: match part {
                     Some(p) => Some(p.to),
                     None => gens::history_end(c, &gc)?,
                 },
-                speaker: speaker::load(c, &gc, chat_id)?,
+                hears: Hears::of(gc.kind, &speaker),
+                speaker,
                 chat_id,
                 g: gc,
             };
@@ -253,7 +278,7 @@ pub(crate) async fn preview(
     history.add_unbroken(&mut input);
     // Whoever reads the prompt adds its own text.
     if part.is_none() {
-        st::add(st, &history.shown, &mut input);
+        st::add(st, &history.shown, history.first_unheard, &mut input);
     }
     let edited = req.get("prompt").and_then(Value::as_str);
     let preset = if can_call {

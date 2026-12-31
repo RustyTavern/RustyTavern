@@ -150,6 +150,47 @@ pub fn told_ids(conn: &Connection, chat_id: i64, told: &[Told]) -> Result<Vec<i6
     Ok(ids)
 }
 
+impl Range {
+    /// Every message.
+    pub const EVERY: Range = Range {
+        first: 0,
+        last: i64::MAX,
+    };
+}
+
+/// Whether a memory tells of a message, in any chat, that `who` did not hear
+/// (#1155). Without `who`, of one that not everybody heard.
+pub fn tells_unheard(conn: &Connection, who: Option<i64>, m: &entries::Memory) -> Result<bool> {
+    let own = m.chat_id.into_iter();
+    let own = own.flat_map(|chat| m.ranges.iter().map(move |r| (chat, *r)));
+    for (chat, range) in own.chain(m.tells_of.iter().map(|t| (t.chat_id, t.range))) {
+        let found = crate::hearing::unheard(conn, who, chat, range)?;
+        // One in between can be on another branch.
+        if !found.is_empty()
+            && up_to(conn, range.last, range.first)?
+                .iter()
+                .any(|id| found.contains(id))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a memory in a book of `scope` tells of a message that a character
+/// who gets it did not hear. For a group or a chat, that not everybody heard.
+/// Such a memory is turned off where the messages themselves will be missing.
+pub(crate) fn tells_too_much(
+    conn: &Connection,
+    scope: rt_core::settings::Scope,
+    m: &entries::Memory,
+) -> Result<bool> {
+    match scope {
+        rt_core::settings::Scope::Character(id) => tells_unheard(conn, Some(id), m),
+        _ => tells_unheard(conn, None, m),
+    }
+}
+
 /// Those of `ids` that are not on `branch` and every message between them and
 /// it, each with the one it follows there; `None` when that is on the branch.
 /// Messages deleted from the end of a chat are there: the next one follows the

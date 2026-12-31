@@ -182,6 +182,13 @@ pub(super) fn gather(
                 t.tells_of = told;
                 Ok::<_, StoreError>(t)
             };
+            // Without the messages nothing says who did not hear them.
+            let own = (!m.ranges.is_empty()).then_some(m.chat_id).flatten();
+            let missing = own
+                .into_iter()
+                .chain(m.tells_of.iter().map(|t| t.chat_id))
+                .any(|chat| !copied.contains_key(&chat));
+            let private = missing && crate::memory::tells_too_much(conn, b.book.scope, &m)?;
             let mut kept = st_entries(conn, m.id)?;
             let old = stale_versions(conn, m.id)?;
             memories.push(BookMemory {
@@ -195,7 +202,9 @@ pub(super) fn gather(
                 kind: m.kind,
                 mode: m.mode,
                 // An end that does not come along: off, or it would count.
-                enabled: m.enabled && m.ended.iter().all(|e| copied.contains_key(&e.chat_id)),
+                enabled: m.enabled
+                    && !private
+                    && m.ended.iter().all(|e| copied.contains_key(&e.chat_id)),
                 order: m.order,
                 tier: m.tier,
                 place: m.place,

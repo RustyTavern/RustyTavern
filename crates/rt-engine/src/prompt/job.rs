@@ -49,6 +49,10 @@ pub struct LeftOut {
     pub history: History,
     /// History messages they were not there for.
     pub messages: usize,
+    /// Messages they did not hear (#1155): the prompt only says that they
+    /// were whispered.
+    #[serde(default)]
+    pub unheard: usize,
     /// The chat summary was left out because it covers something they
     /// may not know.
     pub summary: bool,

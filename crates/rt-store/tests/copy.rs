@@ -179,6 +179,7 @@ fn say(c: &Connection, user: i64, chat: i64, text: &str, persona: Option<i64>) -
             author_name: "Alice",
             text,
             parent_id: None,
+            heard_by: &[],
             extra: persona.map(|p| json!({ "persona_id": p })),
         },
     )
@@ -328,6 +329,7 @@ async fn world() -> World {
                     author_name: "Mira",
                     text: "Another way",
                     parent_id: Some(first),
+                    heard_by: &[],
                     extra: None,
                 },
             )?
@@ -523,7 +525,7 @@ fn walk(v: &mut Value, uids: &HashMap<(&str, i64), &str>) {
                     "current_version" | "version" => "version",
                     "parent" if is_version => "version",
                     "parent" | "head" | "joined" | "left" | "first" | "last" => "message",
-                    "author" | "character" | "present" => "character",
+                    "author" | "character" | "present" | "heard_by" => "character",
                     "group" => "group",
                     "chat" => "chat",
                     "folder" => "folder",
@@ -1118,6 +1120,7 @@ async fn a_copy_made_while_a_covered_reply_is_written_is_marked() {
                     author_name: "Mira",
                     text: "Reply.",
                     parent_id: None,
+                    heard_by: &[],
                     extra: None,
                 };
                 let reply = conv::append(c, u, chat, &turn)?.message.id;
@@ -2597,4 +2600,77 @@ async fn a_scene_that_is_on_beside_its_arc_stays_on() {
     t.again().await;
     assert_eq!(t.here().await, ["Arc.", "Scene 1."]);
     assert_eq!(t.there().await, ["Arc.", "Scene 1."]);
+}
+
+/// Who hears a message (#1155) goes along, and a memory of it does not become
+/// public on a server that does not have the message.
+#[tokio::test]
+async fn who_hears_a_message_goes_along() {
+    let a = world().await;
+    let (chat, mira) = (a.group_chat, a.mira);
+    let borin = a
+        .server
+        .w(move |c, u| {
+            let members = conv::members(c, chat)?;
+            let borin = members.iter().find(|m| m.character_id != mira);
+            let borin = borin.unwrap().character_id;
+            let secret = say(c, u, chat, "The locket opens the crypt.", None);
+            let list = Edit {
+                heard_by: Some(vec![borin]),
+                ..Edit::default()
+            };
+            conv::edit(c, u, secret, 1, &list)?;
+            for who in [mira, borin] {
+                let scope = SettingScope::Character(who);
+                let book = memory_books::create(c, u, "Notes", scope, 0)?.id;
+                let range = Range {
+                    first: secret,
+                    last: secret,
+                };
+                memory(c, u, book, "The crypt has a lock.", &[range]);
+            }
+            Ok(borin)
+        })
+        .await;
+    let notes = |r: &Records| {
+        let all = r.memory_books.iter().filter(|b| b.name == "Notes");
+        all.map(|b| b.memories[0].enabled).collect::<Vec<_>>()
+    };
+    let sent = a
+        .server
+        .send(Pick {
+            chats: vec![chat],
+            ..Pick::default()
+        })
+        .await;
+    assert!(sent.1.has_private());
+    assert_eq!(notes(&sent.1), [true, true]);
+    let who = sent.1.characters.iter().find(|c| c.meta.id == borin);
+    let who = who.unwrap().meta.uid.clone();
+    let there = sent.1.chats[0].meta.uid.clone();
+    let b = Server::new().await;
+    b.receive(sent).await.unwrap();
+    let (who, there) = (b.by_uid(who).await, b.by_uid(there).await);
+    let secret = b.head(there).await.0;
+    b.w(move |c, u| {
+        assert_eq!(conv::message(c, u, secret)?.heard_by, [who]);
+        Ok(())
+    })
+    .await;
+
+    // Without the chat, each has only their own notes.
+    let sent = a
+        .server
+        .send(Pick {
+            characters: vec![mira, borin],
+            ..Pick::default()
+        })
+        .await;
+    assert!(!sent.1.has_private());
+    let own = |who: i64| {
+        let mut books = sent.1.memory_books.iter();
+        let book = books.find(|b| b.name == "Notes" && b.scope == copy::Scope::Character(who));
+        book.unwrap().memories[0].enabled
+    };
+    assert_eq!((own(mira), own(borin)), (false, true));
 }

@@ -20,6 +20,7 @@
   import CommandHelp from './CommandHelp.svelte';
   import Composer from './Composer.svelte';
   import GuideBar from './GuideBar.svelte';
+  import HeardBy from './HeardBy.svelte';
   import MessageImages from './MessageImages.svelte';
   import MessageBody from './MessageBody.svelte';
   import UnsentMessage from './UnsentMessage.svelte';
@@ -41,6 +42,7 @@
   import { askConfirm } from '../../lib/ui/dialog.svelte';
   import { closable } from '../../lib/ui/back.svelte';
   import * as selection from '../../lib/chat/selection';
+  import { heardByText } from '../../lib/chat/hearing';
 
   let { id, active }: { id: number; active: boolean } = $props();
 
@@ -149,7 +151,18 @@
   let showMembers = $state(false);
   /** In a group: write the next message as this member instead of as you. */
   let writeAs = $state<number | 'narrator' | 'system' | null>(null);
+  /** In a group: who hears the next message; empty for everybody. */
+  let hearers = $state.raw<number[]>([]);
+  let pickingHearers = $state(false);
   const group = $derived(chat.kind === 'group');
+
+  /** For one message only: forgotten, it would keep the next ones from everybody. */
+  function takeHearers(): number[] {
+    const taken = group ? hearers : [];
+    hearers = [];
+    pickingHearers = false;
+    return taken;
+  }
   const speakers = $derived(chat.activeMembers.filter((m) => !m.muted));
 
   $effect(() => {
@@ -347,12 +360,12 @@
 
   async function sendNow(text: string, images: string[] = []): Promise<void> {
     if (writeAs !== null) {
-      const sent = chat.sendAs(writeAs, text, images);
+      const sent = chat.sendAs(writeAs, text, images, takeHearers());
       list?.scrollToBottom();
       await sent;
       return;
     }
-    const sent = chat.send(text, images, true);
+    const sent = chat.send(text, images, true, takeHearers());
     list?.scrollToBottom();
     // Sending asks for a reply, as people expect; a failed send asks for nothing.
     if (await sent) await chat.replyAsked;
@@ -361,12 +374,12 @@
   /** Stores a message as yourself and asks for no reply, so several can be written before one answer. */
   async function addNow(text: string, images: string[] = []): Promise<void> {
     if (writeAs !== null) {
-      const sent = chat.sendAs(writeAs, text, images);
+      const sent = chat.sendAs(writeAs, text, images, takeHearers());
       list?.scrollToBottom();
       await sent;
       return;
     }
-    const sent = chat.send(text, images);
+    const sent = chat.send(text, images, false, takeHearers());
     list?.scrollToBottom();
     await sent;
   }
@@ -460,7 +473,7 @@
       app.toast(t('chat.view.personaSet', { name: found.name }));
     },
     async sendAs(who, text) {
-      const sent = chat.sendAs(who, text);
+      const sent = chat.sendAs(who, text, [], takeHearers());
       list?.scrollToBottom();
       await sent;
     },
@@ -575,6 +588,7 @@
           {#each chat.pending as p (p.op_id)}
             <div class="pending">
               <UnsentMessage m={p}>
+                {#if p.heard_by?.length}<p class="muted heard-by">{heardByText(chat.members, p.heard_by)}</p>{/if}
                 <div class="md-wrap"><MessageBody text={chat.fillNames(p.text, { author_kind: p.send_as ?? 'user' })} /><MessageImages hashes={p.images ?? []} /></div>
               </UnsentMessage>
             </div>
@@ -655,6 +669,14 @@
               onchange={(v) => (writeAs = v === '' ? null : v === 'narrator' || v === 'system' ? v : Number(v))}
             />
           </label>
+          <button class={['chip', { private: hearers.length > 0 }]} aria-expanded={pickingHearers} onclick={() => (pickingHearers = !pickingHearers)}>
+            {hearers.length ? heardByText(chat.members, hearers) : t('chat.heardBy.all')}
+          </button>
+          {#if pickingHearers}
+            <div class="hearers">
+              <HeardBy members={chat.members} author={typeof writeAs === 'number' ? writeAs : null} value={hearers} onchange={(v) => (hearers = v)} />
+            </div>
+          {/if}
         </div>
       {/if}
       {#if replyButtons.length > 0}
@@ -748,6 +770,9 @@
   .speakers { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 8px 0; font-size: var(--text-md); border-top: 1px solid var(--border); background: var(--bg-2); }
   .speakers .spacer { flex: 1; }
   .chip { border-radius: var(--radius-lg); padding: 2px 10px; font-size: var(--text-md); }
+  .chip.private { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .hearers { flex-basis: 100%; }
+  .heard-by { margin: 0 0 4px; font-size: var(--text-sm); }
   .select-bar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px calc(8px + var(--safe-b)); border-top: 1px solid var(--border); background: var(--bg-2); font-size: var(--text-lg); }
   .select-bar .spacer { flex: 1; }
   .composer-wrap { flex: none; padding-bottom: var(--safe-b); }

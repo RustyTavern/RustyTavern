@@ -201,7 +201,8 @@ pub(super) fn may_move_to(conn: &Connection, book_id: i64, scope: Scope) -> Resu
 ///
 /// When its character only knows what they were there for (`limited`), an end
 /// in this chat that they missed is no end to them: they never learned of it,
-/// and do not get what took its place either.
+/// and do not get what took its place either. The same goes for everybody at
+/// an end they did not hear (#1155).
 pub(super) fn holds(
     conn: &Connection,
     m: &Memory,
@@ -219,8 +220,8 @@ pub(super) fn holds(
     let mut ends: Vec<i64> = m.ended.iter().map(|e| e.message_id).collect();
     ends.retain(|id| path.contains(id));
     match m.character_id {
-        Some(who) if limited => Ok(crate::presence::seen_by(conn, who, &ends)?.is_empty()),
-        _ => Ok(ends.is_empty()),
+        Some(who) => Ok(crate::presence::known_to(conn, who, limited, chat_id, &ends)?.is_empty()),
+        None => Ok(ends.is_empty()),
     }
 }
 
@@ -257,13 +258,13 @@ pub fn known(
             {
                 continue;
             }
-            if limited {
-                let told = memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
-                let told: Vec<i64> = told.map(|t| t.range.last).collect();
-                let seen = crate::presence::seen_by(conn, character, &told)?;
-                if !told.iter().all(|id| seen.contains(id)) {
-                    continue;
-                }
+            let told = memory.tells_of.iter().filter(|t| t.chat_id == chat_id);
+            let told: Vec<i64> = told.map(|t| t.range.last).collect();
+            let knows = crate::presence::known_to(conn, character, limited, chat_id, &told)?;
+            if !told.iter().all(|id| knows.contains(id))
+                || super::tells_unheard(conn, Some(character), &memory)?
+            {
+                continue;
             }
             out.push(Known { memory, of_chat });
         }
@@ -279,7 +280,8 @@ pub struct Witness {
 }
 
 /// A member's name in this chat, and those of `messages` they know of: all,
-/// unless they are limited to what they were there for (GRP-07).
+/// unless they are limited to what they were there for (GRP-07), but never
+/// one they did not hear (#1155).
 pub fn witnessed(
     conn: &Connection,
     chat_id: i64,
@@ -299,11 +301,9 @@ pub fn witnessed(
         return invalid("this character is not in the chat; pick one who is");
     };
     let limited = History::parse(&history).unwrap_or_default() != History::All;
-    if limited {
-        let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
-        let seen = crate::presence::seen_by(conn, character, &ids)?;
-        messages.retain(|m| seen.contains(&m.id));
-    }
+    let ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
+    let known = crate::presence::known_to(conn, character, limited, chat_id, &ids)?;
+    messages.retain(|m| known.contains(&m.id));
     Ok(Witness { name, limited })
 }
 

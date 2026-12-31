@@ -177,6 +177,7 @@ export const memory = {
     item: '{memory} ({book})',
     budget: 'no room in the World Info budget',
     notThere: 'the speaker was not there for the messages it tells of',
+    notHeard: 'the speaker did not hear a message it tells of',
   },
   book: {
     name: 'Name of the new book',

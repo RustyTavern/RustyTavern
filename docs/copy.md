@@ -44,6 +44,6 @@ Before anything is added the database is backed up (`before-copy` in the backups
 Code: `crates/rt-store/src/copy/` (what goes along, storing it), `crates/rt-server/src/copy/` (the file, links, the background job).
 
 - **Ids.** Row ids differ between servers, so every copied record has a uid that is the same on both, in `copied_records`. It is assigned the first time a record is copied out. The receiver also keeps the sending server's id, the record's id and revision there, and its own revision right after the copy. A later push back can compare those: equal revisions mean the record has not changed since.
-- **The file** is a zip: `bundle.json` (format, version, server id), `records.json`, and `blobs/<blake3>` for each image. The receiver checks all of it: hashes, uids, that every reference stays inside the copy, card and setting formats.
+- **The file** is a zip: `bundle.json` (format, version, server id; version 2 only when a message is for some members to hear, which older servers would show to everybody), `records.json`, and `blobs/<blake3>` for each image. The receiver checks all of it: hashes, uids, that every reference stays inside the copy, card and setting formats.
 - **The receiver always downloads.** The Android server listens on the phone only, so nothing can push to it.
 - **The code** has 58 random bits. Only its hash is kept, in memory. It is in the link's fragment and in request bodies, so it is not in logs.

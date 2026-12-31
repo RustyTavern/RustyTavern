@@ -194,6 +194,7 @@ fn into_chat(
                     extra: None,
                 },
             )?;
+            crate::hearing::pass_on(conn, head, id, character)?;
             let message = conv::view_one(conn, chat_id, id)?;
             conv::touch(
                 conn,

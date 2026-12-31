@@ -171,6 +171,15 @@ export const chat = {
     narrator: 'Narrator',
     system: 'System note',
   },
+  heardBy: {
+    label: 'Heard by',
+    everyone: 'Everyone',
+    all: 'Everyone hears this',
+    change: 'Who hears this',
+    hint: 'For the others, the prompt says that something was whispered, without the words',
+    only: { one: 'Only {names} hears this', other: 'Only {names} hear this' },
+    unknown: 'someone else',
+  },
   conflict: {
     title: 'Changed on another device',
     body: 'This message was edited somewhere else after you started. Nothing was overwritten. Choose what to keep.',
@@ -490,7 +499,11 @@ export const chat = {
       one: '{name} was not in the chat for {count} message, so it is left out.',
       other: '{name} was not in the chat for {count} messages, so they are left out.',
     },
-    summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for.',
+    unheard: {
+      one: '{name} did not hear {count} message, so the prompt only says that it was whispered.',
+      other: '{name} did not hear {count} messages, so the prompt only says that they were whispered.',
+    },
+    summaryLeftOut: 'The summary is left out: it covers messages {name} was not there for or did not hear.',
     recalled: { one: 'Recalled {count} earlier message', other: 'Recalled {count} earlier messages' },
     recalledFor: 'Message {number}, {name}. Matched: {words}',
     firstCalls: 'The preset starts the reply with: {calls}. The results are added when they have run.',

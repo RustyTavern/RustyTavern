@@ -191,9 +191,10 @@
       {#if notice}
         <p class="error refused" role="alert">{notice}</p>
       {/if}
-      {#if preview.left_out && (preview.left_out.messages || preview.left_out.summary)}
+      {#if preview.left_out && (preview.left_out.messages || preview.left_out.unheard || preview.left_out.summary)}
         <p class="muted small left-out">
           {#if preview.left_out.messages}{t('chat.prompt.leftOut', { name: preview.left_out.name, count: preview.left_out.messages })}{/if}
+          {#if preview.left_out.unheard}{t('chat.prompt.unheard', { name: preview.left_out.name, count: preview.left_out.unheard })}{/if}
           {#if preview.left_out.summary}{t('chat.prompt.summaryLeftOut', { name: preview.left_out.name })}{/if}
         </p>
       {/if}

@@ -186,6 +186,7 @@ impl World {
                     author_name: "Alice",
                     text: "Hello.",
                     parent_id: None,
+                    heard_by: &[],
                     extra: None,
                 };
                 let said = conv::append(tx, user, chat, &turn)?.message;

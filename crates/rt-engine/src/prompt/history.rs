@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The chat history: what the speaker knows of it (GRP-07), with
-//! prompt-only regex scripts applied (PRM-07) and images marked.
+//! The chat history: what the speaker knows of it (GRP-07) and heard of it
+//! (#1155), with prompt-only regex scripts applied (PRM-07) and images marked.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,10 +10,12 @@ use rt_core::names;
 use rt_prompt::scripts::{Budget, Prepared, Skipped, Stage, Target};
 use rt_prompt::{Input, Role, Turn};
 use rt_store::generations::{self as gens, HistoryTurn};
+use rt_store::hearing;
+use rt_store::memory::Range;
 use rt_store::rusqlite::Connection;
 
 use super::job::LeftOut;
-use super::{JobContext, PromptContext, memory, recall, summary, tracker};
+use super::{Hears, JobContext, PromptContext, memory, recall, summary, tracker};
 
 pub(super) struct Loaded {
     /// Hidden messages already left out.
@@ -26,6 +28,13 @@ pub(super) struct Loaded {
     /// Who `{{char}}` is in messages no character wrote.
     first_member: String,
     spoke_before: bool,
+    /// The messages of the chat that the speaker did not hear, on any branch
+    /// and deleted ones too: a text can still tell of those.
+    unheard: HashSet<i64>,
+    /// The first of them on this branch.
+    first_unheard: Option<i64>,
+    /// For each of `turns` among them, the members who did hear it.
+    told_to: HashMap<i64, Vec<String>>,
 }
 
 /// A message of the branch, whether or not it is in the history: a summary,
@@ -97,7 +106,34 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
             })
         }
     };
+    let unheard = match cx.hears {
+        Hears::Everything => HashSet::new(),
+        Hears::Character(who) => hearing::unheard(c, Some(who), cx.chat_id, Range::EVERY)?,
+        Hears::WhatAllDo => hearing::unheard(c, None, cx.chat_id, Range::EVERY)?,
+    };
+    let mut told_to = HashMap::new();
+    if !unheard.is_empty() {
+        let names: HashMap<i64, String> = rt_store::conversation::members(c, cx.chat_id)?
+            .into_iter()
+            .map(|m| (m.character_id, m.name))
+            .collect();
+        for h in turns.iter().filter(|h| unheard.contains(&h.id)) {
+            let mut who = Vec::new();
+            for id in hearing::of(c, h.id)? {
+                // A character's words sent by the user have no id.
+                let name = names.get(&id).filter(|n| **n != h.name);
+                who.extend(name.filter(|_| h.author_id != Some(id)).cloned());
+            }
+            told_to.insert(h.id, who);
+        }
+    }
     Ok(Loaded {
+        first_unheard: branch
+            .iter()
+            .map(|&(id, _)| id)
+            .find(|id| unheard.contains(id)),
+        unheard,
+        told_to,
         turns,
         all,
         there,
@@ -145,6 +181,8 @@ pub(super) struct Added {
     all: Vec<i64>,
     pub(super) skipped: Vec<Skipped>,
     pub(super) left_out: Option<LeftOut>,
+    /// The first message on the branch that the speaker did not hear.
+    pub(super) first_unheard: Option<i64>,
     /// All the speaker may know, also what a summary or a memory takes out
     /// of the history later. Empty when nothing is to be recalled.
     pub(super) known: Vec<recall::Known>,
@@ -169,9 +207,36 @@ pub(super) fn add(
     input: &mut Input,
 ) -> Added {
     let mut turns = loaded.turns;
-    let left_out = loaded
+    let deaf_to = |s: &summary::Applies| {
+        let mut told = s.covered.iter().chain(&s.tells_of);
+        told.any(|id| loaded.unheard.contains(id))
+    };
+    let summary_unheard = summary.as_ref().is_some_and(deaf_to);
+    if summary_unheard {
+        *summary = None;
+    }
+    memories.leave_out_unheard(&loaded.unheard);
+    if let Some(first) = loaded.first_unheard {
+        trackers.retain(|s| !s.tells_of(first));
+    }
+    let mut left_out = loaded
         .there
         .map(|there| limit(&mut turns, &there, summary, memories, trackers, cx));
+    let unheard = turns
+        .iter()
+        .filter(|h| loaded.unheard.contains(&h.id))
+        .count();
+    if summary_unheard || unheard > 0 {
+        let out = left_out.get_or_insert_with(|| LeftOut {
+            name: cx.speaker.name.clone(),
+            history: cx.speaker.knows,
+            messages: 0,
+            unheard: 0,
+            summary: false,
+        });
+        out.unheard = unheard;
+        out.summary |= summary_unheard;
+    }
     // Scripts change the copy of the history sent to the model; stored
     // messages stay as they are.
     let mut scripts = Prepared::new(cx.scripts, Stage::Prompt);
@@ -187,6 +252,15 @@ pub(super) fn add(
         .map(|h| {
             shown.push(h.id);
             let role = role_of(&h.author_kind);
+            // None of its words, so there is nothing for scripts, recall or
+            // a model that sees images.
+            if let Some(to) = loaded.told_to.get(&h.id) {
+                return Turn {
+                    role,
+                    text: whispered(role, &h.name, to, &input.user_name),
+                    name: h.name,
+                };
+            }
             let target = match role {
                 Role::User => Some(Target::Input),
                 Role::Character => Some(Target::Output),
@@ -237,6 +311,7 @@ pub(super) fn add(
         all: loaded.all,
         skipped,
         left_out,
+        first_unheard: loaded.first_unheard,
         known,
     }
 }
@@ -291,7 +366,27 @@ fn limit(
         history: cx.speaker.knows,
         // Hidden and deleted ones are in nobody's history.
         messages: before - turns.len(),
+        unheard: 0,
         summary: summary_dropped,
+    }
+}
+
+/// What a member who did not hear a message gets in its place.
+fn whispered(role: Role, name: &str, to: &[String], user_name: &str) -> String {
+    // The user hears everything.
+    let user = (role == Role::Character).then_some(user_name);
+    let to: Vec<&str> = user
+        .into_iter()
+        .chain(to.iter().map(String::as_str))
+        .collect();
+    let to = match to.as_slice() {
+        [] => "someone else".to_string(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    match role {
+        Role::System => format!("*Something is told only to {to}.*"),
+        _ => format!("*{name} whispers something to {to}.*"),
     }
 }
 
@@ -300,5 +395,25 @@ pub(super) fn role_of(author_kind: &str) -> Role {
         "user" => Role::User,
         "character" => Role::Character,
         _ => Role::System,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_notice_says_who_whispered_and_to_whom() {
+        let to = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let user = whispered(Role::User, "Sam", &to(&["Priya"]), "Sam");
+        assert_eq!(user, "*Sam whispers something to Priya.*");
+        let user = whispered(Role::User, "Sam", &to(&["Priya", "Bo", "Cy"]), "Sam");
+        assert_eq!(user, "*Sam whispers something to Priya, Bo and Cy.*");
+        let character = whispered(Role::Character, "Arlen", &to(&["Priya"]), "Sam");
+        assert_eq!(character, "*Arlen whispers something to Sam and Priya.*");
+        let character = whispered(Role::Character, "Arlen", &[], "Sam");
+        assert_eq!(character, "*Arlen whispers something to Sam.*");
+        let narrator = whispered(Role::System, "Narrator", &to(&["Priya"]), "Sam");
+        assert_eq!(narrator, "*Something is told only to Priya.*");
     }
 }

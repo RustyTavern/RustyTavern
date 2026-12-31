@@ -70,6 +70,8 @@ pub struct NewTurn<'a> {
     pub images: &'a [String],
     /// Defaults to the chat's head. Another message makes a new branch.
     pub parent_id: Option<i64>,
+    /// The members who hear it; empty for everybody. In group chats only.
+    pub heard_by: &'a [i64],
     pub extra: Option<Value>,
 }
 
@@ -120,6 +122,7 @@ pub fn append(
             extra: turn.extra.as_ref(),
         },
     )?;
+    crate::hearing::pick(conn, chat_id, id, turn.heard_by)?;
     let message = view_one(conn, chat_id, id)?;
     let chat_rev = touch(
         conn,
@@ -140,6 +143,8 @@ pub struct Edit {
     /// An empty string removes the reasoning block.
     pub reasoning: Option<String>,
     pub hidden: Option<bool>,
+    /// Who hears it from now on; an empty list is everybody.
+    pub heard_by: Option<Vec<i64>>,
 }
 
 pub(crate) fn changed(
@@ -248,6 +253,11 @@ pub fn edit(
              WHERE id = ?1",
             params![message_id, hidden],
         )?;
+    }
+    // This marks nothing either: what a text tells of is checked against the
+    // lists each time a prompt is built.
+    if let Some(who) = &e.heard_by {
+        crate::hearing::pick(conn, row.chat_id, message_id, who)?;
     }
     if e.text.is_some() || e.reasoning.is_some() {
         crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;

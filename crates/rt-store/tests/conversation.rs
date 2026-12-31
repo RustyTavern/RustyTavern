@@ -84,6 +84,7 @@ impl World {
                     author_name: "Alice",
                     text,
                     parent_id: None,
+                    heard_by: &[],
                     extra: None,
                 },
             )
@@ -900,6 +901,7 @@ async fn versions_survive_copies_and_branches() {
                 author_name: "Alice",
                 text: "other way",
                 parent_id: Some(id),
+                heard_by: &[],
                 extra: None,
             },
         )
