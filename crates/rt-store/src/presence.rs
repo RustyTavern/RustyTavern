@@ -85,16 +85,40 @@ pub(crate) fn knowing(conn: &Connection, message_id: i64) -> Result<Option<Vec<i
     if who.is_empty() {
         return Ok(None);
     }
-    let author: Option<i64> = conn
+    who.extend(author(conn, message_id)?);
+    who.sort_unstable();
+    who.dedup();
+    Ok(Some(who))
+}
+
+/// The character who wrote a message, if one did.
+pub(crate) fn author(conn: &Connection, message_id: i64) -> Result<Option<i64>> {
+    Ok(conn
         .prepare_cached(
             "SELECT CASE WHEN author_kind = 'character' THEN author_id END
              FROM messages WHERE id = ?1",
         )?
-        .query_row(params![message_id], |r| r.get(0))?;
-    who.extend(author);
-    who.sort_unstable();
-    who.dedup();
-    Ok(Some(who))
+        .query_row(params![message_id], |r| r.get(0))?)
+}
+
+/// Of `ids`, messages of `chat_id`, those a character knows of: the ones they
+/// heard (#1155) and, when they only know what they were there for
+/// (`limited`), were there for.
+pub(crate) fn known_to(
+    conn: &Connection,
+    character_id: i64,
+    limited: bool,
+    chat_id: i64,
+    ids: &[i64],
+) -> Result<HashSet<i64>> {
+    let mut known = if limited {
+        seen_by(conn, character_id, ids)?
+    } else {
+        ids.iter().copied().collect()
+    };
+    let unheard = crate::hearing::unheard_of(conn, character_id, chat_id, ids.iter().copied())?;
+    known.retain(|id| !unheard.contains(id));
+    Ok(known)
 }
 
 /// The members listed for a message, in id order.

@@ -86,6 +86,7 @@ impl World {
                     author_name: "Alice",
                     text,
                     parent_id: None,
+                    heard_by: &[],
                     extra: None,
                 },
             )
@@ -390,6 +391,7 @@ async fn the_prompt_uses_the_summary_only_on_a_branch_through_it() {
                     author_name: "Alice",
                     text: "elsewhere",
                     parent_id: Some(parent),
+                    heard_by: &[],
                     extra: None,
                 },
             )

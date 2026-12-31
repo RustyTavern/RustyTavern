@@ -70,6 +70,7 @@ fn say_after(c: &Connection, user: i64, chat: i64, text: &str, parent: Option<i6
         author_name: "Alice",
         text,
         parent_id: parent,
+        heard_by: &[],
         extra: None,
     };
     conv::append(c, user, chat, &turn).unwrap().message.id

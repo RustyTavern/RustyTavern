@@ -11,7 +11,7 @@ async fn rev(g: &Gen, chat: i64) -> i64 {
     chat_view(g, chat).await["rev"].as_i64().unwrap()
 }
 
-async fn member(g: &Gen, chat: i64, path: &str, op: &str, body: Value) {
+pub(super) async fn member(g: &Gen, chat: i64, path: &str, op: &str, body: Value) {
     let mut body = body;
     body["op_id"] = json!(op);
     body["base_rev"] = json!(rev(g, chat).await);
@@ -23,7 +23,7 @@ async fn member(g: &Gen, chat: i64, path: &str, op: &str, body: Value) {
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
-async fn say_in(g: &Gen, chat: i64, op: &str, text: &str) -> i64 {
+pub(super) async fn say_in(g: &Gen, chat: i64, op: &str, text: &str) -> i64 {
     let (s, _, j) = send(
         &g.h.app,
         post_local(
@@ -36,7 +36,7 @@ async fn say_in(g: &Gen, chat: i64, op: &str, text: &str) -> i64 {
     j["message"]["id"].as_i64().unwrap()
 }
 
-async fn preview_for(g: &Gen, chat: i64, who: i64) -> Value {
+pub(super) async fn preview_for(g: &Gen, chat: i64, who: i64) -> Value {
     let (s, _, p) = send(
         &g.h.app,
         post_local(
@@ -49,7 +49,7 @@ async fn preview_for(g: &Gen, chat: i64, who: i64) -> Value {
     p
 }
 
-async fn save_summary(g: &Gen, op: &str, base: i64, text: &str, last: i64) -> i64 {
+pub(super) async fn save_summary(g: &Gen, op: &str, base: i64, text: &str, last: i64) -> i64 {
     let (s, _, j) = send(
         &g.h.app,
         post_local(
@@ -201,7 +201,7 @@ async fn hide(g: &Gen, id: i64) {
     assert_eq!(s, StatusCode::OK, "{j}");
 }
 
-async fn memory_of(g: &Gen, book: i64, op: &str, text: &str, from: i64, to: i64) {
+pub(super) async fn memory_of(g: &Gen, book: i64, op: &str, text: &str, from: i64, to: i64) {
     let (s, _, j) = send(
         &g.h.app,
         post_local(
@@ -302,7 +302,7 @@ async fn hidden_messages_still_count_as_missed() {
     );
 }
 
-async fn delete(g: &Gen, id: i64) {
+pub(super) async fn delete(g: &Gen, id: i64) {
     let rev = g.message(id).await["rev"].clone();
     let (s, _, j) = send(
         &g.h.app,
@@ -671,7 +671,7 @@ async fn a_summary_started_over_by_hand_stays_from_who_missed_a_deleted_message(
     }
 }
 
-async fn copy_upto(g: &Gen, op: &str, upto: i64) -> i64 {
+pub(super) async fn copy_upto(g: &Gen, op: &str, upto: i64) -> i64 {
     let path = format!("/api/chats/{}/duplicate", g.chat);
     let copy = ok(g, &path, json!({"op_id": op, "upto": upto})).await;
     copy["chat_id"].as_i64().unwrap()

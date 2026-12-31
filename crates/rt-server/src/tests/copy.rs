@@ -280,6 +280,37 @@ async fn as_a_file_without_keys_or_accounts() {
     assert_eq!(count(&b, "characters").await, 1);
 }
 
+/// An older server would show everybody a message for some (#1155), so it has
+/// to refuse the copy. It can still read all others.
+#[tokio::test]
+async fn a_copy_with_a_private_message_has_a_newer_version() {
+    let version = |file: Vec<u8>| {
+        let mut zip = zip::ZipArchive::new(Cursor::new(file)).unwrap();
+        let v: Value = serde_json::from_reader(zip.by_name("bundle.json").unwrap()).unwrap();
+        v["version"].as_i64().unwrap()
+    };
+    let a = sender().await;
+    assert_eq!(version(a.file().await), 1);
+    let (chat, who) = (a.chat, a.character);
+    a.h.store
+        .write(Durability::Full, move |tx| {
+            // One member is enough of a group here.
+            tx.execute("UPDATE chats SET kind = 'group' WHERE id = ?1", [chat])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let body = json!({"op_id": "say-in-private", "text": "Only you.", "heard_by": [who]});
+    ok(&a.h, &format!("/api/chats/{chat}/messages"), body).await;
+    let file = a.file().await;
+    assert_eq!(version(file.clone()), 2);
+    let b = harness(AuthMode::Local).await;
+    let (status, v) = import(&b, "import-private", file).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(ended(&b).await["phase"], "done");
+    assert_eq!(count(&b, "message_listeners").await, 1);
+}
+
 /// Changes a file of the zip, or leaves it out.
 type Change<'a> = &'a dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>;
 
@@ -321,7 +352,7 @@ async fn files_that_are_not_a_whole_copy() {
         ),
         (
             "from a newer version",
-            remake(&swapped("\"version\":1", "\"version\":2")),
+            remake(&swapped("\"version\":1", "\"version\":3")),
             "newer",
         ),
         (

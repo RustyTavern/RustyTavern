@@ -156,6 +156,12 @@ pub struct Records {
 }
 
 impl Records {
+    /// Whether some message is only for some members to hear.
+    pub fn has_private(&self) -> bool {
+        let mut messages = self.chats.iter().flat_map(|c| &c.messages);
+        messages.any(|m| !m.heard_by.is_empty())
+    }
+
     /// The hashes of every image the records name.
     pub fn images(&self) -> BTreeSet<&str> {
         let mut out = BTreeSet::new();
@@ -342,6 +348,9 @@ pub struct Message {
     pub edits: Vec<Edit>,
     pub lore: Vec<Lore>,
     pub present: Vec<i64>,
+    /// Who hears it, when not everybody does (#1155).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard_by: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

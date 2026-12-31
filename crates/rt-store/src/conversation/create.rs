@@ -189,6 +189,7 @@ pub fn duplicate(
         crate::lore_uses::copy(conn, *id, new_id)?;
         crate::message_versions::copy(conn, *id, new_id)?;
         crate::presence::copy(conn, *id, new_id)?;
+        crate::hearing::copy(conn, *id, new_id)?;
         map.insert(*id, new_id);
     }
     let all = map.clone();
@@ -244,9 +245,13 @@ fn told_aside(
     Ok(aside)
 }
 
+/// Who was there for a message, and who heard it; `None` for everybody.
+type Knowing = (Option<Vec<i64>>, Option<Vec<i64>>);
+
 /// The messages off `path` that say who missed something a topic tells of
 /// (#1060). It can tell of all that comes after `path`, which a copy must not
-/// get, so these stand for the others that the same members were there for.
+/// get, so these stand for the others that the same members were there for
+/// and heard.
 /// Of each run of messages down to one it tells of: the first that each set
 /// of members was there for, and the last such that it tells of. Whether a
 /// member missed something, and whether that was before they were first there,
@@ -256,7 +261,7 @@ fn stand_ins(
     tree: &Tree,
     path: &HashSet<i64>,
     ranges: &[Range],
-    there: &mut HashMap<i64, Option<Vec<i64>>>,
+    there: &mut HashMap<i64, Knowing>,
 ) -> Result<HashSet<i64>> {
     let mut told: HashSet<i64> = HashSet::new();
     for r in ranges {
@@ -275,7 +280,8 @@ fn stand_ins(
         let run: Vec<i64> = tree.up(end).take_while(|id| !path.contains(id)).collect();
         for &id in &run {
             if let Entry::Vacant(e) = there.entry(id) {
-                e.insert(crate::presence::knowing(conn, id)?);
+                let present = crate::presence::knowing(conn, id)?;
+                e.insert((present, crate::hearing::audience(conn, id)?));
             }
         }
         let (mut first, mut last) = (HashMap::new(), HashMap::new());

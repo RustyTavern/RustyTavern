@@ -1009,6 +1009,13 @@ impl Apply<'_> {
                 )?
                 .execute(params![id, self.local(CHARACTER, *who)?])?;
         }
+        for who in &m.heard_by {
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO message_listeners (message_id, character_id) VALUES (?1, ?2)",
+                )?
+                .execute(params![id, self.local(CHARACTER, *who)?])?;
+        }
         Ok(())
     }
 

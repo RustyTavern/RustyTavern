@@ -21,6 +21,7 @@
   let books = $state.raw<FullMemoryBook[] | null>(null);
   let messages = $state.raw<Messages | null>(null);
   let leftOut = $state.raw<MemoryLeftOut[]>([]);
+  const why = { budget: 'memory.leftOut.budget', not_there: 'memory.leftOut.notThere', not_heard: 'memory.leftOut.notHeard' } as const;
   let error = $state('');
   let name = $state('');
   let place = $state('');
@@ -165,7 +166,7 @@
           <h3>{t('memory.leftOut.title')}</h3>
           <ul>
             {#each leftOut as m (m.memory_id)}
-              <li>{t('memory.leftOut.item', { memory: m.memory, book: m.book })}: {m.why === 'budget' ? t('memory.leftOut.budget') : t('memory.leftOut.notThere')}</li>
+              <li>{t('memory.leftOut.item', { memory: m.memory, book: m.book })}: {t(why[m.why])}</li>
             {/each}
           </ul>
         </div>

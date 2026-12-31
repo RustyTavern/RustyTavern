@@ -66,6 +66,7 @@ fn say(c: &Connection, user: i64, chat: i64) -> i64 {
         author_name: "Alice",
         text: "line",
         parent_id: None,
+        heard_by: &[],
         extra: None,
     };
     conv::append(c, user, chat, &turn).unwrap().message.id
@@ -792,6 +793,7 @@ async fn a_version_that_covers_another_branch_is_not_marked() {
             author_name: "Alice",
             text: "another way",
             parent_id: Some(w.ids[0]),
+            heard_by: &[],
             extra: None,
         };
         let beside = conv::append(w.c, w.user, w.chat, &turn)?.message.id;
@@ -921,6 +923,7 @@ async fn deleting_several_messages_marks_only_summaries_that_cover_one_of_them()
             author_name: "Alice",
             text: "another way",
             parent_id: Some(w.ids[0]),
+            heard_by: &[],
             extra: None,
         };
         let beside = conv::append(w.c, w.user, w.chat, &turn)?.message.id;
@@ -1053,6 +1056,7 @@ impl World<'_> {
             author_name: "Sera",
             text: "Reply.",
             parent_id: None,
+            heard_by: &[],
             extra: None,
         };
         let id = conv::append(self.c, self.user, self.chat, &turn)

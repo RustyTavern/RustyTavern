@@ -1174,6 +1174,36 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
          WHERE chat_id = ?1",
         params![chat_id],
     )?;
+    // Without the messages nothing says who did not hear them.
+    let told: Vec<i64> = conn
+        .prepare_cached(
+            "SELECT e.id FROM memory_entries e WHERE e.book_id IS NOT NULL AND e.enabled = 1
+               AND (e.chat_id = ?1
+                    OR EXISTS (SELECT 1 FROM json_each(e.extra, '$.tells_of') t
+                               WHERE json_extract(t.value, '$.chat_id') = ?1))
+               AND EXISTS (SELECT 1 FROM message_listeners l JOIN messages m ON m.id = l.message_id
+                           WHERE m.chat_id = ?1)",
+        )?
+        .query_map(params![chat_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut unheard = Vec::new();
+    for id in told {
+        // Also one in the trash, or in a book that is: it can come back.
+        let Some(m) = anywhere(conn, user_id, id)? else {
+            continue;
+        };
+        let Some(scope) = super::books::scope_anywhere(conn, user_id, m.book_id)? else {
+            continue;
+        };
+        if super::tells_too_much(conn, scope, &m)? {
+            conn.execute(
+                "UPDATE memory_entries SET enabled = 0, rev = rev + 1, updated_at = ?2
+                 WHERE id = ?1",
+                params![id, now_secs()],
+            )?;
+            unheard.push(id);
+        }
+    }
     // Without its end an item would count again, in every chat.
     let off: Vec<i64> = conn
         .prepare_cached(
@@ -1210,6 +1240,7 @@ pub(super) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resu
         .query_map(params![chat_id, now_secs()], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     tell_updated(conn, user_id, &ids)?;
+    tell_updated(conn, user_id, &unheard)?;
     tell_updated(conn, user_id, &off)
 }
 

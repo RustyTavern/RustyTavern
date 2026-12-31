@@ -23,6 +23,7 @@ fn message() -> MessageView {
         author_id: Some(3),
         author_name: "Ava".into(),
         hidden: false,
+        heard_by: vec![3],
         status: "complete".into(),
         active_swipe: 1,
         swipe_count: 2,

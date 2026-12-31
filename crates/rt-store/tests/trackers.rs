@@ -93,6 +93,7 @@ impl W<'_> {
                 author_name: "Alice",
                 text,
                 parent_id: None,
+                heard_by: &[],
                 extra: None,
             },
         )
