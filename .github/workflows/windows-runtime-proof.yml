@@ -1,0 +1,48 @@
+name: Windows runtime proof (temporary, not for main)
+
+# Packs the programs of v0.5.1 again with this branch's scripts, for #1168.
+# It releases and publishes nothing. Runs only for pushes to this one branch.
+on:
+  push:
+    branches: [claude/project-thread-9k2409]
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - run: bash scripts/setup-build.sh
+      - name: Pack the released programs with package.sh
+        run: |
+          mkdir -p "$RUNNER_TEMP/old" "$RUNNER_TEMP/bin" "$RUNNER_TEMP/unpacked"
+          curl -sSfL -o "$RUNNER_TEMP/old.zip" https://github.com/RustyTavern/RustyTavern/releases/download/v0.5.1/rustytavern-v0.5.1-x86_64-pc-windows-msvc.zip
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$RUNNER_TEMP/old.zip")" -C "$RUNNER_TEMP/old"
+          old=$(echo "$RUNNER_TEMP"/old/*)
+          if node scripts/windows-libraries.mjs check "$old"; then echo "The check must fail on v0.5.1"; exit 1; fi
+          mkdir -p target/release target/servo-host/release
+          cp "$old/rustytavern.exe" target/release/
+          cp "$old/lib/rustytavern-servo.exe" target/servo-host/release/
+          # The programs are there already, so nothing is built.
+          for tool in cargo npm; do printf '#!/bin/sh\nexit 0\n' >"$RUNNER_TEMP/bin/$tool"; chmod +x "$RUNNER_TEMP/bin/$tool"; done
+          PATH="$(cygpath -u "$RUNNER_TEMP")/bin:$PATH" bash scripts/package.sh v0.5.1 | tee pack.log
+          archive=$(tail -n 1 pack.log)
+          /c/Windows/System32/tar.exe -xf "$archive" -C "$RUNNER_TEMP/unpacked"
+          bash scripts/check-archive.sh "$archive" 0.5.1 "$RUNNER_TEMP/unpacked"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-archive
+          path: target/dist/*.zip
+          if-no-files-found: error
