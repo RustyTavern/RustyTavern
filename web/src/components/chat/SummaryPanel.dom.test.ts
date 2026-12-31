@@ -3,7 +3,7 @@
 // Another tab's summary must be shown, or be a conflict, however its event
 // falls against this tab's own save (#622, #624).
 import 'fake-indexeddb/auto';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, http } from '../../lib/api/http';
@@ -17,11 +17,12 @@ globalThis.ResizeObserver ??= class { observe() {} disconnect() {} } as unknown 
 const summary = (rev: number, content: string) =>
   ({ chat_id: 1, rev, content, last_message_id: 1, cleared: false, source: 'manual' }) as unknown as StoredSummary;
 
-function open() {
+function open(stored: StoredSummary | null = null) {
   const chat = new ChatState(1);
   chat.head = 1;
   chat.summary.loaded = true;
   chat.summary.open = true;
+  chat.summary.summary = stored;
   const held: { ok: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
   vi.spyOn(http, 'get').mockResolvedValue([] as never);
   const post = vi.spyOn(http, 'post').mockImplementation((() => new Promise((ok, fail) => held.push({ ok, fail }))) as never);
@@ -87,6 +88,55 @@ it('saves over the summary the conflict showed, not one that came after it', asy
   await tick();
   await p.press('Save mine over it');
   expect(p.baseRev()).toBe(1);
+});
+
+it('text typed before Clear is saved on the cleared summary, also when its event came first', async () => {
+  for (const eventFirst of [false, true]) {
+    const p = open(summary(1, 'Old'));
+    await p.type('Mine');
+    await p.press('Clear');
+    const cleared = { ...summary(2, 'Old'), cleared: true };
+    if (eventFirst) {
+      p.chat.summary.applySummary(cleared);
+      await tick();
+    }
+    p.answer(cleared);
+    await p.idle();
+    expect(p.box.value).toBe('Mine');
+    await p.press('Save');
+    expect(p.baseRev()).toBe(2);
+    cleanup();
+  }
+});
+
+it('text typed before another tab saved is still a conflict after Clear', async () => {
+  const p = open(summary(1, 'Old'));
+  await p.type('Mine');
+  p.chat.summary.applySummary(summary(2, 'Theirs'));
+  await tick();
+  await p.press('Clear');
+  p.answer({ ...summary(3, 'Theirs'), cleared: true });
+  await p.idle();
+  expect(p.box.value).toBe('Mine');
+  await p.press('Save');
+  expect(p.baseRev()).toBe(1);
+});
+
+it('a summary another tab saved during Clear is shown, or a conflict for typed text', async () => {
+  for (const typed of [false, true]) {
+    const p = open(summary(1, 'Old'));
+    if (typed) await p.type('Mine');
+    await p.press('Clear');
+    p.chat.summary.applySummary(summary(3, 'Theirs'));
+    await tick();
+    p.answer({ ...summary(2, 'Old'), cleared: true });
+    await p.idle();
+    expect(p.box.value).toBe(typed ? 'Mine' : 'Theirs');
+    if (!typed) await p.type('Theirs, changed');
+    await p.press('Save');
+    expect(p.baseRev()).toBe(typed ? 2 : 3);
+    cleanup();
+  }
 });
 
 it('an older answer does not bring back that the summary is switched off', async () => {

@@ -641,3 +641,32 @@ async fn a_limited_member_who_saw_the_deleted_message_keeps_the_summary() {
     assert!(m.told_in(chat, bo, "POT-SUMMARY").await);
     assert!(!m.told_in(chat, m.ann, "POT-SUMMARY").await);
 }
+
+/// A text saved by hand after Clear can be the old one with changes, so it
+/// stays from who missed a deleted message, also when none of the messages it
+/// covered is left (#1054).
+#[tokio::test]
+async fn a_summary_started_over_by_hand_stays_from_who_missed_a_deleted_message() {
+    // The second has a note from an earlier save already.
+    for saved_between in [false, true] {
+        let m = Missed::new().await;
+        let (g, chat) = (&m.g, m.g.chat);
+        let greeting = chat_view(g, chat).await["messages"][0]["id"]
+            .as_i64()
+            .unwrap();
+        let mut rev = save_summary(g, "op-kc-sum001", 0, "OLD-SUMMARY", m.gap).await;
+        let mut end = m.gap;
+        delete(g, m.gap).await;
+        if saved_between {
+            rev = save_summary(g, "op-kc-sum002", rev, "OLD-SUMMARY", m.gap).await;
+            end = m.there;
+        }
+        delete(g, m.there).await;
+        delete(g, greeting).await;
+        say_in(g, chat, "op-kc-say003", "Dawn.").await;
+        let clear = json!({"op_id": "op-kc-clear1", "base_rev": rev});
+        ok(g, &format!("/api/chats/{chat}/summary/clear"), clear).await;
+        save_summary(g, "op-kc-sum003", rev + 1, "NEW-SUMMARY", end).await;
+        assert_eq!(m.told("NEW-SUMMARY").await, ONLY_SERA, "{saved_between}");
+    }
+}
