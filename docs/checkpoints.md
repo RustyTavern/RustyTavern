@@ -185,6 +185,12 @@ Settings, Tools and skills: set Ask you questions to **On**. In a chat, write "A
 - [ ] Open a card whose greeting has images and one with a video. Allow the site: both show, in the browser, the Servo window and on the phone.
 - [ ] On the phone, the video plays and can be moved to a later point.
 
+## Servo through Direct3D on Windows
+
+On a Windows computer with a real graphics card. The virtual machine has none.
+
+- [ ] The window opens with Servo (`engine=servo` in the log) and text, pictures and colors look as before. Scrolling a long chat, resizing the window and moving it to another screen leave no blank or smeared parts.
+
 ## File drop in the Servo window
 
 - [ ] In the Servo window, dragging two PNGs from Explorer onto an open chat attaches both. With two chats side by side, they land in the one under the pointer.

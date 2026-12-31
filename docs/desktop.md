@@ -42,6 +42,10 @@ The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There 
 
 When the system webview is needed and WebKitGTK is missing, RustyTavern names the missing library, keeps serving and shows the address to open in a browser. Up to 0.5.0 `rustytavern` did not start at all without WebKitGTK and GTK.
 
+## What Windows needs
+
+The Servo window draws through Direct3D 11, which Windows always has: without a graphics driver, as in a virtual machine, the processor does the drawing. Two libraries next to `rustytavern-servo.exe` translate Servo's OpenGL for it, `libEGL.dll` and `libGLESv2.dll`. They are [ANGLE](https://chromium.googlesource.com/angle/angle), built from source together with Servo (the `no-wgl` feature in `crates/rt-servo-host/Cargo.toml`). Up to 0.5.1 the window needed a graphics card maker's OpenGL driver, and without one the system webview opened instead.
+
 ## Using a server on another computer
 
 The window can show a RustyTavern server that runs somewhere else, such as a home server. Pick **Change server...** in the tray menu, or **Change server** in Settings, Server, enter the address and connect. The choice is remembered: from the next start only the window opens, with no server, no listening port and no database on this computer. The same page goes back to this computer's own server.
@@ -102,7 +106,7 @@ cargo build -p rt-webview-host              # Linux: rustytavern-webview, the sy
 cargo build --release --manifest-path crates/rt-servo-host/Cargo.toml --target-dir target/servo-host
 ```
 
-The last command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. `rustytavern-webview` needs no copying: Cargo puts it next to `rustytavern`, and `RUSTYTAVERN_WEBVIEW_HOST` can point elsewhere. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build it.
+The last command builds `rustytavern-servo` (a first build takes a long time; Servo is large). Put it in a `lib` folder next to `rustytavern`, or point `RUSTYTAVERN_SERVO_HOST` at it, to use Servo in a dev build. On Windows it needs `libEGL.dll` and `libGLESv2.dll` beside it, which the build leaves in `target/servo-host/release/build`, in the `out` folder of `mozangle`; `scripts/build-part.sh servo FOLDER` collects all three. `rustytavern-webview` needs no copying: Cargo puts it next to `rustytavern`, and `RUSTYTAVERN_WEBVIEW_HOST` can point elsewhere. Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` to build it.
 
 A pull request that changes this program, or a file it includes from `rt-desktop`, compiles it and its tests on Linux and Windows (`.github/workflows/servo.yml`). That check links and starts nothing and leaves macOS out, so still run the tests by hand. On Linux without a display (needs `xvfb` and `libxkbcommon-x11-0`), this also opens the window, quits it and checks that the sign-in survives:
 
