@@ -57,6 +57,18 @@ test("a release has an archive from every system it builds on", () => {
   assert.equal(files.length, systems.length);
 });
 
+test("Windows and Linux build every part that the archive is packed from", () => {
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.match(all.build, /\/build-parts\.yml@/);
+  const parts = JSON.parse(all.build.match(/parts: '(.*)'/)[1]);
+  const built = [...read("build-part.sh").matchAll(/^  (\w+)\)$/gm)].map((m) => m[1]);
+  const packed = [...read("package.sh").matchAll(/"\$PARTS\/(\w+)\//g)].map((m) => m[1]);
+  assert.deepEqual(parts, built);
+  assert.deepEqual([...new Set(packed)].sort(), [...parts].sort());
+  // Alone, as on macOS, package.sh builds them itself.
+  assert.ok(read("package.sh").includes(`for part in ${parts.join(" ")}; do`));
+});
+
 const { analyze } = jobs("codeql.yml");
 
 test("CodeQL scans Rust at night and on release branches, not on pull requests or main", () => {
