@@ -155,6 +155,26 @@ test('a summary whose last message was deleted can still be saved (#1030)', { ta
   expect(saved).toMatchObject({ content: 'Alpha to delta.', stale: false, last_message_id: (await messages(id)).at(-1).id });
 });
 
+test('a cleared summary with none of its messages left can be written by hand (#1054)', { tag: '@phone' }, async ({ page }) => {
+  const title = 'allgone';
+  const id = await chatWithMessages(title);
+  const [greeting] = await messages(id);
+  await env.api.post(`/api/chats/${id}/summary`, { base_rev: 0, content: 'A greeting.', last_message_id: greeting.id });
+  await env.api.post(`/api/chats/${id}/messages/delete`, { items: [{ id: greeting.id, base_rev: greeting.rev }] });
+  await open(page, title);
+  await openPanel(page);
+  const box = panel(page).getByRole('textbox', { name: 'Summary text' });
+  await expect(box).toHaveValue('A greeting.');
+  await panel(page).getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(panel(page).getByRole('button', { name: 'Clear', exact: true })).toBeDisabled();
+  await box.fill('Alpha to echo.');
+  await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(panel(page).getByTestId('summary-reach')).toHaveText(`Covers messages 1 to ${WORDS.length}`);
+  await expect(panel(page).getByRole('alert')).toHaveCount(0);
+  const saved = (await env.api.get<any>(`/api/chats/${id}/summary`)).summary;
+  expect(saved).toMatchObject({ content: 'Alpha to echo.', cleared: false, stale: false, last_message_id: (await messages(id)).at(-1).id });
+});
+
 test('a summary of another branch is not offered to be saved as it is after its last message was deleted (#1030)', { tag: '@phone' }, async ({ page }) => {
   const title = 'otherbranch';
   const id = await chatWithMessages(title);
