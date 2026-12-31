@@ -6,6 +6,14 @@ GitHub release notes list every merged pull request, grouped by label (`.github/
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-31
+
+### Bug Fixes
+
+#### Desktop
+
+* start on Windows without the Visual C++ runtime installed ([#1185](https://github.com/RustyTavern/RustyTavern/issues/1185)) ([d23cfef](https://github.com/RustyTavern/RustyTavern/commit/d23cfefc8dd057fe2563fd372033c18ca5342a178bdbf7ace5a48bf9a2ded377)), closes [#1168](https://github.com/RustyTavern/RustyTavern/issues/1168)
+
 ## [0.5.1] - 2026-12-31
 
 ### Bug Fixes
