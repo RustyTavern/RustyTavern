@@ -379,6 +379,22 @@ pub struct Unembedded {
     pub done: usize,
 }
 
+/// The text parts search by meaning looks at: of finished messages in live
+/// chats. Of those it indexes the ones that [`HAS_TEXT`]. What is left to do
+/// and every count of it use both, or the index never looks complete (#1140).
+pub(crate) const FINISHED_TEXTS: &str = "search_map m
+     JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
+       AND msg.status IN ('complete', 'interrupted')
+     JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL";
+
+/// Reading the text is the slow part of a count in a large library, so ask
+/// this only about texts without a vector: one with a vector has text.
+/// [`unembedded`] reads the texts anyway and asks the same of them itself.
+pub(crate) const HAS_TEXT: &str = "EXISTS (
+     SELECT 1 FROM message_parts t
+     WHERE t.message_id = m.message_id AND t.swipe_index = m.swipe_index AND t.idx = m.idx
+       AND length(trim(t.content)) > 0)";
+
 /// Text parts of `users`' live chats that are not fully indexed by `model`
 /// yet, newest first (recent chats are searched most).
 pub fn unembedded(
@@ -399,14 +415,11 @@ pub fn unembedded(
         "SELECT m.id, p.content,
            (SELECT count(*) FROM message_vectors d WHERE d.search_id = m.id AND d.model = ?1
               AND d.piece >= 0)
-         FROM search_map m
+         FROM {FINISHED_TEXTS}
          JOIN message_parts p
            ON p.message_id = m.message_id AND p.swipe_index = m.swipe_index AND p.idx = m.idx
-         JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
-           AND msg.status IN ('complete', 'interrupted')
-         JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id IN ({list})
          LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?1 AND v.last = 1
-         WHERE v.search_id IS NULL AND length(trim(p.content)) > 0
+         WHERE v.search_id IS NULL AND length(trim(p.content)) > 0 AND c.user_id IN ({list})
          ORDER BY m.id DESC LIMIT ?2"
     ))?;
     let rows = st.query_map(rusqlite::params![model, limit as i64], |r| {
@@ -485,13 +498,15 @@ pub fn put_vectors(
     Ok(true)
 }
 
-/// `(indexed, total)` text parts, indexed to their end, in the user's live chats.
+/// `(indexed, total)` of the user's texts that search by meaning indexes: how
+/// many are indexed to their end, and how many there are.
 pub fn index_status(conn: &Connection, user_id: i64, model: &str) -> Result<(i64, i64)> {
     Ok(conn.query_row(
-        "SELECT count(v.search_id), count(*) FROM search_map m
-         JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
-         JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL AND c.user_id = ?1
-         LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?2 AND v.last = 1",
+        &format!(
+            "SELECT count(v.search_id), count(*) FROM {FINISHED_TEXTS}
+             LEFT JOIN message_vectors v ON v.search_id = m.id AND v.model = ?2 AND v.last = 1
+             WHERE c.user_id = ?1 AND (v.search_id IS NOT NULL OR {HAS_TEXT})"
+        ),
         rusqlite::params![user_id, model],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?)

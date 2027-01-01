@@ -268,3 +268,147 @@ async fn the_migration_keeps_old_vectors_until_a_message_is_indexed_again() {
         .await
         .unwrap();
 }
+
+/// A second message in the chat of [`world`], with one text.
+fn add_message(c: &Connection, id: i64, status: &str, text: &str) {
+    c.execute(
+        "INSERT INTO messages (id, chat_id, author_kind, author_name, status, created_at)
+         VALUES (?1, 1, 'character', 'Mira', ?2, 0)",
+        (id, status),
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO message_parts VALUES (?1, 0, 0, 'text', ?2)",
+        (id, text),
+    )
+    .unwrap();
+}
+
+/// Indexes everything there is to index.
+fn index_all(c: &Connection, user: i64) {
+    for t in search::unembedded(c, &[user], MODEL, 100).unwrap() {
+        let whole = [piece(0, t.text.len())];
+        assert!(search::put_vectors(c, MODEL, t.search_id, &t.text, 0, &whole, true).unwrap());
+    }
+}
+
+/// `(indexed, total)`, after checking that what is left is what the index
+/// still has to read, for the user and for an administrator.
+fn progress(c: &Connection, user: i64) -> (i64, i64) {
+    let (indexed, total) = search::index_status(c, user, MODEL).unwrap();
+    let todo = search::unembedded(c, &[user], MODEL, 100).unwrap().len() as i64;
+    assert_eq!(total - indexed, todo, "left for the user");
+    let admin = rt_store::admin::jobs(c).unwrap().search_unindexed;
+    assert_eq!(admin, todo, "left for an administrator");
+    (indexed, total)
+}
+
+/// [`world`] with search by meaning turned on.
+async fn meaning_on(text: &'static str) -> (tempfile::TempDir, Store, i64) {
+    let (dir, store, user, _) = world(text).await;
+    store
+        .write(Durability::Full, move |tx| {
+            tx.execute(
+                "INSERT INTO settings (user_id, scope, key, value, rev, updated_at)
+                 VALUES (?1, 'user', 'search.meaning', 'true', 1, 0)",
+                [user],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    (dir, store, user)
+}
+
+/// #1140: with one empty message or failed reply the index never got to 100%.
+#[tokio::test]
+async fn only_texts_that_get_indexed_count() {
+    let (_dir, store, user) = meaning_on("one two three").await;
+    store
+        .write(Durability::Full, move |tx| {
+            for (i, (status, text)) in [
+                ("complete", ""),
+                ("complete", "   "),
+                ("error", "half a rep"),
+                ("queued", ""),
+                ("streaming", "half a rep"),
+                ("draft", "half a rep"),
+                // These two are indexed: they have all they will ever have.
+                ("interrupted", "half a rep"),
+                ("complete", "\n"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                add_message(tx, i as i64 + 2, status, text);
+            }
+            assert_eq!(progress(tx, user), (0, 3));
+            index_all(tx, user);
+            assert_eq!(progress(tx, user), (3, 3));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_text_that_is_removed_stops_counting_until_it_is_written_again() {
+    let (_dir, store, user) = meaning_on("one two three").await;
+    store
+        .write(Durability::Full, move |tx| {
+            index_all(tx, user);
+            assert_eq!(progress(tx, user), (1, 1));
+            tx.execute("UPDATE message_parts SET content = ''", [])?;
+            assert_eq!(progress(tx, user), (0, 0));
+            tx.execute("UPDATE message_parts SET content = 'four'", [])?;
+            assert_eq!(progress(tx, user), (0, 1));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_counts_from_when_it_is_complete() {
+    let (_dir, store, user) = meaning_on("one two three").await;
+    store
+        .write(Durability::Full, move |tx| {
+            index_all(tx, user);
+            add_message(tx, 2, "streaming", "half a rep");
+            let set = |status: &str| {
+                tx.execute("UPDATE messages SET status = ?1 WHERE id = 2", [status])
+                    .unwrap();
+            };
+            assert_eq!(progress(tx, user), (1, 1));
+            set("error");
+            assert_eq!(progress(tx, user), (1, 1));
+            set("complete");
+            assert_eq!(progress(tx, user), (1, 2));
+            index_all(tx, user);
+            assert_eq!(progress(tx, user), (2, 2));
+            // Its next alternate reply fails: what was indexed is out of
+            // both numbers, never of one.
+            set("error");
+            assert_eq!(progress(tx, user), (1, 1));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_administrator_is_not_told_of_messages_in_the_trash() {
+    let (_dir, store, user) = meaning_on("one two three").await;
+    store
+        .write(Durability::Full, move |tx| {
+            add_message(tx, 2, "complete", "four five six");
+            assert_eq!(progress(tx, user), (0, 2));
+            tx.execute("UPDATE messages SET deleted_at = 1 WHERE id = 2", [])?;
+            assert_eq!(progress(tx, user), (0, 1));
+            tx.execute("UPDATE chats SET deleted_at = 1", [])?;
+            assert_eq!(progress(tx, user), (0, 0));
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
