@@ -63,6 +63,59 @@ pub(crate) fn pick(conn: &Connection, chat_id: i64, message_id: i64, who: &[i64]
     replace(conn, message_id, &who)
 }
 
+/// Stores a new list for a message that is there. A reply that is not
+/// finished and has its words already (#1252) can repeat them, so it is then
+/// only for those who still hear the message. Like [`narrow`], this never adds
+/// anybody, also when the message is opened again.
+pub(crate) fn change(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    message_id: i64,
+    who: &[i64],
+) -> Result<()> {
+    let mut told = Vec::new();
+    for reply in crate::generations::replies_with_words(conn, chat_id)? {
+        // Its prompt has nothing that came after it, and no words that
+        // somebody it was made for did not hear.
+        if message_id < reply
+            && !unheard_by_any(conn, &readers(conn, reply)?, chat_id)?.contains(&message_id)
+        {
+            told.push(reply);
+        }
+    }
+    let before = audience(conn, message_id)?;
+    pick(conn, chat_id, message_id, who)?;
+    let Some(now) = audience(conn, message_id)? else {
+        return Ok(());
+    };
+    if before.is_some_and(|b| b.iter().all(|c| now.contains(c))) {
+        return Ok(());
+    }
+    for reply in told {
+        let had = audience(conn, reply)?;
+        let mut left = had.clone().unwrap_or_else(|| now.clone());
+        left.retain(|c| now.contains(c));
+        // Whoever says it hears it.
+        left.extend(crate::presence::author(conn, reply)?);
+        left.extend(sent_as(conn, chat_id, reply)?);
+        left.sort_unstable();
+        left.dedup();
+        // Nobody can be left for a text of the user. An empty list would open
+        // it to everybody, so it keeps the one it has.
+        if left.is_empty() || had.as_ref() == Some(&left) {
+            continue;
+        }
+        replace(conn, reply, &left)?;
+        conn.execute(
+            "UPDATE messages SET rev = rev + 1 WHERE id = ?1",
+            params![reply],
+        )?;
+        crate::generations::message_changed(conn, user_id, chat_id, reply)?;
+    }
+    Ok(())
+}
+
 /// The member a message was sent as. It keeps only their name, so nobody when
 /// two have it. They know what they said, so a list has to name them.
 fn sent_as(conn: &Connection, chat_id: i64, message_id: i64) -> Result<Option<i64>> {

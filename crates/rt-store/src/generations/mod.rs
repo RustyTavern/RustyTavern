@@ -452,6 +452,21 @@ pub fn active_in_chat(conn: &Connection, chat_id: i64) -> Result<Option<GenView>
         .optional()?)
 }
 
+/// The messages being written in a chat whose job may have words of its
+/// messages that it does not read again when it starts: it runs, it waits for
+/// an answer about a tool or had one, or the user edited its prompt.
+pub(crate) fn replies_with_words(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
+    let mut st = conn.prepare_cached(&format!(
+        "SELECT g.message_id FROM generations g
+         WHERE g.chat_id = ?1 AND {ACTIVE} AND {REPLY} AND g.message_id IS NOT NULL
+           AND (g.status != 'queued'
+                OR json_type(g.request, '$.prompt') = 'text'
+                OR EXISTS (SELECT 1 FROM generation_steps s WHERE s.generation_id = g.id))"
+    ))?;
+    let rows = st.query_map(params![chat_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 fn emit(conn: &Connection, g: &GenView, extra: Value) -> Result<()> {
     let mut payload = json!({ "generation": g });
     if let (Some(obj), Value::Object(more)) = (payload.as_object_mut(), extra) {
@@ -476,7 +491,12 @@ fn set_message_status(conn: &Connection, message_id: i64, status: &str) -> Resul
     Ok(())
 }
 
-fn message_changed(conn: &Connection, user_id: i64, chat_id: i64, message_id: i64) -> Result<()> {
+pub(crate) fn message_changed(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    message_id: i64,
+) -> Result<()> {
     let message = conv::view_one(conn, chat_id, message_id)?;
     conv::touch(
         conn,
