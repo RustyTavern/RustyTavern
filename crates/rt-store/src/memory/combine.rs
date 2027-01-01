@@ -98,7 +98,7 @@ fn name(m: &Memory) -> String {
 }
 
 /// Whether it stands for the memories it was made from. A topic does not.
-fn is_combined(m: &Memory) -> bool {
+pub(super) fn is_combined(m: &Memory) -> bool {
     m.kind == MemoryKind::Memory && !m.made_from.is_empty()
 }
 
@@ -474,22 +474,34 @@ pub(super) fn before_purge(conn: &Connection, ids: &[i64]) -> Result<()> {
         let Some(m) = entries::anywhere(conn, user_id, id)? else {
             continue;
         };
-        let mut apart = Vec::new();
-        let mut seen = HashSet::new();
-        let mut todo = m.made_from;
-        todo.retain(|f| ids.contains(&f.id));
-        while let Some(f) = todo.pop() {
-            if !seen.insert(f.id) {
-                continue;
-            }
-            if let Some(source) = entries::anywhere(conn, user_id, f.id)? {
-                apart.extend(told_apart(conn, &source)?);
-                todo.extend(source.made_from);
-            }
-        }
+        let gone = m.made_from.iter().map(|f| f.id);
+        let gone = gone.filter(|id| ids.contains(id)).collect();
+        let apart = told_by_sources(conn, user_id, gone)?;
         entries::set_apart(conn, id, &apart)?;
     }
     Ok(())
+}
+
+/// What these memories, and through every tier those that they were combined
+/// from, tell of away from the messages they cover. A memory combined from
+/// them that cannot lead to them any more has to note it (#1255, #1260).
+pub(crate) fn told_by_sources(
+    conn: &Connection,
+    user_id: i64,
+    mut sources: Vec<i64>,
+) -> Result<Vec<Told>> {
+    let mut apart = Vec::new();
+    let mut seen = HashSet::new();
+    while let Some(id) = sources.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(source) = entries::anywhere(conn, user_id, id)? {
+            apart.extend(told_apart(conn, &source)?);
+            sources.extend(source.made_from.iter().map(|f| f.id));
+        }
+    }
+    Ok(apart)
 }
 
 /// What `m` tells of away from the messages it covers, and what one that it

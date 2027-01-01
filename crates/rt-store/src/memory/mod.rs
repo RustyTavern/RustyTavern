@@ -88,9 +88,10 @@ pub struct Told {
     /// where the text only may tell of these messages.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub source: bool,
-    /// A memory that this one was combined from, now gone for good, told of
-    /// these messages away from those it covered, which said where it belongs
-    /// (#1255). See [`combine::before_purge`].
+    /// A memory that this one was combined from told of these messages away
+    /// from those it covered, which said where it belongs, and cannot be asked
+    /// any more: it is gone for good (#1255) or did not come along into a copy
+    /// (#1260). See [`combine::told_by_sources`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub apart: bool,
 }

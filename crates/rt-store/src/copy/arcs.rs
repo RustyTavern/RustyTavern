@@ -10,10 +10,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::apply::{Apply, damaged};
-use super::memory_books::{BookMemory, MemoryBook};
+use super::memory_books::{BookMemory, MemoryBook, told_there};
 use super::{MEMORY, Records};
 use crate::error::{Result, StoreError};
-use crate::memory::combine::stood_for;
+use crate::memory::Told;
+use crate::memory::combine::{stood_for, told_by_sources};
 use crate::memory::entries::{self, MadeFrom, Memory, MemoryKind};
 
 /// A memory an arc was made from that is not in the copy. An earlier copy can
@@ -29,8 +30,15 @@ pub struct LeftOut {
     pub on: bool,
 }
 
-/// Names the sources that do not come along, such as those in the trash.
-pub(super) fn leave_out(conn: &Connection, user_id: i64, books: &mut [MemoryBook]) -> Result<()> {
+/// Names the sources that do not come along, such as those in the trash. The
+/// texts made from one mark what it told of apart, as nothing there says so
+/// (#1260). `copied` has the messages that come along, by chat.
+pub(super) fn leave_out(
+    conn: &Connection,
+    user_id: i64,
+    books: &mut [MemoryBook],
+    copied: &HashMap<i64, HashSet<i64>>,
+) -> Result<()> {
     let sent: HashSet<i64> = books
         .iter()
         .flat_map(|b| b.memories.iter().map(|m| m.meta.id))
@@ -48,6 +56,17 @@ pub(super) fn leave_out(conn: &Connection, user_id: i64, books: &mut [MemoryBook
                 uid: super::origin(conn, MEMORY, f.id)?.map(|o| o.0),
                 on,
             });
+        }
+        let texts = m.versions.iter_mut().map(|v| &mut v.text);
+        for t in texts.chain([&mut m.now]) {
+            let lost = t.made_from.iter().map(|f| f.id);
+            let lost = lost.filter(|id| !sent.contains(id)).collect();
+            let apart = told_by_sources(conn, user_id, lost)?;
+            let apart = told_there(conn, &apart, copied)?;
+            for told in &mut t.tells_of {
+                let same = |a: &Told| (a.chat_id, a.range) == (told.chat_id, told.range);
+                told.apart |= apart.iter().any(same);
+            }
         }
     }
     Ok(())

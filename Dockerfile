@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # RustyTavern server image: headless (no desktop window), a static musl
-# binary on a distroless base. Usage: docs/docker.md.
+# binary on Chainguard's static base. Usage: docs/docker.md.
 
 FROM node:24-alpine AS web
 WORKDIR /web
@@ -43,7 +43,9 @@ RUN cargo build --release --locked -p rt-server --no-default-features \
  && cp target/release/rustytavern /rustytavern \
  && mkdir /data
 
-FROM gcr.io/distroless/static-debian12:nonroot
+# User 65532 is this image's default, as in the base it replaced. The digest
+# is the multi-architecture index; Dependabot proposes the next one.
+FROM cgr.dev/chainguard/static@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 COPY --from=build /rustytavern /usr/local/bin/rustytavern
 # A named volume mounted here starts out owned by the image's nonroot user.
 COPY --from=build --chown=65532:65532 /data /data

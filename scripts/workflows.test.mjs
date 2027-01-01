@@ -110,3 +110,14 @@ test("a night is skipped only when the last good one scanned the same commit", (
   assert.equal(steps.length, 3);
   for (const step of steps) assert.match(step, /^ {8}if: steps\.changed\.outputs\.run != 'false'$/m);
 });
+
+test("the image's last stage is the Chainguard static base, pinned by digest and kept current", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const froms = [...read("Dockerfile").matchAll(/^FROM (\S+)/gm)].map((m) => m[1]);
+  assert.match(froms.at(-1), /^cgr\.dev\/chainguard\/static@sha256:[0-9a-f]{64}$/);
+  // The data folder has to stay owned by the user earlier images ran as.
+  assert.match(read("Dockerfile"), /--chown=65532:65532 \/data/);
+  // A pinned digest only stays current when something proposes the next one.
+  assert.match(read(".github/dependabot.yml"), /package-ecosystem: docker\n/);
+  assert.doesNotMatch(read("docs/docker.md"), /distroless/i);
+});

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use rusqlite::{Connection, params};
 
+use super::combine::{is_combined, told_by_sources};
 use super::entries::{self, End, Insert, MadeFrom, Memory, MemoryKind, NewMemory};
 use super::{Range, Told, copied_part, summary, topic, up_to};
 use crate::error::Result;
@@ -40,9 +41,21 @@ pub(crate) struct ToldInCopies {
 struct Arc {
     id: i64,
     sources: Vec<i64>,
-    /// What it tells of right after the messages it covers, and the rest.
+    /// What it tells of right after the messages it covers, and the rest. Both
+    /// are empty for one that is only here to lead to its sources.
     near: Vec<Range>,
     far: Vec<Range>,
+}
+
+impl Arc {
+    fn new(m: &Memory, near: Vec<Range>, far: Vec<Range>) -> Arc {
+        Arc {
+            id: m.id,
+            sources: m.made_from.iter().map(|f| f.id).collect(),
+            near,
+            far,
+        }
+    }
 }
 
 /// What `m` tells of in the chat, in two parts. First what reaches into the
@@ -118,18 +131,16 @@ pub(crate) fn told_in_copies(
             in_books.insert(m.id);
             if m.kind == MemoryKind::Topic {
                 told.everywhere.push(here(m.tells_of));
-            } else if !stays(&m) && !m.kind.is_item() {
+            } else if stays(&m) {
+                if is_combined(&m) {
+                    arcs.push(Arc::new(&m, Vec::new(), Vec::new()));
+                }
+            } else if !m.kind.is_item() {
                 let (near, far) = near_and_far(conn, chat_id, &m)?;
                 if is_later(chat_id, &m, &far, &later) {
                     told.behind.insert(m.id);
-                } else if m.kind == MemoryKind::Memory && !m.made_from.is_empty() {
-                    let sources = m.made_from.iter().map(|f| f.id).collect();
-                    arcs.push(Arc {
-                        id: m.id,
-                        sources,
-                        near,
-                        far,
-                    });
+                } else if is_combined(&m) {
+                    arcs.push(Arc::new(&m, near, far));
                 } else {
                     told.ranges.extend(near);
                     told.everywhere.push(far);
@@ -137,14 +148,28 @@ pub(crate) fn told_in_copies(
             }
         }
     }
-    // A source in the trash was read all the same.
-    let sources: HashSet<i64> = arcs.iter().flat_map(|a| &a.sources).copied().collect();
-    for &id in sources.difference(&in_books) {
-        if let Some(m) = entries::anywhere(conn, user_id, id)?.filter(|m| !stays(m)) {
+    // A source in the trash or in another book was read all the same, and so
+    // were those that it was combined from (#1260).
+    let mut seen = in_books;
+    let mut todo: Vec<i64> = arcs.iter().flat_map(|a| &a.sources).copied().collect();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(m) = entries::anywhere(conn, user_id, id)? else {
+            continue;
+        };
+        if !stays(&m) {
             let (_, far) = near_and_far(conn, chat_id, &m)?;
             if is_later(chat_id, &m, &far, &later) {
                 told.behind.insert(id);
+                continue;
             }
+        }
+        if is_combined(&m) {
+            let arc = Arc::new(&m, Vec::new(), Vec::new());
+            todo.extend(&arc.sources);
+            arcs.push(arc);
         }
     }
     // A combined memory tells of what its sources do, so one that stays behind
@@ -213,7 +238,7 @@ pub(crate) fn copy_books(
                 };
                 (m.tells_of, m.ended) = copy;
             } else {
-                m.tells_of = told_in_copy(conn, &m, (from_chat, to_chat), all)?;
+                m.tells_of = told_in_copy(conn, &m.tells_of, (from_chat, to_chat), all)?;
             }
             let (id, rev, from) = (m.id, m.rev, m.made_from.clone());
             let is_topic = m.kind == MemoryKind::Topic;
@@ -245,6 +270,15 @@ pub(crate) fn copy_books(
              WHERE e.id = ?1 AND NOT (b.scope_kind = 'chat' AND b.scope_id = ?2))",
     )?;
     for (id, is_topic, from) in made {
+        if !is_topic {
+            // The copy cannot lead to these, or they only tell of the
+            // messages of the first chat (#1260).
+            let lost = from.iter().map(|f| f.id);
+            let lost = lost.filter(|id| !copies.contains_key(id)).collect();
+            let apart = told_by_sources(conn, user_id, lost)?;
+            let apart = told_in_copy(conn, &apart, (from_chat, to_chat), all)?;
+            entries::set_apart(conn, id, &apart)?;
+        }
         let mut links = Vec::with_capacity(from.len());
         let mut from: VecDeque<MadeFrom> = from.into();
         while let Some(f) = from.pop_front() {
@@ -318,15 +352,15 @@ fn store(
     )
 }
 
-/// What the text of a memory tells of, with the copies' ids.
+/// What a text tells of, with the copies' ids.
 fn told_in_copy(
     conn: &Connection,
-    m: &Memory,
+    tells_of: &[Told],
     (from_chat, to_chat): (i64, i64),
     map: &HashMap<i64, i64>,
 ) -> Result<Vec<Told>> {
-    let mut told = Vec::with_capacity(m.tells_of.len());
-    for t in &m.tells_of {
+    let mut told = Vec::with_capacity(tells_of.len());
+    for t in tells_of {
         if t.chat_id != from_chat {
             told.push(*t);
         } else if let Some(range) = copied_part(conn, t.range, |id| map.get(&id).copied())? {
