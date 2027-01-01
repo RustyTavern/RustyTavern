@@ -8,6 +8,7 @@ use rusqlite::{Connection, params};
 use serde::Serialize;
 
 use crate::error::{Result, StoreError};
+use crate::search::{FINISHED_TEXTS, HAS_TEXT};
 use crate::sync;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -137,14 +138,14 @@ pub fn jobs(conn: &Connection) -> Result<Jobs> {
                 .collect::<Vec<_>>()
                 .join(",")
         ))?,
-        search_unindexed: count(
-            "SELECT count(*) FROM search_map m
-             WHERE NOT EXISTS (SELECT 1 FROM message_vectors v WHERE v.search_id = m.id AND v.last = 1)
-               AND EXISTS (SELECT 1 FROM messages msg JOIN chats c ON c.id = msg.chat_id
-                           JOIN settings s ON s.user_id = c.user_id AND s.scope = 'user'
-                             AND s.key = 'search.meaning' AND s.value = 'true'
-                           WHERE msg.id = m.message_id)",
-        )?,
+        search_unindexed: count(&format!(
+            "SELECT count(*) FROM {FINISHED_TEXTS}
+             JOIN settings s ON s.user_id = c.user_id AND s.scope = 'user'
+               AND s.key = 'search.meaning' AND s.value = 'true'
+             WHERE NOT EXISTS (SELECT 1 FROM message_vectors v
+                               WHERE v.search_id = m.id AND v.last = 1)
+               AND {HAS_TEXT}"
+        ))?,
         jsonl_unwritten_changes: count("SELECT count(*) FROM outbox WHERE kind = 'jsonl'")?,
     })
 }
