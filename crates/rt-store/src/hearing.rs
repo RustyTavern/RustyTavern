@@ -8,7 +8,7 @@
 //! Characters can leave the chat and stay on a list. One that a list names
 //! is never purged, so a list cannot become empty and its message public.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -97,27 +97,32 @@ pub(crate) fn change(
         return Ok(());
     }
     for reply in told {
-        let had = audience(conn, reply)?;
-        let mut left = had.clone().unwrap_or_else(|| now.clone());
-        left.retain(|c| now.contains(c));
-        // Whoever says it hears it.
-        left.extend(crate::presence::author(conn, reply)?);
-        left.extend(sent_as(conn, chat_id, reply)?);
-        left.sort_unstable();
-        left.dedup();
-        // Nobody can be left for a text of the user. An empty list would open
-        // it to everybody, so it keeps the one it has.
-        if left.is_empty() || had.as_ref() == Some(&left) {
-            continue;
-        }
-        replace(conn, reply, &left)?;
-        conn.execute(
-            "UPDATE messages SET rev = rev + 1 WHERE id = ?1",
-            params![reply],
-        )?;
-        crate::generations::message_changed(conn, user_id, chat_id, reply)?;
+        keep_to(conn, user_id, chat_id, reply, &now)?;
     }
     Ok(())
+}
+
+/// Takes everybody off a reply's list but those in `now`, and whoever says it.
+fn keep_to(conn: &Connection, user_id: i64, chat_id: i64, reply: i64, now: &[i64]) -> Result<()> {
+    let had = audience(conn, reply)?;
+    let mut left = had.clone().unwrap_or_else(|| now.to_vec());
+    left.retain(|c| now.contains(c));
+    // Whoever says it hears it.
+    left.extend(crate::presence::author(conn, reply)?);
+    left.extend(sent_as(conn, chat_id, reply)?);
+    left.sort_unstable();
+    left.dedup();
+    // Nobody can be left for a text of the user. An empty list would open
+    // it to everybody, so it keeps the one it has.
+    if left.is_empty() || had.as_ref() == Some(&left) {
+        return Ok(());
+    }
+    replace(conn, reply, &left)?;
+    conn.execute(
+        "UPDATE messages SET rev = rev + 1 WHERE id = ?1",
+        params![reply],
+    )?;
+    crate::generations::message_changed(conn, user_id, chat_id, reply)
 }
 
 /// Who heard what when the user was shown a prompt to edit (#1263). The client
@@ -143,24 +148,70 @@ pub struct HeardMessage {
 impl PromptHeard {
     /// Read this before the prompt is built: a change that falls in between
     /// then counts as one the prompt does not know of.
-    pub fn now(_conn: &Connection, _chat_id: i64, readers: Vec<i64>) -> Result<PromptHeard> {
+    pub fn now(conn: &Connection, chat_id: i64, readers: Vec<i64>) -> Result<PromptHeard> {
+        let last = conn.query_row(
+            "SELECT coalesce(max(id), 0) FROM messages WHERE chat_id = ?1",
+            params![chat_id],
+            |r| r.get(0),
+        )?;
+        let mut private = Vec::new();
+        for message_id in private_in(conn, chat_id)? {
+            if let Some(heard_by) = audience(conn, message_id)? {
+                private.push(HeardMessage {
+                    message_id,
+                    heard_by,
+                });
+            }
+        }
         Ok(PromptHeard {
             readers,
-            last: 0,
-            private: Vec::new(),
+            last,
+            private,
         })
     }
 }
 
+/// The messages of a chat that not everybody hears, oldest first.
+fn private_in(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
+    let mut ids: Vec<i64> = unheard(conn, None, chat_id, Range::EVERY)?
+        .into_iter()
+        .collect();
+    ids.sort_unstable();
+    Ok(ids)
+}
+
 /// Narrows a reply that was just queued with an edited prompt to those who
-/// still hear the messages it has the words of.
+/// still hear the messages it has the words of. The same rule as [`change`],
+/// for what changed before there was a reply.
 pub fn keep_to_heard(
-    _conn: &Connection,
-    _user_id: i64,
-    _chat_id: i64,
-    _reply: i64,
-    _heard: &PromptHeard,
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    reply: i64,
+    heard: &PromptHeard,
 ) -> Result<()> {
+    let then: HashMap<i64, &[i64]> = heard
+        .private
+        .iter()
+        .map(|m| (m.message_id, m.heard_by.as_slice()))
+        .collect();
+    for id in private_in(conn, chat_id)? {
+        if id > heard.last || id >= reply {
+            break;
+        }
+        let Some(now) = audience(conn, id)? else {
+            continue;
+        };
+        // Not on it: everybody heard it then.
+        if let Some(before) = then.get(&id) {
+            let told =
+                !heard.readers.is_empty() && heard.readers.iter().all(|c| before.contains(c));
+            if !told || before.iter().all(|c| now.contains(c)) {
+                continue;
+            }
+        }
+        keep_to(conn, user_id, chat_id, reply, &now)?;
+    }
     Ok(())
 }
 

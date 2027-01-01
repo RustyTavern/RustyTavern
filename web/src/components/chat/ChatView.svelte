@@ -11,7 +11,7 @@
   import { runCommand } from '../../lib/ext/press';
   import { execute, matchPersona, type CommandHost } from '../../lib/chat/commands';
   import { canFix, fixable as fixableOf, fixesLeft, MAX_FIXES } from '../../lib/chat/grammar.svelte';
-  import { progressText, queue, type ReplyKind } from '../../lib/chat/generation.svelte';
+  import { progressText, queue, type EditedPrompt, type ReplyKind } from '../../lib/chat/generation.svelte';
   import type { Button } from '../../lib/chat/quickReplies';
   import { ChatQuickReplies } from '../../lib/chat/quickReplies.svelte';
   import { search } from '../../lib/chat/search.svelte';
@@ -199,11 +199,11 @@
   }
 
   /** The last reply asked for here, to try again on the default connection. */
-  let lastAsk = $state<{ kind: ReplyKind; target?: number; prompt?: string; instruction: string; reviseRev?: number } | null>(null);
+  let lastAsk = $state<{ kind: ReplyKind; target?: number; prompt?: EditedPrompt; instruction: string; reviseRev?: number } | null>(null);
 
   /** Asks for a reply. Buttons and slash commands both come through here.
    *  The instruction bar's text goes along unless `instruction` is given; pass '' for none. */
-  async function request(kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction = guide.trim(), reviseRev?: number) {
+  async function request(kind: ReplyKind, target?: number, prompt?: EditedPrompt, connectionId?: number, instruction = guide.trim(), reviseRev?: number) {
     chat.genError = null;
     chat.failedGen = null;
     lastAsk = { kind, target, prompt, instruction, reviseRev };
@@ -255,7 +255,7 @@
     if (m) await tryRevise(m, g.instruction ?? '', connectionId);
   }
 
-  async function ask(kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number) {
+  async function ask(kind: ReplyKind, target?: number, prompt?: EditedPrompt, connectionId?: number, instruction?: string, reviseRev?: number) {
     try {
       await request(kind, target, prompt, connectionId, instruction, reviseRev);
     } catch (e) {
