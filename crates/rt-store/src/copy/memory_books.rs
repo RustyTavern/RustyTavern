@@ -167,15 +167,7 @@ pub(super) fn gather(
                     t.chat = None;
                     t.ranges.clear();
                 }
-                let mut told = Vec::with_capacity(t.tells_of.len());
-                for old in t.tells_of {
-                    let Some(have) = copied.get(&old.chat_id) else {
-                        continue;
-                    };
-                    let part = copied_part(conn, old.range, |id| have.contains(&id).then_some(id))?;
-                    told.extend(part.map(|range| Told { range, ..old }));
-                }
-                t.tells_of = told;
+                t.tells_of = told_there(conn, &t.tells_of, &copied)?;
                 Ok::<_, StoreError>(t)
             };
             // Without the messages nothing says who did not hear them.
@@ -266,8 +258,25 @@ pub(super) fn gather(
             memories,
         });
     }
-    arcs::leave_out(conn, user_id, &mut out)?;
+    arcs::leave_out(conn, user_id, &mut out, &copied)?;
     Ok(out)
+}
+
+/// What a text tells of among the messages that are copied, by chat.
+pub(super) fn told_there(
+    conn: &Connection,
+    tells_of: &[Told],
+    copied: &HashMap<i64, HashSet<i64>>,
+) -> Result<Vec<Told>> {
+    let mut told = Vec::with_capacity(tells_of.len());
+    for &old in tells_of {
+        let Some(have) = copied.get(&old.chat_id) else {
+            continue;
+        };
+        let part = copied_part(conn, old.range, |id| have.contains(&id).then_some(id))?;
+        told.extend(part.map(|range| Told { range, ..old }));
+    }
+    Ok(told)
 }
 
 /// The revisions of a memory whose text is known to be out of date.
