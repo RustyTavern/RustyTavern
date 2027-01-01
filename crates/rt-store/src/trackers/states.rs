@@ -92,7 +92,13 @@ impl Row {
             None => Values::new(),
         };
         let mine = self.edited.as_ref().unwrap_or(&self.value);
-        let values = rules::merge(&self.value, mine, &before).unwrap_or_else(|_| mine.clone());
+        let values = if self.by_hand() {
+            // As in `stands`: no message is counted in it yet.
+            rules::merge(&self.value, mine, &before)
+        } else {
+            rules::put_on(&before, &self.value, mine)
+        };
+        let values = values.unwrap_or_else(|_| mine.clone());
         Ok(Start { before, values })
     }
 

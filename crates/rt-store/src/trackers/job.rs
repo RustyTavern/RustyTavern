@@ -374,7 +374,7 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 rules::merge(&from, &mine, &theirs).map(|all| {
                     // Without the person's changes, so they are still known
                     // as theirs when the message is read once more.
-                    let value = rules::merge(&mine, &before, &all).unwrap_or(theirs);
+                    let value = rules::take_off(&before, &mine, &all).unwrap_or(theirs);
                     (value, Some(all))
                 })
             }
