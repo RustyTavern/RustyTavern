@@ -13,6 +13,10 @@ use crate::migrate::now_secs;
 /// The name in KoboldCpp's list for the model it was started with.
 pub const INITIAL: &str = "initial_model";
 
+/// How long KoboldCpp takes at most to start the program for a load it was
+/// asked for. It ends the old one first, which takes up to 10 seconds.
+const STARTS_WITHIN: i64 = 60;
+
 /// One name for each server on this computer, however it was entered.
 pub fn address(base_url: &str) -> String {
     for name in ["localhost", "[::1]"] {
@@ -71,12 +75,38 @@ fn remember(conn: &Connection, base_url: &str, file: &str, facts: &Value) -> Res
     Ok(())
 }
 
-fn last(conn: &Connection, base_url: &str) -> Result<Option<(String, i64, bool)>> {
+struct Load {
+    file: String,
+    asked_at: i64,
+    done: bool,
+    /// As in [`begin`].
+    start: Option<String>,
+}
+
+impl Load {
+    /// Whether the program that answers, started at `started`, is the one
+    /// that this load made KoboldCpp start. One that somebody started later
+    /// is not. Without a time there is no telling.
+    fn made(&self, started: Option<i64>) -> bool {
+        // A second less, because both times are cut to whole ones.
+        let after = self.asked_at - 1..=self.asked_at + STARTS_WITHIN;
+        started.is_some_and(|at| after.contains(&at))
+    }
+}
+
+fn last(conn: &Connection, base_url: &str) -> Result<Option<Load>> {
     Ok(conn
         .query_row(
-            "SELECT file, asked_at, done FROM model_loads WHERE address = ?1",
+            "SELECT file, asked_at, done, start FROM model_loads WHERE address = ?1",
             params![address(base_url)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| {
+                Ok(Load {
+                    file: r.get(0)?,
+                    asked_at: r.get(1)?,
+                    done: r.get(2)?,
+                    start: r.get(3)?,
+                })
+            },
         )
         .optional()?)
 }
@@ -84,54 +114,117 @@ fn last(conn: &Connection, base_url: &str) -> Result<Option<(String, i64, bool)>
 /// The file that is loaded when a check finds `facts`; `None` when that is
 /// not known.
 pub fn loaded(conn: &Connection, base_url: &str, facts: &Value) -> Result<Option<String>> {
-    let Some((file, _, true)) = last(conn, base_url)? else {
+    let Some(Load {
+        file, done: true, ..
+    }) = last(conn, base_url)?
+    else {
         return Ok(None);
     };
     let known = known(conn, base_url, &file)?;
     Ok(known.is_some_and(|k| same(&k, facts)).then_some(file))
 }
 
+/// Whether `facts` are those of the model KoboldCpp starts with, by a load
+/// that RustyTavern asked for. `started` is when the program that answers was
+/// started: after a restart by hand the start model can be another one.
+pub fn is_start(
+    conn: &Connection,
+    base_url: &str,
+    facts: &Value,
+    started: Option<i64>,
+) -> Result<bool> {
+    let made = last(conn, base_url)?.is_some_and(|l| l.made(started));
+    Ok(made && loaded(conn, base_url, facts)?.as_deref() == Some(INITIAL))
+}
+
 /// When the load was asked for that is not over, in seconds since 1970.
 pub fn pending(conn: &Connection, base_url: &str) -> Result<Option<i64>> {
-    Ok(last(conn, base_url)?.and_then(|(_, at, done)| (!done).then_some(at)))
+    Ok(last(conn, base_url)?.and_then(|l| (!l.done).then_some(l.asked_at)))
 }
 
 /// Takes note of what a check found: a model may have been changed outside
 /// RustyTavern. Gives the file that is loaded when that is known. `want` is
 /// the file somebody needs: a model file is told by its name, whoever loaded
-/// it.
+/// it. `started` is when the program that answers was started, in seconds
+/// since 1970.
 pub fn notice(
     conn: &Connection,
     base_url: &str,
     facts: &Value,
     want: Option<&str>,
+    started: Option<i64>,
 ) -> Result<Option<String>> {
     if let Some(file) = loaded(conn, base_url, facts)? {
         return Ok(Some(file));
     }
     // One that RustyTavern stopped waiting for, or that a restart cut short.
-    let asked = last(conn, base_url)?.and_then(|(file, _, done)| (!done).then_some(file));
-    for file in asked.as_deref().into_iter().chain(want) {
-        let is_it = if is_model_file(file) {
-            named_after(file, facts)
-        } else {
-            asked.as_deref() == Some(file)
-                && known(conn, base_url, file)?.is_some_and(|k| same(&k, facts))
-        };
-        if is_it {
-            done(conn, base_url, file, facts)?;
-            return Ok(Some(file.to_string()));
-        }
+    let asked = last(conn, base_url)?.filter(|l| !l.done);
+    if let Some(load) = &asked
+        && came_up(conn, base_url, load, facts, started)?
+    {
+        done(conn, base_url, &load.file, facts)?;
+        return Ok(Some(load.file.clone()));
+    }
+    if let Some(file) = want
+        && is_model_file(file)
+        && named_after(file, facts)
+    {
+        done(conn, base_url, file, facts)?;
+        return Ok(Some(file.to_string()));
+    }
+    // The config may have changed. What it was is no help any more, and the
+    // next load takes the start model first, so that one over the limit can
+    // be told too.
+    let config = |l: &Load| !is_model_file(&l.file) && l.file != INITIAL;
+    if let Some(load) = asked.filter(|l| config(l) && l.made(started) && l.start.is_none()) {
+        conn.execute(
+            "DELETE FROM loaded_models WHERE address = ?1 AND file = ?2",
+            params![address(base_url), load.file],
+        )?;
     }
     forget(conn, base_url)?;
     Ok(None)
 }
 
+/// Whether a check that finds `facts` sees the model of a load that nobody
+/// waited for.
+fn came_up(
+    conn: &Connection,
+    base_url: &str,
+    load: &Load,
+    facts: &Value,
+    started: Option<i64>,
+) -> Result<bool> {
+    if is_model_file(&load.file) {
+        return Ok(named_after(&load.file, facts));
+    }
+    if known(conn, base_url, &load.file)?.is_some_and(|k| same(&k, facts)) {
+        return Ok(true);
+    }
+    let some = facts.get("model").and_then(Value::as_str);
+    if some.is_none_or(|m| m.is_empty() || m == "inactive") || !load.made(started) {
+        return Ok(false);
+    }
+    if load.file == INITIAL {
+        return Ok(true);
+    }
+    let start = load.start.as_deref().map(serde_json::from_str::<Value>);
+    Ok(matches!(start, Some(Ok(start)) if !same(&start, facts)))
+}
+
 /// Call it before the load is asked for, so a crash in between is known.
-pub fn begin(conn: &Connection, base_url: &str, file: &str) -> Result<()> {
+/// `start` is what a check found with the start model loaded, moments ago,
+/// when the load needs it ([`settle`]).
+pub fn begin(conn: &Connection, base_url: &str, file: &str, start: Option<&Value>) -> Result<()> {
     conn.execute(
-        "INSERT OR REPLACE INTO model_loads (address, file, asked_at, done) VALUES (?1, ?2, ?3, 0)",
-        params![address(base_url), file, now_secs()],
+        "INSERT OR REPLACE INTO model_loads (address, file, asked_at, done, start)
+         VALUES (?1, ?2, ?3, 0, ?4)",
+        params![
+            address(base_url),
+            file,
+            now_secs(),
+            start.map(Value::to_string)
+        ],
     )?;
     Ok(())
 }

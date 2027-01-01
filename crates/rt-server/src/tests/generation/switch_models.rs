@@ -660,7 +660,8 @@ impl Gen {
             .state
             .engine
             .set_load_limit(Duration::from_millis(600));
-        self.fake.set_load(FakeLoad::Works, Duration::from_millis(50));
+        self.fake
+            .set_load(FakeLoad::Works, Duration::from_millis(50));
         let id = self.new_reply(op).await;
         while self.fake.loads().is_empty() {
             tokio::time::sleep(Duration::from_millis(2)).await;
@@ -757,7 +758,11 @@ async fn a_config_needs_a_kobold_that_lists_its_start_model() {
     g.pick("op-pick-slow6", OTHER).await;
     let id = g.new_reply("op-gen-slow15").await;
     let error = g.error_of(id).await;
-    for says in [OTHER, "does not list the model it was started with", ".gguf"] {
+    for says in [
+        OTHER,
+        "does not list the model it was started with",
+        ".gguf",
+    ] {
         assert!(error.contains(says), "{error}");
     }
     assert!(!error.contains("password"), "{error}");
