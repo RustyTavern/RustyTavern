@@ -507,6 +507,21 @@ pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, St
     sized(join(base, mine, theirs, None))
 }
 
+/// The state an update started from, and where it would start now, so that
+/// [`merge`] finds every value a person set while it ran: each that differs
+/// between `shown`, the state on screen when it was queued, and `now`.
+///
+/// The two states alone do not tell. An update that reads a message again
+/// does not start from what is on screen, so a person can set just the value
+/// it did start from, or one that counts as no change of theirs.
+pub fn meanwhile(shown: &Values, now: &Values, from: &Values, start: &Values) -> (Values, Values) {
+    let (now, shown) = (&with_sets_of(now, shown), &with_sets_of(shown, now));
+    // What was set is in `start`, and is never the same in `from`.
+    let start = join(shown, now, &with_sets_of(start, now), None);
+    let from = join(now, &with_sets_of(from, now), shown, None);
+    (without_empty_sets(from), without_empty_sets(start))
+}
+
 /// Where a model that reads a message again starts: `before` is the state
 /// before the message, `was` what the message made of it, and `mine` what a
 /// person made of that. Only what the person changed is put on top.
