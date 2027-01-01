@@ -113,19 +113,42 @@ pub(crate) fn audience(conn: &Connection, message_id: i64) -> Result<Option<Vec<
     Ok(Some(who))
 }
 
+/// Who must have heard what goes into the text a model writes for a message:
+/// its author. When no character is (#1181), the prompt is made for a member
+/// who may not hear the message, so it is everybody who does; empty for a
+/// whole group. In a solo chat that is its one character.
+pub fn readers(conn: &Connection, message_id: i64) -> Result<Vec<i64>> {
+    if let Some(author) = crate::presence::author(conn, message_id)? {
+        return Ok(vec![author]);
+    }
+    let listed = of(conn, message_id)?;
+    if !listed.is_empty() {
+        return Ok(listed);
+    }
+    let mut st = conn.prepare_cached(
+        "SELECT cm.character_id FROM messages m
+         JOIN chats c ON c.id = m.chat_id AND c.kind != 'group'
+         JOIN chat_members cm ON cm.chat_id = c.id AND cm.left_at_message_id IS NULL
+         WHERE m.id = ?1",
+    )?;
+    let rows = st.query_map(params![message_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Narrows who hears a reply that is about to be written to those who heard
 /// every private message it can repeat: the one it answers, and the others
 /// since the speaker last said something. One who heard none of them has
 /// nothing to repeat, so their reply is for everybody. Never adds anybody,
-/// and leaves the list alone when nobody would be left on it.
+/// and leaves a message no character wrote alone: the prompt for that has
+/// only what its [`readers`] heard.
 pub(crate) fn narrow(conn: &Connection, chat_id: i64, message_id: i64) -> Result<()> {
+    let Some(speaker) = crate::presence::author(conn, message_id)? else {
+        return Ok(());
+    };
     let private = unheard(conn, None, chat_id, Range::EVERY)?;
     if private.is_empty() {
         return Ok(());
     }
-    let Some(speaker) = speaker(conn, chat_id, message_id)? else {
-        return Ok(());
-    };
     let had = audience(conn, message_id)?;
     let mut who = had.clone();
     let answers = conv::live_parent_of(conn, message_id)?;
@@ -155,27 +178,12 @@ pub(crate) fn narrow(conn: &Connection, chat_id: i64, message_id: i64) -> Result
         return Err(e);
     }
     match who {
+        // The speaker is always left on it. An empty list would open it.
         Some(who) if !who.is_empty() && had.as_ref() != Some(&who) => {
             replace(conn, message_id, &who)
         }
         _ => Ok(()),
     }
-}
-
-/// Who writes a message: its author, else the first member, whom the prompt
-/// is made for then.
-fn speaker(conn: &Connection, chat_id: i64, message_id: i64) -> Result<Option<i64>> {
-    if let Some(author) = crate::presence::author(conn, message_id)? {
-        return Ok(Some(author));
-    }
-    Ok(conn
-        .prepare_cached(
-            "SELECT character_id FROM chat_members
-             WHERE chat_id = ?1 AND left_at_message_id IS NULL
-             ORDER BY muted, position LIMIT 1",
-        )?
-        .query_row(params![chat_id], |r| r.get(0))
-        .optional()?)
 }
 
 /// Whether `who` wrote the message and it has text: a reply that failed
@@ -229,6 +237,34 @@ pub fn unheard(
         r.get(0)
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Every message of a chat that one of `who` did not hear. With nobody in
+/// `who`, those that not everybody heard.
+pub fn unheard_by_any(conn: &Connection, who: &[i64], chat_id: i64) -> Result<HashSet<i64>> {
+    if who.is_empty() {
+        return unheard(conn, None, chat_id, Range::EVERY);
+    }
+    let mut all = HashSet::new();
+    for id in who {
+        all.extend(unheard(conn, Some(*id), chat_id, Range::EVERY)?);
+    }
+    Ok(all)
+}
+
+/// Whether `unheard`, what the prompt for a message may not tell of, is no
+/// longer what its [`readers`] did not hear. Not looked at for a character's
+/// message (#1242).
+pub fn prompt_is_stale(
+    conn: &Connection,
+    chat_id: i64,
+    message_id: i64,
+    unheard: &HashSet<i64>,
+) -> Result<bool> {
+    if crate::presence::author(conn, message_id)?.is_some() {
+        return Ok(false);
+    }
+    Ok(unheard_by_any(conn, &readers(conn, message_id)?, chat_id)? != *unheard)
 }
 
 /// Those of `ids`, messages of one chat, that `who` did not hear.

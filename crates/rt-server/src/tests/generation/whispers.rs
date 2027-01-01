@@ -586,3 +586,136 @@ async fn a_change_a_member_did_not_hear_is_none_to_them() {
         assert_eq!(t.told(&text).await, holds, "{n}");
     }
 }
+
+impl Told {
+    /// What the model gets when the user has it continue one of their
+    /// messages, and who hears the message after that.
+    async fn continued(&self, op: &str, message: i64) -> (String, Value) {
+        let (_, who) = self.reply(op, "continue", message).await;
+        let sent = self.g.fake.requests().last().unwrap()["prompt"].to_string();
+        (sent, who)
+    }
+}
+
+/// The user's message has no character as its author, and Seraphina is the
+/// first member (#1181).
+#[tokio::test]
+async fn a_continued_whisper_has_only_what_its_listener_heard() {
+    let t = Told::new().await;
+    t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    t.whisper("op-wh-say002", "The bell is cracked.", &[t.ann])
+        .await;
+    let last = t.whisper("op-wh-say003", "And then", &[t.ann]).await;
+    let (sent, who) = t.continued("op-wh-gen001", last).await;
+    assert!(!sent.contains("crypt") && sent.contains(NOTICE), "{sent}");
+    assert!(sent.contains("The bell is cracked."), "{sent}");
+    assert_eq!(who, json!([t.ann]));
+
+    // The inspector says whose ears it was made for.
+    let body = json!({"kind": "continue", "target": last});
+    let p = ok(&t.g, &format!("/api/chats/{}/prompt", t.g.chat), body).await;
+    assert!(!p["prompt"].as_str().unwrap().contains("crypt"), "{p}");
+    assert_eq!(p["left_out"]["name"], "Ann", "{p}");
+    assert_eq!(p["left_out"]["unheard"], 1, "{p}");
+}
+
+#[tokio::test]
+async fn a_continued_message_for_everybody_has_no_private_words() {
+    let t = Told::new().await;
+    t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    let last = say_in(&t.g, t.g.chat, "op-wh-say002", "And then").await;
+    let (sent, who) = t.continued("op-wh-gen001", last).await;
+    assert!(!sent.contains("crypt") && sent.contains(NOTICE), "{sent}");
+    assert_eq!(who, Value::Null, "everybody still hears it");
+
+    let body = json!({"kind": "continue", "target": last});
+    let p = ok(&t.g, &format!("/api/chats/{}/prompt", t.g.chat), body).await;
+    assert_eq!(p["left_out"]["name"], "Ann", "{p}");
+}
+
+#[tokio::test]
+async fn a_continued_whisper_to_two_has_only_what_both_heard() {
+    let t = Told::new().await;
+    t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    t.whisper("op-wh-say002", "The bell is cracked.", &[t.ann])
+        .await;
+    t.whisper("op-wh-say003", "It rains.", &[t.sera, t.ann])
+        .await;
+    let both = [t.sera, t.ann];
+    let last = t.whisper("op-wh-say004", "And then", &both).await;
+    let (sent, who) = t.continued("op-wh-gen001", last).await;
+    assert!(!sent.contains("crypt"), "{sent}");
+    assert!(!sent.contains("The bell is cracked."), "{sent}");
+    assert!(sent.contains("It rains."), "{sent}");
+    assert_eq!(who, json!(both));
+}
+
+/// It keeps only the character's name, so nothing says who wrote it.
+#[tokio::test]
+async fn a_continued_message_sent_as_a_member_has_no_private_words() {
+    let t = Told::new().await;
+    t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    let path = format!("/api/chats/{}/messages", t.g.chat);
+    for (n, heard_by) in [json!([]), json!([t.ann])].into_iter().enumerate() {
+        let body = json!({"op_id": format!("op-wh-sent{n:02}"), "text": "And then",
+                          "send_as": "character", "character_id": t.ann, "heard_by": heard_by});
+        let last = ok(&t.g, &path, body).await["message"]["id"]
+            .as_i64()
+            .unwrap();
+        // Written again, it is the same.
+        for kind in ["continue", "swipe"] {
+            let (_, who) = t.reply(&format!("op-wh-{kind}{n:02}"), kind, last).await;
+            let sent = t.g.fake.requests().last().unwrap()["prompt"].to_string();
+            assert!(!sent.contains("crypt"), "{kind}: {sent}");
+            let same = if n == 0 {
+                Value::Null
+            } else {
+                heard_by.clone()
+            };
+            assert_eq!(who, same, "{kind}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_continued_whisper_has_no_summary_or_memory_of_another() {
+    let t = Told::new().await;
+    let (g, chat) = (&t.g, t.g.chat);
+    let secret = t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    let book = t.book("op-wh-book01", &format!("chat:{chat}")).await;
+    memory_of(g, book, "op-wh-note01", "CRYPT-SCENE", secret, secret).await;
+    save_summary(g, "op-wh-sum001", 0, "CRYPT-SUMMARY", secret).await;
+    let to_ann = t.whisper("op-wh-say002", "And then", &[t.ann]).await;
+    let (sent, _) = t.continued("op-wh-gen001", to_ann).await;
+    assert!(!sent.contains("CRYPT-"), "{sent}");
+    let to_sera = t.whisper("op-wh-say003", "And then", &[t.sera]).await;
+    let (sent, _) = t.continued("op-wh-gen002", to_sera).await;
+    assert!(
+        sent.contains("CRYPT-SCENE") || sent.contains("CRYPT-SUMMARY"),
+        "{sent}"
+    );
+}
+
+/// Nobody else reads a solo chat, so its character's own memories stay.
+#[tokio::test]
+async fn a_continue_in_a_solo_chat_has_what_its_character_heard() {
+    let t = Told::new().await;
+    let secret = t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    for (n, (who, has)) in [(t.sera, true), (t.ann, false)].into_iter().enumerate() {
+        let book = t
+            .book(&format!("op-wh-book{n:02}"), &format!("character:{who}"))
+            .await;
+        let body = json!({"op_id": format!("op-wh-note{n:02}"), "content": "CRYPT-NOTE",
+                          "ranges": [{"first": secret, "last": secret}]});
+        let path = format!("/api/memory/books/{book}/memories");
+        ok(&t.g, &path, body).await;
+        let solo = solo_chat(&t.g, &format!("op-wh-solo{n:02}"), who).await;
+        let last = say_in(&t.g, solo, &format!("op-wh-open{n:02}"), "And then").await;
+        let body =
+            json!({"op_id": format!("op-wh-cont{n:02}"), "kind": "continue", "target": last});
+        let job = ok(&t.g, &format!("/api/chats/{solo}/generate"), body).await;
+        t.g.finished(job["id"].as_i64().unwrap()).await;
+        let sent = t.g.fake.requests().last().unwrap()["prompt"].to_string();
+        assert_eq!(sent.contains("CRYPT-NOTE"), has, "{sent}");
+    }
+}

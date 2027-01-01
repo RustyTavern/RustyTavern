@@ -3,6 +3,8 @@
 //! What a text job asks (#566): messages after the chat's normal prompt,
 //! or on their own when the job wants no context.
 
+use std::collections::HashSet;
+
 use rt_prompt::{Format, Input, Reply};
 use rt_store::generations::{GenKind, GenView};
 use rt_store::users;
@@ -86,6 +88,7 @@ pub(crate) async fn prepare_alone(
         target,
         prompt_tokens: built.tokens,
         shown: Vec::new(),
+        unheard: HashSet::new(),
         request: request_for(g, &built, limits, stop, Vec::new()),
         built,
         lore: None,

@@ -46,10 +46,14 @@ pub use recall::RecalledMessage;
 pub(crate) use text::{asked, prepare_alone};
 pub use tools::Toolset;
 
+use std::collections::HashSet;
+
 use options::Limits;
 use rt_gen::{Kind, TextRequest};
 use rt_prompt::{Built, Format, Input, Role};
 use rt_store::generations::{self as gens, GenKind, GenView};
+use rt_store::hearing;
+use rt_store::rusqlite::Connection;
 use rt_store::users;
 use serde_json::{Map, Value};
 
@@ -66,23 +70,34 @@ struct JobContext {
 }
 
 /// Which messages of a group chat the job may have the words of (#1155).
-#[derive(Clone, Copy)]
 enum Hears {
     /// The user's own words are written, and the user hears everything.
     Everything,
-    /// What this character heard.
-    Character(i64),
-    /// What everybody heard: nobody knows who will read the text of a feature
-    /// or an extension.
-    WhatAllDo,
+    /// What each of these characters heard. With none, what everybody heard:
+    /// the whole chat reads the text, or nobody knows who will read that of a
+    /// feature or an extension.
+    Each(Vec<i64>),
 }
 
 impl Hears {
-    fn of(kind: GenKind, speaker: &speaker::Speaker) -> Hears {
-        match (kind, speaker.id) {
+    fn of(c: &Connection, g: &GenView, speaker: &speaker::Speaker) -> rt_store::Result<Hears> {
+        Ok(match (g.kind, g.message_id) {
             (GenKind::Impersonate, _) => Hears::Everything,
-            (GenKind::New | GenKind::Swipe | GenKind::Continue, Some(id)) => Hears::Character(id),
-            _ => Hears::WhatAllDo,
+            (GenKind::New | GenKind::Swipe | GenKind::Continue, Some(m)) => {
+                Hears::Each(hearing::readers(c, m)?)
+            }
+            // A preview of a reply has no message yet.
+            (GenKind::New, None) => Hears::Each(speaker.id.into_iter().collect()),
+            _ => Hears::Each(Vec::new()),
+        })
+    }
+
+    /// The messages of the chat that it may not have the words of, on any
+    /// branch and deleted ones too.
+    fn unheard(&self, c: &Connection, chat_id: i64) -> rt_store::Result<HashSet<i64>> {
+        match self {
+            Hears::Everything => Ok(HashSet::new()),
+            Hears::Each(who) => hearing::unheard_by_any(c, who, chat_id),
         }
     }
 }
@@ -142,7 +157,7 @@ pub(crate) async fn preview(
                     Some(p) => Some(p.to),
                     None => gens::history_end(c, &gc)?,
                 },
-                hears: Hears::of(gc.kind, &speaker),
+                hears: Hears::of(c, &gc, &speaker)?,
                 speaker,
                 chat_id,
                 g: gc,
@@ -330,6 +345,7 @@ pub(crate) async fn preview(
         tools: crate::tools::wanted(g).then_some(toolset),
         built,
         shown: history.shown,
+        unheard: history.unheard,
         lore,
         scripts,
         regex_skipped: history.skipped,
