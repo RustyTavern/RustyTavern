@@ -699,7 +699,8 @@ mod live_tests {
             .route(
                 "/props",
                 get(|| async {
-                    Json(json!({"default_generation_settings": {"n_ctx": 16384},
+                    // As `-c 16384 -np 2` says it: what one slot has.
+                    Json(json!({"default_generation_settings": {"n_ctx": 8192},
                                 "total_slots": 2, "model_path": "/models/Cydonia-24B.Q4_K_M.gguf",
                                 "build_info": "b6000"}))
                 }),
@@ -735,7 +736,7 @@ mod live_tests {
         assert_eq!(
             caps.context_length,
             Some(8192),
-            "two slots share the context"
+            "what the server says one slot has"
         );
         assert_eq!(caps.parallel, 2);
         assert_eq!(
