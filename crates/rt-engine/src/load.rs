@@ -244,7 +244,13 @@ impl Kobold<'_> {
 
     /// When the program that answers was started, in seconds since 1970.
     async fn started(&self) -> Option<i64> {
-        let up = kobold::uptime(&self.target).await?;
+        let mut up = kobold::uptime(&self.target).await;
+        if up.is_none() {
+            // Without an answer a load of many minutes counts for nothing.
+            tokio::time::sleep(ASK_EVERY).await;
+            up = kobold::uptime(&self.target).await;
+        }
+        let up = up?;
         Some(rt_store::now_secs() - i64::try_from(up.as_secs()).ok()?)
     }
 
