@@ -128,12 +128,12 @@ scenario('a character the model dropped is there when the message is read again'
   await And('the panel shows the new answer', () => expect(box(page, character.name)).toHaveValue('95'));
 });
 
-/** A chat where the character had 100 health, the next message was read as 90, and the user wrote 50. */
+/** A chat where the character had 100 health and was calm, the next message was read as 90, and the user wrote 50. */
 async function updatedAndSetTo50(page: Page) {
   const chat = (await env.api.post<any>('/api/chats', { character_id: character.id })).chat_id as number;
   await env.api.post(`/api/chats/${chat}/messages`, { text: 'I wave.' });
   await env.api.post(`/api/chats/${chat}/trackers/${stats.id}/turn`, { on: true, base_rev: 0 });
-  model.setReplies([answer(100)]);
+  model.setReplies([JSON.stringify({ Stats: { Characters: { [character.name]: { Health: 100, Mood: 'calm' } } } })]);
   await page.goto(`${env.server.url}/#/chat/${chat}`);
   await page.getByRole('button', { name: 'Chat menu' }).click();
   await page.getByRole('menuitem', { name: /^Trackers…/ }).click();
@@ -206,8 +206,43 @@ scenario('a dropped character added again with the same values during an update 
       await page.getByRole('dialog').getByRole('textbox').last().fill(character.name);
       await page.keyboard.press('Enter');
       await box(page, character.name).fill('50');
+      await panel(page).getByRole('textbox', { name: `${character.name}, Mood`, exact: true }).fill('calm');
     }),
   );
 
   await Then('the panel shows them with 50', () => expect(box(page, character.name)).toHaveValue('50'));
+});
+
+scenario('the number of a dropped character added again during an update stays', async ({ page }) => {
+  await Given('a character with 50 health that the model dropped', async () => {
+    await updatedAndSetTo50(page);
+    model.setReplies([JSON.stringify({ Stats: { Characters: { [character.name]: null } } })]);
+    await button(page, 'Update again').click();
+    await expect(box(page, character.name)).toHaveCount(0);
+  });
+
+  await When('the user adds them with 50 health before the answer 30 comes', () =>
+    changeDuringUpdate(page, answer(30), async () => {
+      await button(page, 'Add a character to Characters').click();
+      await page.getByRole('dialog').getByRole('textbox').last().fill(character.name);
+      await page.keyboard.press('Enter');
+      await box(page, character.name).fill('50');
+    }),
+  );
+
+  await Then('the panel shows them with 50', () => expect(box(page, character.name)).toHaveValue('50'));
+});
+
+scenario('a number emptied during an update stays empty in a character the model listed again', async ({ page }) => {
+  await Given('a character that the user took out and the model listed again with 40 health', async () => {
+    await updatedAndSetTo50(page);
+    await button(page, `Remove ${character.name} from Characters`).click();
+    await expect(box(page, character.name)).toHaveCount(0);
+    await updateAgain(page, 40);
+    await expect(box(page, character.name)).toHaveValue('40');
+  });
+
+  await When('the user empties the health before the answer 30 comes', () => changeDuringUpdate(page, answer(30), () => box(page, character.name).fill('')));
+
+  await Then('the health is empty', () => expect(box(page, character.name)).toHaveValue(''));
 });

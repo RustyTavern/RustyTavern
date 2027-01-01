@@ -1924,3 +1924,45 @@ fn the_number_of_the_last_answer_typed_while_the_message_is_read_again_stays() {
         Ok(())
     });
 }
+
+#[test]
+fn a_dropped_character_added_again_with_only_a_number_while_an_update_runs_keeps_it() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": null}));
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 50}}), answer);
+        // The mood was left blank.
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 50}));
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 50}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_emptied_in_a_character_the_model_listed_again_stays_empty() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30, "Mood": "sad"}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": null}}), answer);
+        // The mood is of the answer: nobody changed it.
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"3": "sad"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_the_model_listed_again_follows_the_answer_beside_another_edit() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Ash": {"1": 7}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 30}));
+        assert_eq!(w.values(t)["5"]["Ash"], json!({"1": 7}));
+        Ok(())
+    });
+}
