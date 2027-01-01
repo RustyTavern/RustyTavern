@@ -2,7 +2,7 @@
 
 //! A copied chat gets copies of its own memory books.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rusqlite::{Connection, params};
 
@@ -97,7 +97,7 @@ pub(crate) fn copy_books(
     let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
     let mut made: Vec<(i64, bool, Vec<MadeFrom>)> = Vec::new();
     // Those that stay behind, with what each turned off.
-    let mut behind: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut behind: HashMap<i64, Vec<MadeFrom>> = HashMap::new();
     let mut free: Vec<i64> = Vec::new();
     for book in own_books(conn, from_chat)? {
         conn.execute(
@@ -118,7 +118,7 @@ pub(crate) fn copy_books(
             };
             let Some((chat_id, ranges)) = covers else {
                 let off = m.made_from.iter().filter(|f| f.turned_off);
-                behind.insert(m.id, off.map(|f| f.id).collect());
+                behind.insert(m.id, off.copied().collect());
                 if m.enabled {
                     free.push(m.id);
                 }
@@ -145,13 +145,13 @@ pub(crate) fn copy_books(
     }
     while let Some(id) = free.pop() {
         for part in behind.remove(&id).unwrap_or_default() {
-            if let Some((copy, _)) = copies.get(&part) {
+            if let Some((copy, _)) = copies.get(&part.id) {
                 conn.execute(
                     "UPDATE memory_entries SET enabled = 1 WHERE id = ?1",
                     params![copy],
                 )?;
             } else {
-                free.push(part);
+                free.push(part.id);
             }
         }
     }
@@ -163,7 +163,8 @@ pub(crate) fn copy_books(
     )?;
     for (id, is_topic, from) in made {
         let mut links = Vec::with_capacity(from.len());
-        for f in from {
+        let mut from: VecDeque<MadeFrom> = from.into();
+        while let Some(f) = from.pop_front() {
             if let Some((id, rev)) = copies.get(&f.id) {
                 // The copy starts at revision 1. If the original changed
                 // since it was read, it did for the copy too.
@@ -178,6 +179,12 @@ pub(crate) fn copy_books(
                 // In a book of a character, a group or another chat, which
                 // both chats go on sharing.
                 links.push(f);
+            } else if f.turned_off && !is_topic {
+                // It stayed behind, so this one hands over to what that one
+                // turned off. A topic only read it.
+                for part in behind.remove(&f.id).unwrap_or_default() {
+                    from.push_back(part);
+                }
             }
         }
         entries::set_made_from(conn, id, &links)?;
