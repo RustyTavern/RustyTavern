@@ -49,7 +49,7 @@ async function send(page: Page, chat: string, text: string) {
 
 test('picking a service fills in its address, and its rules hold for replies', async ({ page }) => {
   await openConnections(page);
-  const service = page.getByRole('combobox', { name: 'Service' });
+  const service = page.getByRole('combobox', { name: 'Service', exact: true });
   const address = page.getByRole('textbox', { name: 'Server address' });
   await choose(service, 'Groq');
   await expect(address).toHaveValue('https://api.groq.com/openai/v1');
@@ -80,7 +80,7 @@ test('picking a service fills in its address, and its rules hold for replies', a
 
 test('the AI Horde: a wrong key is explained, a reply arrives, and Stop cancels it there', async ({ page }) => {
   await openConnections(page);
-  await choose(page.getByRole('combobox', { name: 'Service' }), 'AI Horde');
+  await choose(page.getByRole('combobox', { name: 'Service', exact: true }), 'AI Horde');
   const address = page.getByRole('textbox', { name: 'Server address' });
   await expect(address).toHaveValue('https://aihorde.net/api');
   await address.fill(`${horde.url}/api`);
@@ -117,7 +117,7 @@ test('the AI Horde: a wrong key is explained, a reply arrives, and Stop cancels 
 
 test('NovelAI: adding it says automatic summaries stay off, and none is sent after a reply', async ({ page }) => {
   await openConnections(page);
-  await choose(page.getByRole('combobox', { name: 'Service' }), 'NovelAI');
+  await choose(page.getByRole('combobox', { name: 'Service', exact: true }), 'NovelAI');
   await page.getByRole('textbox', { name: 'Server address' }).fill(novelai.url);
   await page.getByLabel('API key', { exact: true }).fill('any');
   await page.getByRole('button', { name: 'Check', exact: true }).click();

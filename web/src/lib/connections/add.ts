@@ -2,7 +2,7 @@
 // What the Connections page shows for a checked server and what it sends to
 // add it. Kept free of the DOM so the rules are unit tested.
 import { backendName } from '../api/backends';
-import type { Caps, Connection, CreateConnection, Probed } from '../api/types';
+import type { BackendKind, Caps, Connection, CreateConnection, Probed } from '../api/types';
 import { t } from '../i18n/index.svelte';
 
 /** One line describing a server: kind, model, context size. */
@@ -26,13 +26,33 @@ export function modelName(file: string): string {
   return file === START_MODEL ? t('settings.connections.startModel') : file;
 }
 
-/** The models to pick from for a connection, `''` for whatever KoboldCpp has loaded. Empty when there is no choice.
- *  `picked` stays in the list when its file is gone, for a llama.cpp router too, so it is not shown as another one. */
-export function modelOptions(c: Caps, picked = ''): { value: string; label: string }[] {
+/** The server stores at most this many names, so a longer list may be cut. */
+const LISTED = 500;
+
+/** Kinds that list all they serve. A llama.cpp router also takes other names for a model, and the AI Horde's list changes by the minute. */
+const LISTS_ALL: readonly BackendKind[] = ['ollama', 'openai', 'openai_chat', 'anthropic', 'gemini', 'novelai'];
+
+/** Whether the server has the profile's model no more. A check of one profile brings the new list to all of them, so the list counts too. */
+export function modelGone(c: Caps): boolean {
   const models = c.models ?? [];
-  const keeps = c.kind === 'koboldcpp' || c.router;
+  if (!c.model || models.includes(c.model)) return false;
+  return c.missing === true || (LISTS_ALL.includes(c.kind) && models.length > 0 && models.length < LISTED);
+}
+
+/** What is wrong with a profile's model, if anything. One that was gone is limited until it is checked itself, also when the list has it again. */
+export function modelNote(c: Caps): string | undefined {
+  const model = c.model ?? '';
+  if (modelGone(c)) return t('settings.connections.modelGone', { model });
+  return c.missing ? t('settings.connections.modelBack', { model }) : undefined;
+}
+
+/** The models to pick from for a connection, `''` for whatever KoboldCpp has loaded. Empty when there is no choice,
+ *  unless `single` asks for a lone model too. `picked` stays in the list when it is gone, so it is not shown as another one. */
+export function modelOptions(c: Caps, picked = '', single = false): { value: string; label: string }[] {
+  const models = c.models ?? [];
+  const keeps = c.kind === 'koboldcpp' || c.router || modelGone(c);
   const files = keeps && picked && !models.includes(picked) ? [picked, ...models] : models;
-  if (c.kind !== 'koboldcpp') return files.length > 1 ? files.map((m) => ({ value: m, label: m })) : [];
+  if (c.kind !== 'koboldcpp') return files.length > 1 || single ? files.map((m) => ({ value: m, label: m })) : [];
   if (files.length === 0) return [];
   return [{ value: '', label: t('settings.connections.loadedModel') }, ...files.map((m) => ({ value: m, label: modelName(m) }))];
 }

@@ -366,7 +366,12 @@ max_loaded?: number,
  * The model could not be checked after the address or API style of its
  * server changed. Refreshing the connection checks it again.
  */
-unchecked?: boolean, };
+unchecked?: boolean, 
+/**
+ * The server does not list `model` any more. It stays until the user
+ * picks another one.
+ */
+missing?: boolean, };
 
 export type Connection = { id: number, 
 /**
@@ -499,7 +504,12 @@ admin_password?: string,
  * Use the backend as this kind, e.g. `openai_chat` for an
  * OpenAI-compatible service through chat completions.
  */
-kind?: BackendKind, };
+kind?: BackendKind, 
+/**
+ * Another OpenAI-compatible service, for every connection with the same
+ * `server_id`; an empty string for none with rules of its own.
+ */
+service?: BackendService | '', };
 
 export type Typing = { name: string, active: boolean, };
 

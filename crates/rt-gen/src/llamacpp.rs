@@ -106,6 +106,7 @@ impl Router {
             admin: None,
             router: true,
             max_loaded: self.most,
+            missing: false,
         }
     }
 
@@ -129,7 +130,10 @@ impl Router {
             failed: false,
             vision: false,
         };
-        self.caps(&gone, name)
+        Caps {
+            missing: true,
+            ..self.caps(&gone, name)
+        }
     }
 
     /// The same with what `/props` says once the model is loaded.
@@ -384,6 +388,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         admin: None,
         router: false,
         max_loaded: None,
+        missing: false,
     }))
 }
 

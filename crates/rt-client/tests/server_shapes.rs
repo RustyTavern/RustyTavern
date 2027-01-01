@@ -438,6 +438,7 @@ fn connection_view_parses() {
         admin: Some(rt_gen::Admin::On),
         router: false,
         max_loaded: None,
+        missing: false,
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,

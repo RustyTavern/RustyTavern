@@ -62,7 +62,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
     let chosen = match model {
         Some(m) if models.iter().any(|x| x == m) => Some(m.to_string()),
         Some(m) => {
-            return Err(BackendError::BadResponse(format!(
+            return Err(BackendError::NoModel(format!(
                 "Ollama has no model named {m}; installed: {}",
                 if models.is_empty() {
                     "none (run `ollama pull <model>` first)".to_string()
@@ -101,6 +101,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         admin: None,
         router: false,
         max_loaded: None,
+        missing: false,
     }))
 }
 

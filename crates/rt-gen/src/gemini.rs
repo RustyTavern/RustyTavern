@@ -82,7 +82,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         Some(want) => match usable.iter().find(|m| id(m) == want) {
             Some(m) => Some(*m),
             None => {
-                return Err(BackendError::BadResponse(format!(
+                return Err(BackendError::NoModel(format!(
                     "Gemini has no model named {want} that can write replies"
                 )));
             }
@@ -110,6 +110,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         admin: None,
         router: false,
         max_loaded: None,
+        missing: false,
     }))
 }
 

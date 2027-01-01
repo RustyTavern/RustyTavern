@@ -52,6 +52,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] On that server, Stop during a load ends the reply. A model too big for your memory gives an error that names it. With `--no-models-autoload`, a model that is not loaded gives an error that says so, and a loaded one answers.
 - [ ] The first reply with a `.kcpps` restarts KoboldCpp twice (the start model, then the config), later ones once.
 - [ ] The same with `--adminpassword`: the page asks for the password, a wrong one is refused, and the right one shows the files and loads them.
+- [ ] A swapped model (#1235): add KoboldCpp by its OpenAI-style address (`http://127.0.0.1:5001/v1`) with vLLM picked as the service. It is called "OpenAI-compatible", not vLLM. Restart KoboldCpp with another model and press Check again: the profile says that its model is not listed any more, and its Edit page offers the new one.
 - [ ] For each hosted service you have a key for (Mistral, DeepSeek, xAI, Groq, NovelAI): pick it under Connections, Check, Add, and send a message. The reply streams, Stop stops it, and nothing in the error or the prompt inspector says a setting was refused.
 - [ ] OpenAI with a model that thinks (o4-mini or any GPT-5) and with a GPT-4 model, and xAI with a Grok model that thinks: send a few messages in one chat. No error about `stop`, and no reply goes on with a line that starts with your name.
 - [ ] A wrong key on the same service gives an error that says to fix the key, both on Check and on a reply.

@@ -66,14 +66,8 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
     let Some(data) = list.get("data").and_then(Value::as_array) else {
         return Ok(None);
     };
-    // vLLM and TabbyAPI are told by their model list.
-    let service = target.service.or_else(|| {
-        Service::from_owner(
-            data.first()
-                .and_then(|m| m.get("owned_by"))
-                .and_then(Value::as_str),
-        )
-    });
+    let owner = data.first().and_then(|m| m.get("owned_by"));
+    let service = named(target.service, owner.and_then(Value::as_str));
     let grok = match service {
         Some(Service::Xai) => language_models(target).await,
         _ => None,
@@ -93,7 +87,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
             Some(x) => Some(*x),
             None if ids.is_empty() => None,
             None => {
-                return Err(BackendError::BadResponse(format!(
+                return Err(BackendError::NoModel(format!(
                     "the API has no model named {m}; it lists {} models",
                     ids.len()
                 )));
@@ -137,7 +131,18 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         admin: None,
         router: false,
         max_loaded: None,
+        missing: false,
     }))
+}
+
+/// The service at an address. Servers people run themselves say in their
+/// model list what they are, and that counts more than what was picked for
+/// them: the sampler names and the context size depend on it.
+fn named(picked: Option<Service>, owner: Option<&str>) -> Option<Service> {
+    if owner == Some("koboldcpp") {
+        return None;
+    }
+    Service::from_owner(owner).or(picked)
 }
 
 /// DeepSeek's list does not say; its docs give this for every model.

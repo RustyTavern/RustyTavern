@@ -45,7 +45,7 @@ impl From<BackendError> for ApiError {
                 ErrorCode::BackendError,
                 json!({ "status": status, "body": body }),
             ),
-            BackendError::BadResponse(reason) => {
+            BackendError::BadResponse(reason) | BackendError::NoModel(reason) => {
                 (ErrorCode::BackendBadResponse, json!({ "reason": reason }))
             }
             BackendError::Stale => (ErrorCode::BackendBadResponse, json!({})),
@@ -206,16 +206,27 @@ async fn probe_url(
     secrets: Secrets,
     kind: Option<Kind>,
     service: Option<Service>,
-    // The model it has on a llama.cpp router, which may be gone there.
-    had: Option<&str>,
+    // The connection that keeps its model, also when that is gone.
+    had: Option<&ConnectionView>,
 ) -> ApiResult<Probed> {
     let t = target_with(state, user, url, secrets)
         .await?
         .with_service(service)
-        .with_router_model(had.map(str::to_string));
-    let caps = match kind {
-        Some(k) => rt_gen::detect_as(&t, k, model).await?,
-        None => rt_gen::detect(&t, model).await?,
+        .with_router_model(had.and_then(|c| c.router_model()).map(str::to_string));
+    let look = async |model| match kind {
+        Some(k) => rt_gen::detect_as(&t, k, model).await,
+        None => rt_gen::detect(&t, model).await,
+    };
+    let caps = match (look(model).await, had) {
+        // At another address the whole change is refused instead.
+        (Err(BackendError::NoModel(_)), Some(had)) if had.base_url == url => {
+            without_model(look(None).await?, had)
+        }
+        // An empty list says nothing new about a model that was gone.
+        (Ok(found), Some(had)) if still_gone(&found, had) && had.base_url == url => {
+            without_model(found, had)
+        }
+        (found, _) => found?,
     };
     // API services keep their own path; local servers are stored by
     // server root.
@@ -228,6 +239,34 @@ async fn probe_url(
     };
     Ok(Probed { base_url, caps })
 }
+
+/// What a check found for a connection whose model is gone. It keeps the
+/// name, so the user sees what is missing, and nothing that holds for another
+/// model. Its prompts stay small until one is picked: some servers answer
+/// whatever the model is called.
+fn without_model(found: Caps, had: &ConnectionView) -> Caps {
+    let known = ["context_length", "max_context_length"]
+        .iter()
+        .filter_map(|k| had.caps.get(*k)?.as_u64()?.try_into().ok())
+        .min();
+    Caps {
+        model: model_of(had),
+        context_length: None,
+        max_context_length: Some(known.unwrap_or(GONE_CONTEXT).min(GONE_CONTEXT)),
+        vision: false,
+        tools: true,
+        missing: true,
+        ..found
+    }
+}
+
+fn still_gone(found: &Caps, had: &ConnectionView) -> bool {
+    let gone = had.caps.get("missing") == Some(&Value::Bool(true));
+    gone && found.models.is_empty() && found.model == model_of(had)
+}
+
+/// The same as for a connection that could not be checked.
+const GONE_CONTEXT: u32 = 4096;
 
 /// The file a KoboldCpp has to load for a connection; empty for whatever is
 /// loaded, `None` when the user picked nothing. For all others `model` is
@@ -451,6 +490,36 @@ pub struct UpdateBody {
     pub admin_password: Option<String>,
     /// Switch how the backend is used (`openai` text or `openai_chat`).
     pub kind: Option<Kind>,
+    /// Another OpenAI-compatible service for the server; an empty string for
+    /// none with rules of its own. Probed before saving.
+    pub service: Option<String>,
+}
+
+/// The service that was picked, `None` for none.
+fn parse_service(name: &str) -> ApiResult<Option<Service>> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_value(name.into())
+        .map(Some)
+        .map_err(|_| ApiError::bad_request(format!("There is no service \"{name}\".")))
+}
+
+/// A server that says what it is cannot be used as something else.
+fn check_service_fits(found: &Caps, picked: Option<Service>, url: &str) -> ApiResult<()> {
+    if found.service == picked {
+        return Ok(());
+    }
+    if !matches!(found.kind, Kind::Openai | Kind::OpenaiChat) {
+        return Err(ApiError::bad_request(
+            "Only an OpenAI-compatible connection has a service to pick.",
+        ));
+    }
+    // KoboldCpp is the only one that takes a label away.
+    let is = found.service.map_or("KoboldCpp", Service::label);
+    Err(ApiError::bad_request(format!(
+        "The server at {url} says it is {is}, so the service was not changed."
+    )))
 }
 
 /// What the other connections to a server find at its new address or kind,
@@ -481,7 +550,7 @@ async fn probe_others(
                     secrets,
                     kind,
                     service,
-                    c.router_model(),
+                    Some(&c),
                 )
                 .await;
                 let caps = serde_json::to_value(p.ok()?.caps).ok()?;
@@ -506,7 +575,8 @@ pub async fn update(
         || b.model.is_some()
         || b.api_key.is_some()
         || b.admin_password.is_some()
-        || b.kind.is_some();
+        || b.kind.is_some()
+        || b.service.is_some();
     let probed = if probes {
         let uid = user.id;
         let current = state.store.read(move |c| store::get(c, uid, id)).await?;
@@ -531,9 +601,11 @@ pub async fn update(
             Some(_) => None,
             None => rt_engine::connection::kind_of(&current).ok(),
         });
-        let service = match &b.url {
-            Some(_) => None,
-            None => service_of(&current),
+        let picked_service = b.service.as_deref().map(parse_service).transpose()?;
+        let service = match (&b.url, picked_service) {
+            (_, Some(picked)) => picked,
+            (Some(_), None) => None,
+            (None, None) => service_of(&current),
         };
         let mut p = probe_url(
             &state,
@@ -543,7 +615,7 @@ pub async fn update(
             secrets.clone(),
             kind,
             service,
-            current.router_model().filter(|_| b.model.is_none()),
+            b.model.is_none().then_some(&current),
         )
         .await?;
         // A check cannot tell the two styles apart and says text, so a new
@@ -553,6 +625,9 @@ pub async fn update(
             && current.kind == kind_str(Kind::OpenaiChat)
         {
             p.caps.kind = Kind::OpenaiChat;
+        }
+        if let Some(picked) = picked_service {
+            check_service_fits(&p.caps, picked, &p.base_url)?;
         }
         check_password_opens(&p.caps, b.admin_password.as_deref())?;
         load_model = picked(&p.caps, b.model)?;
@@ -614,7 +689,7 @@ pub async fn refresh(
         },
         kind,
         service_of(&current),
-        current.router_model(),
+        Some(&current),
     )
     .await?;
     save(

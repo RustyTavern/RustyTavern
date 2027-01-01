@@ -45,6 +45,18 @@ impl Service {
         }
     }
 
+    /// The product's name, the same in every language.
+    pub fn label(self) -> &'static str {
+        match self {
+            Service::Mistral => "Mistral",
+            Service::Deepseek => "DeepSeek",
+            Service::Xai => "xAI",
+            Service::Groq => "Groq",
+            Service::Vllm => "vLLM",
+            Service::Tabbyapi => "TabbyAPI",
+        }
+    }
+
     /// Whether replies are only written through chat completions.
     pub fn chat_only(self) -> bool {
         !matches!(self, Service::Vllm | Service::Tabbyapi)

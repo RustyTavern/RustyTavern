@@ -5,12 +5,14 @@
 <script lang="ts">
   import { ApiError, http, newOpId } from '../../lib/api/http';
   import { canSwitchStyle } from '../../lib/api/backends';
-  import type { ApproveEndpoint, Connection, DuplicateConnection, RemoveConnection, TrashTarget, UpdateConnection } from '../../lib/api/types';
+  import type { ApproveEndpoint, BackendService, Connection, DuplicateConnection, RemoveConnection, TrashTarget, UpdateConnection } from '../../lib/api/types';
   import { app, errText } from '../../lib/app.svelte';
-  import { ADMIN_FLAGS, capsSummary as summary } from '../../lib/connections/add';
+  import { ADMIN_FLAGS, capsSummary as summary, modelNote } from '../../lib/connections/add';
+  import { canPickService, SERVICES } from '../../lib/connections/services';
   import { joinsWith, namesOf, switching } from '../../lib/connections/servers';
   import { slots, t } from '../../lib/i18n/index.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
+  import Select from '../ui/Select.svelte';
   import ModelSelect from './ModelSelect.svelte';
 
   interface Props {
@@ -130,6 +132,16 @@
     box.checked = first.kind === 'openai_chat';
   }
 
+  /** Changes which OpenAI-compatible service the server is used as, '' for none with rules of its own. */
+  async function setService(service: BackendService | '') {
+    // The server uses a service that only takes chats as one.
+    const kind = service && !canSwitchStyle({ kind: first.kind, service }) ? 'openai_chat' : first.kind;
+    const joins = joinsWith(all, first, kind, service || null);
+    if (joins.length && !(await askConfirm(t('settings.connections.joinServiceConfirm', { names: namesOf(joins) }), { confirm: t('settings.connections.join') }))) return;
+    const e = await update(first, { service });
+    if (e !== null) app.toast(errText(e), 'error');
+  }
+
   async function addProfile() {
     const name = await askText(t('settings.connections.newProfile'), { confirm: t('settings.connections.addProfile') });
     if (!name) return;
@@ -221,6 +233,17 @@
       {/if}
     </div>
   {/if}
+  {#if canPickService(first)}
+    <div class="small key">
+      <span>{t('settings.connections.service')}</span>
+      <Select
+        value={first.caps.service ?? ''}
+        label={t('settings.connections.serviceAt', { address: first.base_url })}
+        options={[{ value: '', label: t('settings.connections.plainService') }, ...SERVICES.flatMap((s) => (s.service ? [{ value: s.service, label: s.name }] : []))]}
+        onchange={(s) => void setService(s as BackendService | '')}
+      />
+    </div>
+  {/if}
   {#if canSwitchStyle(first.caps)}
     <label class="small">
       <input type="checkbox" checked={first.kind === 'openai_chat'} onchange={(e) => void setStyle(e.currentTarget)} />
@@ -236,6 +259,7 @@
           <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">{t('settings.connections.usedForReplies')}</span>{/if}</div>
           <div class="muted small">{summary(c.caps)}</div>
           {#if c.caps.unchecked}<div class="small unchecked">{t('settings.connections.unchecked')}</div>{/if}
+          {#if modelNote(c.caps)}<div class="small unchecked">{modelNote(c.caps)}</div>{/if}
         </div>
         <div class="row">
           <ModelSelect profile={c} label={t('settings.connections.modelFor', { name: c.name })} onpick={(m) => void switchModel(c, m)} />

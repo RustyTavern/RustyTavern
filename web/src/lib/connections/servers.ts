@@ -3,7 +3,7 @@
 // are the entries of `/api/connections` with the same `server_id`. Pure, so
 // it is unit tested.
 
-import type { BackendKind, Connection } from '../api/types';
+import type { BackendKind, BackendService, Connection } from '../api/types';
 
 /** The profiles of each server, in the order of the list. Never an empty one. */
 export function byServer(list: Connection[]): [Connection, ...Connection[]][] {
@@ -19,10 +19,10 @@ export function byServer(list: Connection[]): [Connection, ...Connection[]][] {
 export const namesOf = (profiles: Connection[]): string => profiles.map((c) => c.name).join(', ');
 
 /** The profiles of the other servers that the server of `c` can become one
- *  with as `kind`. Keys are never told, so two that both have one may differ. */
-export function joinsWith(list: Connection[], c: Connection, kind: BackendKind): Connection[] {
+ *  with as `kind` and `service`. Keys are never told, so two that both have one may differ. */
+export function joinsWith(list: Connection[], c: Connection, kind: BackendKind, service: BackendService | null = c.caps.service ?? null): Connection[] {
   return list.filter(
-    (o) => o.server_id !== c.server_id && o.base_url === c.base_url && o.kind === kind && o.has_key === c.has_key && (o.caps.service ?? null) === (c.caps.service ?? null),
+    (o) => o.server_id !== c.server_id && o.base_url === c.base_url && o.kind === kind && o.has_key === c.has_key && (o.caps.service ?? null) === service,
   );
 }
 
