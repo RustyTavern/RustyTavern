@@ -695,3 +695,27 @@ async fn a_continued_whisper_has_no_summary_or_memory_of_another() {
         "{sent}"
     );
 }
+
+/// Nobody else reads a solo chat, so its character's own memories stay.
+#[tokio::test]
+async fn a_continue_in_a_solo_chat_has_what_its_character_heard() {
+    let t = Told::new().await;
+    let secret = t.whisper("op-wh-say001", SECRET, &[t.sera]).await;
+    for (n, (who, has)) in [(t.sera, true), (t.ann, false)].into_iter().enumerate() {
+        let book = t
+            .book(&format!("op-wh-book{n:02}"), &format!("character:{who}"))
+            .await;
+        let body = json!({"op_id": format!("op-wh-note{n:02}"), "content": "CRYPT-NOTE",
+                          "ranges": [{"first": secret, "last": secret}]});
+        let path = format!("/api/memory/books/{book}/memories");
+        ok(&t.g, &path, body).await;
+        let solo = solo_chat(&t.g, &format!("op-wh-solo{n:02}"), who).await;
+        let last = say_in(&t.g, solo, &format!("op-wh-open{n:02}"), "And then").await;
+        let body =
+            json!({"op_id": format!("op-wh-cont{n:02}"), "kind": "continue", "target": last});
+        let job = ok(&t.g, &format!("/api/chats/{solo}/generate"), body).await;
+        t.g.finished(job["id"].as_i64().unwrap()).await;
+        let sent = t.g.fake.requests().last().unwrap()["prompt"].to_string();
+        assert_eq!(sent.contains("CRYPT-NOTE"), has, "{sent}");
+    }
+}
