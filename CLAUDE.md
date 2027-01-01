@@ -48,14 +48,15 @@ Rust at the version in `rust-toolchain.toml` (raised in a PR of its own, `docs/d
 
 Every change in behavior, a bug fix included, is written in this order. `docs/development.md`, "Test first", has the example.
 
-1. **Scenarios.** Before any code, each acceptance criterion of the issue is one or more Given/When/Then scenarios in plain words, with the conflict, retry and crash cases it implies. A criterion that cannot be written that way is unclear: ask. If the issue has none, add them to it. For a bug, the scenario is its repro steps.
-2. **Red.** Write the scenario as a test and see it fail because the behavior is missing: on the assertion in Then, or in When because the new control or route is not there. A compile error or a failure in the setup does not count: add an empty stub until it fails for the right reason. Commit it on its own, before the code.
+1. **Scenarios.** Before any code, each acceptance criterion of the issue is one or more Given/When/Then scenarios in plain words. Go through the hard cases: two things at once, a change halfway through a job, a restart, a retried request, a stale value or revision, a check or request that fails. Each gets a scenario, or a word in the PR on why it does not apply. A criterion that cannot be written that way is unclear: ask. If the issue does not have the scenarios, add them to it before the first commit; other open issues stay as they are until picked up. For a bug, the scenario is its repro steps.
+2. **Red.** Write the scenario as a test and see it fail because the behavior is missing: on the assertion in Then, or in When because the new control or route is not there. A compile error or a failure in the setup does not count: add an empty stub until it fails for the right reason. See every scenario fail, not only the first in the file. Commit it on its own, before the code.
 3. **Green.** Write the least code that passes. Inside a scenario, work the same way in small steps: one failing unit test for a rule, then its code.
 4. **Refactor** with the tests green.
 
-- Anything a person can click or call is a `scenario` in `e2e/tests/` (`e2e/lib/scenario.ts`). A rule that neither the page nor the API can show is a cargo or `web` test named after the behavior.
+- Each criterion a user can see has at least one `scenario` in `e2e/tests/` (`e2e/lib/scenario.ts`). Races, conflicts, rules with many cases and rules a user cannot see are cargo or `web` tests named after the behavior.
+- A scenario sets up its own data and passes when run alone. No `serial` mode in a new spec file: it stops at the first failure, so the rest are never seen to fail.
 - A test that passes the first time it runs proves nothing yet: break the code or its input and see it fail.
-- Exempt, because behavior does not change: docs, comments, dependency and CI changes, pure styling, translations, and refactors. A refactor needs passing tests over the code first; write them if they are missing. Code from a spike is thrown away, or written again test first.
+- Exempt, because behavior does not change: docs, comments, dependency and CI changes, colors and spacing, translations, and refactors. Layout, overflow, focus, touch size and the text of a prompt are behavior. A refactor needs passing tests over the code first; write them if they are missing. Code from a spike is thrown away, or written again test first.
 - Existing tests stay as they are. Do not rewrite them as scenarios unless asked; a new test in an old file is a `scenario`.
 - The PR shows the failing output from before the code. Nothing in CI can check the order, so say plainly when a part was not written test first, and why.
 
