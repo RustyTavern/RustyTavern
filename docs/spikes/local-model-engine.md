@@ -55,7 +55,7 @@ Gaps to decide in #581: Intel Macs, and Linux arm64, whose build needs glibc 2.3
 ## Single binary and Docker
 
 - The RustyTavern download does not change. The engine is fetched into the data folder only when a user asks for a local model.
-- Our Docker image is a static binary on a distroless base with no C library, so it cannot run the engine. Docker users add llama.cpp's own server image as a second Compose service, which already works as a normal connection. The option stays hidden there.
+- Our Docker image is a static binary on Chainguard's static base with no C library, so it cannot run the engine. Docker users add llama.cpp's own server image as a second Compose service, which already works as a normal connection. The option stays hidden there.
 
 ## Build and CI
 
