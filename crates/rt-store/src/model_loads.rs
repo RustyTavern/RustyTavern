@@ -254,6 +254,17 @@ pub fn done(conn: &Connection, base_url: &str, file: &str, facts: &Value) -> Res
     Ok(())
 }
 
+/// Whether somebody started the program that answers, at `started`, and not
+/// the last load. That load is forgotten then. Without a time there is no
+/// telling, so it counts as the load's.
+pub fn replaced(conn: &Connection, base_url: &str, started: Option<i64>) -> Result<bool> {
+    let replaced = started.is_some() && !last(conn, base_url)?.is_some_and(|l| l.made(started));
+    if replaced {
+        forget(conn, base_url)?;
+    }
+    Ok(replaced)
+}
+
 /// How a load went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settled {
@@ -292,9 +303,7 @@ pub fn settle(
         match start {
             Some(start) if same(start, facts) => false,
             Some(_) => {
-                let load = last(conn, base_url)?;
-                if started.is_some() && !load.is_some_and(|l| l.made(started)) {
-                    forget(conn, base_url)?;
+                if replaced(conn, base_url, started)? {
                     return Ok(Settled::Replaced);
                 }
                 true
