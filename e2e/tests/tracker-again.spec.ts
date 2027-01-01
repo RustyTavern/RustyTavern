@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Issue #1209: reading a message again starts from the state before it and
+// what the user changed, also when no state stands before the message.
+
+import { expect, type Page } from '@playwright/test';
+import { type Env, seededServer } from '../lib/fixtures.ts';
+import { And, Given, scenario, Then, When } from '../lib/scenario.ts';
+import { cleanScratch } from '../lib/server.ts';
+import { type FakeModel, startFakeModel } from '../fake-model.mjs';
+
+let env: Env;
+let model: FakeModel;
+let character: { id: number; name: string };
+let stats: { id: number };
+
+scenario.beforeAll(async () => {
+  env = await seededServer('tracker-again', { cards: 1, chats: 0, quickReplies: false });
+  model = await startFakeModel({ kind: 'kobold', reply: 'Aye.', delayMs: 1 });
+  const conn = await env.api.addConnection(model.url);
+  await env.api.setUserSetting('connection', conn.id ?? conn.connection?.id);
+  character = (await env.api.get<any>('/api/characters')).characters[0];
+  const template = (await env.api.get<any[]>('/api/trackers/templates')).find((t) => t.key === 'stats');
+  stats = await env.api.post<any>('/api/trackers', { name: template.name, fields: template.fields });
+});
+
+scenario.afterAll(async () => {
+  await env?.server.stop();
+  await model?.close();
+  cleanScratch();
+});
+
+const panel = (page: Page) => page.getByRole('dialog', { name: 'Trackers' }).or(page.getByRole('complementary', { name: 'Trackers' }));
+const button = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true });
+const box = (page: Page, who: string) => panel(page).getByRole('textbox', { name: `${who}, Health`, exact: true });
+const answer = (health: number) => JSON.stringify({ Stats: { Characters: { [character.name]: { Health: health } } } });
+const notes = () => (model.requests.at(-1).prompt as string).split('The notes so far:')[1];
+
+/** A chat whose first update found the character with 90 health, and Ash added in the panel. */
+async function updatedWithAsh(page: Page) {
+  const chat = (await env.api.post<any>('/api/chats', { character_id: character.id })).chat_id as number;
+  await env.api.post(`/api/chats/${chat}/messages`, { text: 'I trip you.' });
+  await env.api.post(`/api/chats/${chat}/trackers/${stats.id}/turn`, { on: true, base_rev: 0 });
+  model.setReplies([answer(90)]);
+  await page.goto(`${env.server.url}/#/chat/${chat}`);
+  await page.getByRole('button', { name: 'Chat menu' }).click();
+  await page.getByRole('menuitem', { name: /^Trackers…/ }).click();
+  await button(page, 'Update now').click();
+  await expect(box(page, character.name)).toHaveValue('90');
+  await button(page, 'Add a character to Characters').click();
+  await page.getByRole('dialog').getByRole('textbox').last().fill('Ash');
+  await page.keyboard.press('Enter');
+  await box(page, 'Ash').fill('7');
+  await button(page, 'Save').click();
+  await expect(button(page, 'Save')).toHaveCount(0);
+}
+
+async function updateAgain(page: Page, health: number) {
+  model.setReplies([answer(health)]);
+  const before = model.requests.length;
+  await button(page, 'Update again').click();
+  await expect.poll(() => model.requests.length).toBeGreaterThan(before);
+}
+
+scenario('a first message read again starts from what the user added', { tag: '@phone' }, async ({ page }) => {
+  await Given('a first update that found the character, and Ash added by hand', () => updatedWithAsh(page));
+
+  await When('the user updates it again', () => updateAgain(page, 85));
+
+  await Then('the request has Ash with 7 health', () => expect(notes()).toMatch(/"Ash": \{\s*"Health": 7\b/));
+  await And('nothing the model counted in the message before', () => expect(notes()).not.toContain(character.name));
+  await And('the panel shows the new answer beside Ash', async () => {
+    await expect(box(page, character.name)).toHaveValue('85');
+    await expect(box(page, 'Ash')).toHaveValue('7');
+  });
+});
+
+scenario('a first message read again a second time starts from the same place', async ({ page }) => {
+  await Given('a first update that found the character, and Ash added by hand', () => updatedWithAsh(page));
+  await And('it was updated again once', async () => {
+    await updateAgain(page, 85);
+    await expect(box(page, character.name)).toHaveValue('85');
+  });
+
+  await When('the user updates it again', () => updateAgain(page, 80));
+
+  await Then('the request has Ash with 7 health', () => expect(notes()).toMatch(/"Ash": \{\s*"Health": 7\b/));
+  await And('nothing the model counted in the message before', () => expect(notes()).not.toContain(character.name));
+});

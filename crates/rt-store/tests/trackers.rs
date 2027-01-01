@@ -1198,3 +1198,103 @@ fn an_update_queued_before_names_were_filled_in_is_read_as_it_was() {
         Ok(())
     });
 }
+
+/// What an update that is asked for again would start from.
+fn again(w: &W<'_>) -> Value {
+    json!(w.plan(None, true).unwrap().trackers[0].values)
+}
+
+fn stats(characters: Value) -> Value {
+    json!({"stats": {"Characters": characters}})
+}
+
+#[test]
+fn a_first_message_read_again_starts_from_the_edit_alone_every_time() {
+    with(|w| {
+        // Ids: 1 to 4 are the fields for each, 5 is the set.
+        let t = w.on("stats");
+        w.update(health(90));
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        for _ in 0..3 {
+            assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}, "You": {}}}));
+            w.end(&w.queue(w.plan(None, true).unwrap()), &health(90));
+            let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 90}, "You": {}}});
+            assert_eq!(w.values(t), now);
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_before_the_first_update_is_all_that_reading_again_starts_from() {
+    with(|w| {
+        let t = w.on("stats");
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        w.update(health(90));
+        assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn what_the_model_adds_to_a_character_made_by_hand_is_not_counted_twice() {
+    with(|w| {
+        let t = w.on("stats");
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        w.update(stats(json!({"Ash": {"Mood": "calm"}})));
+        assert_eq!(w.values(t)["5"]["Ash"], json!({"1": 7, "3": "calm"}));
+        assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_first_message_read_again_forgets_the_others_when_one_was_taken_out() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(stats(json!({"Mira": {"Health": 90}, "Bo": {"Health": 1}})));
+        w.edit(t, json!({"5": {"Bo": null}}))?;
+        assert_eq!(again(w), json!({"5": {"You": {}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_first_message_read_again_keeps_only_the_value_that_was_changed() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(stats(json!({"Mira": {"Health": 90, "Mood": "calm"}})));
+        w.edit(t, json!({"5": {"Mira": {"1": 50}}}))?;
+        assert_eq!(again(w), json!({"5": {"Mira": {"1": 50}, "You": {}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_new_in_a_message_is_not_counted_twice_either() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        w.say("Bo walks in and sits down.");
+        w.update(stats(json!({"Bo": {"Health": 80, "Mood": "calm"}})));
+        w.edit(t, json!({"5": {"Bo": {"1": 50}}}))?;
+        let from = json!({"5": {"Bo": {"1": 50}, "Mira": {"1": 100}, "You": {}}});
+        assert_eq!(again(w), from);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_edit_while_a_first_message_is_read_again_leaves_the_new_answer() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(90));
+        let job = w.queue(w.plan(None, true).unwrap());
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        w.end(&job, &health(85));
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 85}));
+        assert_eq!(w.values(t)["5"]["Ash"], json!({"1": 7}));
+        assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}, "You": {}}}));
+        Ok(())
+    });
+}
