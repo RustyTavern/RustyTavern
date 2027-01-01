@@ -577,14 +577,25 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
     Ok(true)
 }
 
-/// [`purge`] for a whole item of the trash. `false` when any part of it has to
-/// stay.
-pub fn purge_item(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<bool> {
-    let mut all = true;
+/// What [`purge_item`] did with the records of an item.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Purged {
+    pub gone: usize,
+    /// Still used by something outside the trash.
+    pub kept: usize,
+}
+
+/// [`purge`] for a whole item of the trash.
+pub fn purge_item(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<Purged> {
+    let mut done = Purged::default();
     for id in together(conn, user_id, kind, id)? {
-        all &= purge(conn, user_id, kind, id)?;
+        if purge(conn, user_id, kind, id)? {
+            done.gone += 1;
+        } else {
+            done.kept += 1;
+        }
     }
-    Ok(all)
+    Ok(done)
 }
 
 /// Purges everything deleted more than `retention_secs` ago, chats first so

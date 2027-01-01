@@ -78,7 +78,9 @@ pub struct ResolveQuery {
     pub scopes: String,
 }
 
-/// `GET /api/settings/resolve?scopes=user,preset:3,chat:5`
+/// `GET /api/settings/resolve?scopes=user,preset:3,chat:5`: the given scopes
+/// merged by rank. What a reply uses is `GET /api/settings/in-use`, which also
+/// knows that a profile wins over the preset it picks (#1215).
 pub async fn resolve(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,

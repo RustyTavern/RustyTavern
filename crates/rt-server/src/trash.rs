@@ -56,6 +56,8 @@ pub struct PurgeResult {
     /// False when something outside the trash still uses the record (a
     /// character with chats); it stays in the trash.
     pub purged: bool,
+    /// An item of several records, of which only some are gone.
+    pub partly: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -105,11 +107,12 @@ async fn run(
                         )
                     }
                     Action::Purge => {
-                        let purged = trash::purge_item(tx, user_id, t.kind, t.id)?;
-                        (
-                            serde_json::to_value(PurgeResult { purged }).unwrap_or_default(),
-                            None,
-                        )
+                        let done = trash::purge_item(tx, user_id, t.kind, t.id)?;
+                        let result = PurgeResult {
+                            purged: done.kept == 0,
+                            partly: done.kept > 0 && done.gone > 0,
+                        };
+                        (serde_json::to_value(result).unwrap_or_default(), None)
                     }
                 })
             })

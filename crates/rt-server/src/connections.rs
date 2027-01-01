@@ -512,7 +512,7 @@ pub async fn update(
             Some(_) => None,
             None => service_of(&current),
         };
-        let p = probe_url(
+        let mut p = probe_url(
             &state,
             &user,
             &url,
@@ -522,6 +522,14 @@ pub async fn update(
             service,
         )
         .await?;
+        // A check cannot tell the two styles apart and says text, so a new
+        // address keeps the one the user has.
+        if b.kind.is_none()
+            && p.caps.kind == Kind::Openai
+            && current.kind == kind_str(Kind::OpenaiChat)
+        {
+            p.caps.kind = Kind::OpenaiChat;
+        }
         check_password_opens(&p.caps, b.admin_password.as_deref())?;
         load_model = picked(&p.caps, b.model)?;
         if p.base_url != current.base_url || kind_str(p.caps.kind) != current.kind {
