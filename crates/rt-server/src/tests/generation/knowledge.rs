@@ -784,6 +784,40 @@ async fn copy_leaves_a_memory_behind_that_ends_beside_the_branch() {
     }
 }
 
+/// The same for a scene memory with none of its messages left, in a copy up to
+/// the last message that is left, and in one of another branch, which does not
+/// get the messages between it and the deleted ones (#1165).
+#[tokio::test]
+async fn copy_keeps_a_memory_without_messages_from_who_missed_a_deleted_one() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    let body = json!({"op_id": "op-kc-scene1", "range": {"first": m.gap, "last": m.gap}});
+    let job = ok(g, &format!("/api/chats/{chat}/memory/drafts"), body).await;
+    let id = job["id"].as_i64().unwrap();
+    g.finished(id).await;
+    delete(g, m.gap).await;
+    let body = json!({"op_id": "op-kc-save01", "content": "KEY-SCENE", "changed_ok": true});
+    let saved = ok(g, &format!("/api/memory/drafts/{id}/save"), body).await;
+    assert_eq!(saved["memory"]["ranges"], json!([]));
+    assert_eq!(m.told("KEY-SCENE").await, ONLY_SERA);
+    let greeting = chat_view(g, chat).await["messages"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let other = json!({"op_id": "op-kc-other1", "text": "Instead.", "parent_id": greeting});
+    let other = ok(g, &format!("/api/chats/{chat}/messages"), other).await["message"]["id"]
+        .as_i64()
+        .unwrap();
+    for (op, upto) in [("op-kc-copy01", m.there), ("op-kc-copy02", other)] {
+        let copy = copy_upto(g, op, upto).await;
+        assert!(!m.told_in(copy, m.ann, "KEY-SCENE").await, "{op}");
+        assert!(m.told_in(copy, m.sera, "KEY-SCENE").await, "{op}");
+    }
+    let copy = copy_upto(g, "op-kc-copy03", greeting).await;
+    for who in [m.ann, m.sera] {
+        assert!(!m.told_in(copy, who, "KEY-SCENE").await);
+    }
+}
+
 /// A tracker's state tells of everything up to its message.
 #[tokio::test]
 async fn copy_up_to_a_message_keeps_a_tracker_from_who_missed_a_deleted_one() {

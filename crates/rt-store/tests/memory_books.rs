@@ -813,3 +813,219 @@ async fn copy_uses_the_sources_of_an_arc_that_ends_beside_the_branch() {
     })
     .await;
 }
+
+/// A chat with a memory in its own book that has no messages left and tells
+/// of `told`.
+fn with_told(c: &Connection, u: i64, chat: i64, content: &str, told: &[(i64, i64)]) -> i64 {
+    let own = books::in_scope(c, u, Scope::Chat(chat)).unwrap();
+    let book = match own.first() {
+        Some(b) => b.id,
+        None => {
+            books::create(c, u, "Scenes", Scope::Chat(chat), 0)
+                .unwrap()
+                .id
+        }
+    };
+    let mut n = text(content, vec![]);
+    n.tells_of = told
+        .iter()
+        .map(|&(first, last)| Told {
+            chat_id: chat,
+            range: Range { first, last },
+            source: false,
+        })
+        .collect();
+    entries::create(c, u, book, &n).unwrap().id
+}
+
+/// Deletes messages as the trash does, from the last to the first.
+fn delete(c: &Connection, u: i64, chat: i64, ids: &[i64]) {
+    for id in ids.iter().rev() {
+        conv::delete_messages(c, u, chat, &[(*id, 1)]).unwrap();
+    }
+}
+
+/// What a copy up to `upto` holds: the texts of its messages after the
+/// greeting, each with whether it is deleted, and its memories, each with
+/// whether it is on.
+type Held = (Vec<(String, bool)>, Vec<(String, bool)>);
+
+fn held(c: &Connection, u: i64, chat: i64, upto: i64) -> Held {
+    let copy = conv::duplicate(c, u, chat, Some(upto)).unwrap().chat_id;
+    let messages = c
+        .prepare(
+            "SELECT p.content, m.deleted_at IS NOT NULL
+             FROM messages m JOIN message_parts p ON p.message_id = m.id
+             WHERE m.chat_id = ?1 AND m.parent_id IS NOT NULL ORDER BY m.id",
+        )
+        .unwrap()
+        .query_map([copy], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rt_store::rusqlite::Result<_>>()
+        .unwrap();
+    let memories = books::in_scope(c, u, Scope::Chat(copy))
+        .unwrap()
+        .iter()
+        .flat_map(|b| books::full(c, u, b.id).unwrap().memories)
+        .map(|m| (m.content, m.enabled))
+        .collect();
+    (messages, memories)
+}
+
+fn pairs(of: &[(&str, bool)]) -> Vec<(String, bool)> {
+    of.iter().map(|(t, b)| (t.to_string(), *b)).collect()
+}
+
+/// A memory of messages deleted since, with none left, says where in the chat
+/// it belongs by what it tells of (#1165).
+#[tokio::test]
+async fn copy_up_to_an_early_message_leaves_a_memory_of_later_deleted_ones_behind() {
+    with(|c, u, _, _, chat| {
+        let ids: Vec<i64> = (0..40)
+            .map(|i| say(c, u, chat, &format!("Line {i}")))
+            .collect();
+        with_told(c, u, chat, "late", &[(ids[38], ids[39])]);
+        delete(c, u, chat, &ids[38..]);
+        let (messages, memories) = held(c, u, chat, ids[1]);
+        assert_eq!(messages, pairs(&[("Line 0", false), ("Line 1", false)]));
+        assert_eq!(memories, []);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copy_takes_a_memory_of_messages_deleted_near_its_end() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        with_told(c, u, chat, "end", &[(ids[1], ids[2])]);
+        delete(c, u, chat, &ids[1..]);
+        let gone = [("One", false), ("Two", true), ("Three", true)];
+        let end = pairs(&[("end", true)]);
+        assert_eq!(held(c, u, chat, ids[0]), (pairs(&gone), end.clone()));
+        let later = say(c, u, chat, "Later");
+        let all = [&gone[..], &[("Later", false)]].concat();
+        assert_eq!(held(c, u, chat, later), (pairs(&all), end.clone()));
+        // Deleted above the last message, so on the path of the copy.
+        let last = say(c, u, chat, "Last");
+        delete(c, u, chat, &[later]);
+        with_told(c, u, chat, "above", &[(later, later)]);
+        let all = [&gone[..], &[("Later", true), ("Last", false)]].concat();
+        let both = pairs(&[("end", true), ("above", true)]);
+        assert_eq!(held(c, u, chat, last), (pairs(&all), both));
+        Ok(())
+    })
+    .await;
+}
+
+/// Its text tells of what has not happened yet in the copy.
+#[tokio::test]
+async fn copy_leaves_a_memory_behind_that_tells_of_earlier_and_later_deleted_ones() {
+    with(|c, u, _, _, chat| {
+        let ids: Vec<i64> = (0..8)
+            .map(|i| say(c, u, chat, &format!("Line {i}")))
+            .collect();
+        with_told(c, u, chat, "both", &[(ids[0], ids[0]), (ids[7], ids[7])]);
+        delete(c, u, chat, &[ids[0], ids[7]]);
+        let (messages, memories) = held(c, u, chat, ids[1]);
+        assert_eq!(messages, pairs(&[("Line 0", true), ("Line 1", false)]));
+        assert_eq!(memories, []);
+        Ok(())
+    })
+    .await;
+}
+
+/// The chat uses such a memory on every branch, so the copy of another one has
+/// it too, but not all of the branch it was made on.
+#[tokio::test]
+async fn copy_of_another_branch_gets_few_of_the_messages_before_deleted_ones() {
+    with(|c, u, _, _, chat| {
+        let ids: Vec<i64> = (0..40)
+            .map(|i| say(c, u, chat, &format!("Line {i}")))
+            .collect();
+        let ann = character(c, u, "Ann");
+        for &id in &ids[10..39] {
+            c.execute(
+                "INSERT INTO message_presence (message_id, character_id) VALUES (?1, ?2)",
+                params![id, ann],
+            )?;
+        }
+        with_told(c, u, chat, "late", &[(ids[38], ids[39])]);
+        delete(c, u, chat, &ids[38..]);
+        let other = say_after(c, u, chat, "Other", Some(ids[1]));
+        let (messages, memories) = held(c, u, chat, other);
+        let expected = [
+            ("Line 0", false),
+            ("Line 1", false),
+            // The first that all and that only Ann was there for, and the last
+            // of each that the memory tells of.
+            ("Line 2", true),
+            ("Line 10", true),
+            ("Line 38", true),
+            ("Line 39", true),
+            ("Other", false),
+        ];
+        assert_eq!(messages, pairs(&expected));
+        assert_eq!(memories, pairs(&[("late", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copy_that_ends_before_restored_messages_leaves_their_memory_behind() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        with_told(c, u, chat, "back", &[(ids[1], ids[2])]);
+        delete(c, u, chat, &ids[1..]);
+        let later = say(c, u, chat, "Later");
+        c.execute(
+            "UPDATE messages SET deleted_at = NULL WHERE id IN (?1, ?2)",
+            params![ids[1], ids[2]],
+        )?;
+        let one = pairs(&[("One", false)]);
+        assert_eq!(held(c, u, chat, ids[0]), (one, vec![]));
+        // On the branch that was written since, the chat uses it.
+        let all = [
+            ("One", false),
+            ("Two", true),
+            ("Three", true),
+            ("Later", false),
+        ];
+        let back = pairs(&[("back", true)]);
+        assert_eq!(held(c, u, chat, later), (pairs(&all), back));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copy_uses_the_sources_of_an_arc_without_messages_that_it_leaves_behind() {
+    with(|c, u, _, _, chat| {
+        let ids: Vec<i64> = (0..8)
+            .map(|i| say(c, u, chat, &format!("Line {i}")))
+            .collect();
+        let early = with_told(c, u, chat, "early", &[(ids[0], ids[0])]);
+        let late = with_told(c, u, chat, "late", &[(ids[7], ids[7])]);
+        let arc = with_told(c, u, chat, "arc", &[(ids[0], ids[0]), (ids[7], ids[7])]);
+        let from = [early, late].map(|id| MadeFrom {
+            id,
+            rev: 1,
+            turned_off: true,
+        });
+        c.execute(
+            "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
+            params![arc, serde_json::to_string(&from).unwrap()],
+        )?;
+        c.execute(
+            "UPDATE memory_entries SET enabled = 0 WHERE id IN (?1, ?2)",
+            params![early, late],
+        )?;
+        delete(c, u, chat, &[ids[0], ids[7]]);
+        let (messages, memories) = held(c, u, chat, ids[1]);
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(memories, pairs(&[("early", true)]));
+        Ok(())
+    })
+    .await;
+}
