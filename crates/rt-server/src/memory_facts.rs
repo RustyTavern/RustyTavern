@@ -328,6 +328,7 @@ fn apply(
                 last: m.id,
             },
             source: p.message.is_some(),
+            apart: false,
         })
         .collect();
     // Where the story changed: the message named, else the last one read, with

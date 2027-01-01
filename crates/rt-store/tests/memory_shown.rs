@@ -145,6 +145,7 @@ impl World<'_> {
             chat_id: self.chat,
             range: self.range(at, at)[0],
             source: true,
+            apart: false,
         }]
     }
 

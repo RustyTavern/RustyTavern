@@ -12,7 +12,7 @@ use serde_json::json;
 use super::entries::{
     self, Insert, MadeFrom, Memory, MemoryKind, NewMemory, clean_keywords, text_ok,
 };
-use super::{Range, up_to};
+use super::{Range, Told, copy, up_to};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::trash;
@@ -449,6 +449,59 @@ pub(crate) fn before_delete(conn: &Connection, user_id: i64, id: i64) -> Result<
         release(conn, user_id, &m)?;
     }
     Ok(())
+}
+
+/// Before memories are deleted for good. Those combined from one of them keep
+/// which messages it told of away from the ones it covered: that says where it
+/// belongs in the chat, and nothing can read it any more (#1255). Also through
+/// one that it was combined from itself, as the way to that one goes too.
+pub(super) fn before_purge(conn: &Connection, ids: &[i64]) -> Result<()> {
+    // Also those in the trash: they can come back.
+    let made: Vec<(i64, i64)> = conn
+        .prepare_cached(
+            "SELECT e.id, e.user_id FROM memory_entries e
+             WHERE e.made_from != '[]' AND e.kind = 'memory'
+               AND e.id NOT IN (SELECT value FROM json_each(?1))
+               AND EXISTS (SELECT 1 FROM json_each(e.made_from) f
+                           WHERE json_extract(f.value, '$.id') IN
+                               (SELECT value FROM json_each(?1)))",
+        )?
+        .query_map(params![json!(ids).to_string()], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, user_id) in made {
+        let Some(m) = entries::anywhere(conn, user_id, id)? else {
+            continue;
+        };
+        let mut apart = Vec::new();
+        let mut seen = HashSet::new();
+        let mut todo = m.made_from;
+        todo.retain(|f| ids.contains(&f.id));
+        while let Some(f) = todo.pop() {
+            if !seen.insert(f.id) {
+                continue;
+            }
+            if let Some(source) = entries::anywhere(conn, user_id, f.id)? {
+                apart.extend(told_apart(conn, &source)?);
+                todo.extend(source.made_from);
+            }
+        }
+        entries::set_apart(conn, id, &apart)?;
+    }
+    Ok(())
+}
+
+/// What `m` tells of away from the messages it covers, and what one that it
+/// was combined from did.
+fn told_apart(conn: &Connection, m: &Memory) -> Result<Vec<Told>> {
+    let mut apart = Vec::new();
+    for chat_id in m.tells_of.iter().map(|t| t.chat_id).collect::<HashSet<_>>() {
+        let (_, far) = copy::near_and_far(conn, chat_id, m)?;
+        let here = m.tells_of.iter().filter(|t| t.chat_id == chat_id);
+        apart.extend(here.filter(|t| t.apart || far.contains(&t.range)));
+    }
+    Ok(apart)
 }
 
 /// Before a memory comes back from the trash, the other way around: one

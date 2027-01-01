@@ -485,6 +485,7 @@ async fn trash_restore_and_purge() {
             chat_id,
             range: covers(a, a)[0],
             source: false,
+            apart: false,
         };
         let new = NewMemory {
             tells_of: vec![told(chat), told(chat + 1)],
@@ -661,6 +662,7 @@ async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
                 last: ids[2],
             },
             source: false,
+            apart: false,
         };
         let mut scene = text("A", covers(ids[0], ids[0]));
         scene.tells_of = vec![told];
@@ -720,6 +722,7 @@ async fn copy_up_to_a_message_gets_few_of_those_a_topic_tells_of() {
                     last: ids[last],
                 },
                 source: false,
+                apart: false,
             })
             .to_vec();
         entries::create(c, u, book, &entry)?;
@@ -774,6 +777,7 @@ async fn copy_uses_the_sources_of_an_arc_that_ends_beside_the_branch() {
                 last: ids[2],
             },
             source: false,
+            apart: false,
         }];
         let first = entries::create(c, u, book, &first)?.id;
         let second = entries::create(c, u, book, &text("second", covers(ids[1], ids[2])))?.id;
@@ -833,6 +837,7 @@ fn with_told(c: &Connection, u: i64, chat: i64, content: &str, told: &[(i64, i64
             chat_id: chat,
             range: Range { first, last },
             source: false,
+            apart: false,
         })
         .collect();
     entries::create(c, u, book, &n).unwrap().id
@@ -1243,6 +1248,7 @@ async fn copy_takes_a_memory_cut_short_up_to_the_last_message_it_covers() {
                     last: ids[3],
                 },
                 source: false,
+                apart: false,
             }];
             delete(c, u, chat, &ids[2..]);
             let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
@@ -1354,6 +1360,7 @@ async fn copy_takes_an_arc_cut_short_with_its_source_in_the_trash() {
                 last: ids[3],
             },
             source: false,
+            apart: false,
         }];
         let cut = entries::create(c, u, book, &cut)?.id;
         delete(c, u, chat, &ids[2..]);

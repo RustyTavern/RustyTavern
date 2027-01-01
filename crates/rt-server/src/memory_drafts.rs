@@ -715,6 +715,7 @@ pub async fn save(
                 chat_id,
                 range,
                 source: false,
+                apart: false,
             }]
         };
         let new = NewMemory {

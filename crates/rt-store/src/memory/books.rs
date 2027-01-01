@@ -268,6 +268,11 @@ pub fn update(
 
 /// Deletes what a book holds for good, before the book itself goes.
 pub(crate) fn purge_rows(conn: &Connection, id: i64) -> Result<()> {
+    let held: Vec<i64> = conn
+        .prepare_cached("SELECT id FROM memory_entries WHERE book_id = ?1")?
+        .query_map(params![id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    super::combine::before_purge(conn, &held)?;
     conn.execute(
         "DELETE FROM memory_entry_versions
          WHERE entry_id IN (SELECT id FROM memory_entries WHERE book_id = ?1)",

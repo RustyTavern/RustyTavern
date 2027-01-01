@@ -1271,6 +1271,37 @@ pub(crate) fn set_made_from(conn: &Connection, id: i64, from: &[MadeFrom]) -> Re
     Ok(())
 }
 
+/// Marks those of `told` that a combined memory tells of too as
+/// [`Told::apart`], also in its older texts: all were made from the same
+/// memories.
+pub(super) fn set_apart(conn: &Connection, id: i64, told: &[Told]) -> Result<()> {
+    if told.is_empty() {
+        return Ok(());
+    }
+    let told = to_json(&told)?;
+    for (table, key) in [
+        ("memory_entries", "id"),
+        ("memory_entry_versions", "entry_id"),
+    ] {
+        conn.execute(
+            &format!(
+                "UPDATE {table} SET extra = json_set(extra, '$.tells_of',
+                     json((SELECT json_group_array(json(CASE WHEN EXISTS (
+                               SELECT 1 FROM json_each(?2) a
+                               WHERE a.value -> '$.chat_id' = t.value -> '$.chat_id'
+                                 AND a.value -> '$.first' = t.value -> '$.first'
+                                 AND a.value -> '$.last' = t.value -> '$.last')
+                             THEN json_set(t.value, '$.apart', json('true'))
+                             ELSE t.value END))
+                           FROM json_each(extra, '$.tells_of') t)))
+                 WHERE {key} = ?1 AND extra -> '$.tells_of' IS NOT NULL"
+            ),
+            params![id, told],
+        )?;
+    }
+    Ok(())
+}
+
 /// A memory comes back into its book, so the book must be there.
 pub(crate) fn before_restore(conn: &Connection, id: i64) -> Result<()> {
     let gone: Option<String> = conn
@@ -1291,6 +1322,7 @@ pub(crate) fn before_restore(conn: &Connection, id: i64) -> Result<()> {
 
 /// Deletes a memory's versions for good, before the memory goes.
 pub(crate) fn purge_rows(conn: &Connection, id: i64) -> Result<()> {
+    combine::before_purge(conn, &[id])?;
     conn.execute(
         "DELETE FROM memory_entry_versions WHERE entry_id = ?1",
         params![id],

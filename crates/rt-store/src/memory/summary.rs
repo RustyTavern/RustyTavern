@@ -363,6 +363,7 @@ fn cut_off(conn: &Connection, chat_id: i64, end: i64, last: i64) -> Result<Optio
         chat_id,
         range: Range { first, last: end },
         source: false,
+        apart: false,
     }))
 }
 
