@@ -131,6 +131,8 @@ pub enum LockSource {
     Chat,
     Group,
     Character,
+    /// The connection profile picks it. Only for presets.
+    Connection,
     /// The user's own default.
     User,
     /// Nothing is set: the first connection in the list.
@@ -241,6 +243,29 @@ pub struct CreateConnection {
     pub service: Option<BackendService>,
 }
 
+/// `POST /api/connections/{id}/duplicate`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct DuplicateConnection {
+    pub op_id: String,
+    pub name: String,
+    /// Copy the profile's own settings too.
+    pub settings: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct SeenProfile {
+    pub id: i64,
+    pub base_rev: i64,
+}
+
+/// `POST /api/connections/{id}/remove`
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct RemoveConnection {
+    pub op_id: String,
+    /// Every profile with the same `server_id`, as the user saw them.
+    pub profiles: Vec<SeenProfile>,
+}
+
 /// `POST /api/connections/{id}/update`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct UpdateConnection {
@@ -317,7 +342,7 @@ pub struct InboxToken {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; InboxItem, InboxList, InboxToken, BackendKind, BackendService, BackendAdmin, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, UpdateConnection, Typing]
+    crate::typescript::decls![cfg; InboxItem, InboxList, InboxToken, BackendKind, BackendService, BackendAdmin, Caps, Connection, LockSource, NamedRef, ConnectionChoice, PresetChoice, ChatConnection, ProbeConnection, Probed, CreateConnection, DuplicateConnection, SeenProfile, RemoveConnection, UpdateConnection, Typing]
 }
 
 #[cfg(test)]

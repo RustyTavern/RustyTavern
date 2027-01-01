@@ -123,7 +123,7 @@ A part leaves out what it does not need: the author's note only has `add`. `add`
 
 Every part is its own labeled segment, so the inspector shows it without extra work. It also shows a prompt with no room for the newest message, with the reason in `does_not_fit`; a reply with that prompt fails and sends nothing (#862). Extensions add text only at place 7, with their name in the label.
 
-**The user's order (#881).** The setting `prompt_parts_order` is a list of `{"part": "summary", "on": true}`, resolved like every other reply setting: all chats, connection, preset, character or group, chat. The names are in `rt_core::prompt_parts` and cover places 1 to 8. The rules:
+**The user's order (#881).** The setting `prompt_parts_order` is a list of `{"part": "summary", "on": true}`, resolved like every other reply setting: all chats, connection profile, preset, character or group, chat; a profile comes after the preset when it picks that preset itself. The names are in `rt_core::prompt_parts` and cover places 1 to 8. The rules:
 
 - `PartsOrder::read` gives every part once: unknown and repeated names are skipped, and a part that is missing is on and goes after the one it follows in the built-in order. So a new part needs only its place in `PARTS`, not a change to stored lists. A value that is no list is no order.
 - `rt-engine/src/prompt/parts.rs` turns it into `Input::order` and leaves out what is switched off before anything is trimmed. Card fields next to each other are one system turn. The story layout of a prompt format is used only while no order is set.

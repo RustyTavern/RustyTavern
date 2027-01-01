@@ -78,7 +78,9 @@ pub struct ResolveQuery {
     pub scopes: String,
 }
 
-/// `GET /api/settings/resolve?scopes=user,preset:3,chat:5`
+/// `GET /api/settings/resolve?scopes=user,preset:3,chat:5`: the given scopes
+/// merged by rank. What a reply uses is `GET /api/settings/in-use`, which also
+/// knows that a profile wins over the preset it picks (#1215).
 pub async fn resolve(
     State(state): State<AppState>,
     axum::Extension(CurrentUser(user)): axum::Extension<CurrentUser>,
@@ -175,6 +177,7 @@ pub async fn set(
             crate::jsonl::refuse_setting(scope, &c.key, c.value.as_ref())?;
             crate::scripts::refuse_setting(scope, &c.key, c.value.as_ref())?;
             crate::themes::refuse_setting(scope, &c.key, c.value.as_ref())?;
+            crate::tools::refuse_setting(scope, &c.key, c.value.as_ref())?;
             Ok((scope, c.key, c.value, c.base_rev))
         })
         .collect::<ApiResult<Vec<_>>>()?;

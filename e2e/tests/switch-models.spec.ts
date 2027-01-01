@@ -98,7 +98,7 @@ scenario('without admin mode the page says how to get a list of models', async (
     await openSettings(page, 'Connections');
   });
 
-  const row = page.locator('.cn li').filter({ has: page.locator('b', { hasText: 'Plain' }) });
+  const row = page.locator('.cn .server').filter({ has: page.locator('b', { hasText: 'Plain' }) });
   await Then('there is no model to pick', async () => {
     await expect(row).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Model for Plain' })).toHaveCount(0);

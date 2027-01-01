@@ -379,7 +379,7 @@ has_admin_password: boolean,
  */
 load_model: string | null, };
 
-export type LockSource = "request" | "chat" | "group" | "character" | "user" | "fallback";
+export type LockSource = "request" | "chat" | "group" | "character" | "connection" | "user" | "fallback";
 
 export type NamedRef = { id: number, name: string, };
 
@@ -455,6 +455,20 @@ kind?: BackendKind,
  * The OpenAI-compatible service it is, for one with its own rules.
  */
 service?: BackendService, };
+
+export type DuplicateConnection = { op_id: string, name: string, 
+/**
+ * Copy the profile's own settings too.
+ */
+settings: boolean, };
+
+export type SeenProfile = { id: number, base_rev: number, };
+
+export type RemoveConnection = { op_id: string, 
+/**
+ * Every profile with the same `server_id`, as the user saw them.
+ */
+profiles: Array<SeenProfile>, };
 
 export type UpdateConnection = { op_id: string, base_rev: number, name?: string, url?: string, 
 /**

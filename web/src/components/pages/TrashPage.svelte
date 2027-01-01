@@ -50,8 +50,8 @@
     if (action === 'purge' && !await askConfirm(t('admin.trash.confirmPurge', { name: it.name }))) return;
     const body: TrashTarget = { op_id: newOpId(), kind: it.kind, id: it.id };
     try {
-      const r = await http.post<{ purged?: boolean }>(`/api/trash/${action}`, body);
-      if (action === 'purge' && r.purged === false) app.toast(t('admin.trash.kept'), 'info');
+      const r = await http.post<{ purged?: boolean; partly?: boolean }>(`/api/trash/${action}`, body);
+      if (action === 'purge' && r.purged === false) app.toast(t(r.partly ? 'admin.trash.keptPart' : 'admin.trash.kept'), 'info');
       await load();
       if (it.kind.startsWith('chat')) void app.loadChats();
     } catch (e) {

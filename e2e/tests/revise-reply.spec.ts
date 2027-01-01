@@ -131,8 +131,8 @@ async function failRevision(page: Page, name: string) {
   await env.api.addConnection(dead.url, { name });
   await page.reload();
   await page.getByTestId('chat-connection').click();
-  const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
-  await choose(dialog.getByRole('combobox', { name: 'Connection for This chat' }), name);
+  const dialog = page.getByRole('dialog', { name: 'Profile and preset' });
+  await choose(dialog.getByRole('combobox', { name: 'Profile for This chat' }), name);
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(page.getByTestId('chat-connection')).toContainText(name);
   await dead.close();

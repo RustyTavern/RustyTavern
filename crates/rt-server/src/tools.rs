@@ -7,7 +7,8 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use rt_ext::tools::Listed;
+use rt_core::settings::Scope;
+use rt_ext::tools::{Listed, PERMISSION_PREFIX};
 use rt_store::generations as gens;
 use serde::Deserialize;
 use serde_json::Value;
@@ -15,7 +16,7 @@ use serde_json::Value;
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::chats::queue_op;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -23,6 +24,18 @@ pub fn routes() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/api/tools", get(list))
         .route("/api/tools/calls/{id}/answer", post(answer))
+}
+
+/// A connection profile can turn a tool off, never on (#1196).
+pub fn refuse_setting(scope: Scope, key: &str, value: Option<&Value>) -> ApiResult<()> {
+    let turns_on =
+        key.starts_with(PERMISSION_PREFIX) && value.is_some_and(|v| !v.is_null() && v != "off");
+    if matches!(scope, Scope::Connection(_)) && turns_on {
+        return Err(ApiError::bad_request(format!(
+            "A connection profile can only turn a tool off. Send \"off\" for {key}, or null to use the setting for all chats."
+        )));
+    }
+    Ok(())
 }
 
 /// `GET /api/tools`: every tool with the user's permission for it.

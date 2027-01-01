@@ -72,6 +72,7 @@ export const PAGES: Record<PageId, Page> = {
       { id: 'connections.key', name: () => t('settings.connections.apiKey'), help: () => t('settings.connections.keysStored') },
       { id: 'connection', name: () => t('settings.connections.useForReplies') },
       { id: 'connections.model', name: () => t('settings.connections.found.model'), help: () => t('settings.connections.found.modelAbout') },
+      { id: 'connections.profiles', name: () => t('settings.connections.profiles'), help: () => t('settings.connections.profilesAbout') },
       { id: 'connections.password', name: () => t('settings.connections.password'), help: () => t('settings.connections.found.passwordAbout') },
       { id: 'connections.style', name: () => t('settings.connections.chatCompletions'), help: () => t('settings.connections.found.chatStyle') },
     ],

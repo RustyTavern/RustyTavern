@@ -39,13 +39,12 @@ const remove = (page: Page, name: string) => row(page, name).locator('.danger').
 
 test('a key set on one connection counts for the other on the same server', async ({ page }) => {
   await openConnections(page);
-  await expect(row(page, 'Alpha')).toContainText('Same server as Beta.');
-  await expect(row(page, 'Beta')).toContainText('No API key');
-  await row(page, 'Alpha').getByRole('button', { name: 'Add key' }).click();
+  const server = page.locator('.cn .server').filter({ hasText: 'Alpha' }).filter({ hasText: 'Beta' });
+  await expect(server).toContainText('No API key');
+  await server.getByRole('button', { name: 'Add key' }).click();
   await page.getByLabel('New API key for Alpha').fill('sk-e2e');
   await page.getByRole('button', { name: 'Save key' }).click();
-  await expect(row(page, 'Alpha')).toContainText('Key set');
-  await expect(row(page, 'Beta')).toContainText('Key set');
+  await expect(server).toContainText('Key set');
 });
 
 test('Remove takes a connection off the list, and the trash can restore it', async ({ page }) => {

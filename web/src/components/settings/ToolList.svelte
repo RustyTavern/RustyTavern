@@ -4,7 +4,7 @@
 <script lang="ts">
   import { app } from '../../lib/app.svelte';
   import type { Tool, ToolPermission } from '../../lib/api/types';
-  import { toolAbout, toolName } from '../../lib/chat/toolCalls';
+  import { toolAbout, toolName, toolPermission } from '../../lib/chat/toolCalls';
   import { t } from '../../lib/i18n/index.svelte';
   import Select from '../ui/Select.svelte';
 
@@ -15,11 +15,7 @@
   let { tools, options }: Props = $props();
 
   // The saved setting, so a change from another tab or a chat shows here.
-  function permission(tool: Tool): ToolPermission {
-    const v = app.userSettings[`tool.${tool.name}`]?.value;
-    if (v !== 'always' && v !== 'ask') return 'off';
-    return tool.question ? 'always' : v;
-  }
+  const permission = (tool: Tool) => toolPermission(tool, app.userSettings);
 
   /** A tool that asks you something needs no leave to ask first. */
   const onOff: { value: ToolPermission; label: string }[] = $derived([

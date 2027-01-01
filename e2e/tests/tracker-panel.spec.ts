@@ -280,7 +280,7 @@ test('the settings are this chat’s own, and the keyboard is enough', async ({ 
   await expect(panel(page).getByTestId('tracker-status')).toContainText('Automatic updates are off.');
   await panel(page).getByRole('spinbutton', { name: 'Tracker depth' }).fill('3');
   await page.keyboard.press('Tab');
-  await panel(page).getByRole('combobox', { name: 'Connection for trackers' }).click();
+  await panel(page).getByRole('combobox', { name: 'Profile for trackers' }).click();
   await page.getByRole('option', { name: 'The one this chat replies with' }).click();
   const own = () => env.api.get<any>(`/api/settings?scope=chat:${chat}`).then((s) => Object.fromEntries(Object.entries<any>(s.entries).map(([k, v]) => [k, v.value])));
   await expect.poll(own).toMatchObject({ tracker_every: 0, tracker_depth: 3, tracker_connection: 'chat' });

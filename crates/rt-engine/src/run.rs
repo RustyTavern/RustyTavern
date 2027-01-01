@@ -184,6 +184,17 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
                 Ok(s) => s,
                 Err(e) => break (End::Error, Some(e.message())),
             };
+            // A tool can be turned off while the round before it was written.
+            if job.tools.as_ref().is_some_and(|t| !t.offers.is_empty()) {
+                let now = match g.chat() {
+                    Ok(chat) => crate::tools::offered(engine, &g, chat).await,
+                    Err(e) => Err(e.into()),
+                };
+                match now {
+                    Ok(now) => job.hold_tools_to(&now),
+                    Err(e) => break (End::Error, Some(e.message())),
+                }
+            }
             if let Err(e) = job.follow_up(&steps, round >= limit) {
                 break (End::Error, Some(e.message()));
             }

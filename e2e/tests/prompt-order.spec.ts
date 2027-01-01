@@ -133,7 +133,7 @@ test('the page is saved as a preset, and a chat uses that one', { tag: '@phone' 
 
   await openChat(page);
   await page.getByTestId('chat-connection').click();
-  const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
+  const dialog = page.getByRole('dialog', { name: 'Profile and preset' });
   await choose(dialog.getByRole('combobox', { name: 'Preset for This chat' }), 'Summary first');
   await expect(dialog.getByTestId('chat-connection-now')).toContainText('Preset: Summary first (set on this chat).');
   const prompt = await sent();

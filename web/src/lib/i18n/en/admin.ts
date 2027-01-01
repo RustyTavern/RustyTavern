@@ -95,6 +95,7 @@ export const admin = {
     purge: 'Delete forever',
     confirmPurge: 'Delete “{name}” forever? This cannot be undone.',
     kept: 'Kept in the trash: something outside the trash still uses it.',
+    keptPart: 'Deleted in part. What something outside the trash still uses was kept.',
     kind: {
       chat: 'chat',
       group: 'group',

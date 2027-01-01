@@ -163,7 +163,7 @@ export const memory = {
     promptHint: 'Instructions for the model when it writes a memory. Blank uses the built-in prompt. The form of the answer (title, keywords, text) is always asked for.',
     combinePrompt: 'Combine prompt',
     combinePromptHint: 'Instructions for the model when it combines memories into one. Blank uses the built-in prompt.',
-    connection: 'Connection for memories',
+    connection: 'Profile for memories',
     maxTokens: 'Longest answer',
     maxTokensHint: 'Blank uses {count}. For a model that thinks before it answers, thinking counts toward this.',
   },

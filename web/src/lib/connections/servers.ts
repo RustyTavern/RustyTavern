@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// A connection is a server with its address, key and API style. Its profiles
+// are the entries of `/api/connections` with the same `server_id`. Pure, so
+// it is unit tested.
+
+import type { BackendKind, Connection } from '../api/types';
+
+/** The profiles of each server, in the order of the list. Never an empty one. */
+export function byServer(list: Connection[]): [Connection, ...Connection[]][] {
+  const out = new Map<number, [Connection, ...Connection[]]>();
+  for (const c of list) {
+    const same = out.get(c.server_id);
+    if (same) same.push(c);
+    else out.set(c.server_id, [c]);
+  }
+  return [...out.values()];
+}
+
+export const namesOf = (profiles: Connection[]): string => profiles.map((c) => c.name).join(', ');
+
+/** The profiles of the other servers that the server of `c` can become one
+ *  with as `kind`. Keys are never told, so two that both have one may differ. */
+export function joinsWith(list: Connection[], c: Connection, kind: BackendKind): Connection[] {
+  return list.filter(
+    (o) => o.server_id !== c.server_id && o.base_url === c.base_url && o.kind === kind && o.has_key === c.has_key && (o.caps.service ?? null) === (c.caps.service ?? null),
+  );
+}

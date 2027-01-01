@@ -16,7 +16,7 @@ const pages = Object.keys(PAGES) as PageId[];
 // Every setting and the page it is on. A setting that moves, changes its name
 // here on purpose; one that disappears fails this.
 const ALL: Record<PageId, string> = {
-  connections: 'connections.service connections.address connections.key connection connections.model connections.password connections.style',
+  connections: 'connections.service connections.address connections.key connection connections.model connections.profiles connections.password connections.style',
   replies:
     'replies.place max_tokens context_length finish_sentences @samplers lore_scan_depth lore_budget finish_sentences_tokens grammar_limit',
   presets: 'preset presets.edit presets.prompts presets.tools presets.add presets.import',
@@ -109,7 +109,7 @@ const NOT_LISTED: Record<string, string[]> = {
   'things you made': ['instruct_templates', 'global_variables', 'mcp', 'skills', 'lore.priority', 'devices', 'devices.list', 'accounts'],
   'which place a page changes': ['replies.place', 'prompt.place', 'regex.levels'],
   'a button, a form or something to read': [
-    'connections.service', 'connections.address', 'connections.key', 'connections.model', 'connections.password', 'connections.style', 'presets.edit', 'presets.prompts', 'presets.tools',
+    'connections.service', 'connections.address', 'connections.key', 'connections.model', 'connections.profiles', 'connections.password', 'connections.style', 'presets.edit', 'presets.prompts', 'presets.tools',
     'presets.add', 'presets.import', 'system_prompt.import', 'personas.add', 'lore.new', 'lore.import', 'regex.add', 'regex.import',
     'theme.import', 'notify', 'extensions.install', 'extensions.catalog', 'extensions.address', 'extensions.files', 'extensions.st',
     'library.cleanup', 'search.open', 'copy.send', 'copy.receive', 'account.logout', 'safe_mode', 'snapshots.take', 'server.change',
@@ -162,7 +162,7 @@ describe('what was changed', () => {
       ['max_tokens', '400 tokens'], ['finish_sentences', 'On'], ['sampler.temperature', '0.9'], ['prompt_parts_order', 'Your own order'],
       ['instruct_format', 'chatml'], ['tool_rounds', '8'], ['lorebooks', '2 lorebooks'], ['summary_auto_every', '20 messages'],
       ['summary_connection', 'Kobold'], ['summary_position', 'Inside the history'], ['summary_depth', '6'], ['tracker_every', 'Off'],
-      ['tracker_connection', 'A deleted connection'], ['ui.theme', 'Light'], ['font.chat', 'Serif, 18 px'], ['notify.desktop', 'On'],
+      ['tracker_connection', 'A deleted profile'], ['ui.theme', 'Light'], ['font.chat', 'Serif, 18 px'], ['notify.desktop', 'On'],
       ['ui.tab_mode', 'Browser tabs'], ['ui.dialog_click_outside', 'Never'], ['library.check_interval_days', '14'],
       ['interop.sillytavern', 'Off'], ['card_folder', 'On'],
     ]);

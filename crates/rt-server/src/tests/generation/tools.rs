@@ -67,7 +67,16 @@ fn probe(does: Does) -> (Toolbox, Arc<AtomicUsize>) {
 pub(super) const CALL: &str = r#"<tool_call>{"name":"probe","arguments":{}}</tool_call>"#;
 
 pub(super) async fn kobold(replies: &[&[&str]], does: Does) -> (Gen, Arc<AtomicUsize>) {
-    let fake = FakeKobold::start_script(replies, Duration::from_millis(1)).await;
+    kobold_at(replies, does, Duration::from_millis(1)).await
+}
+
+/// With `pace` between the parts of a reply.
+pub(super) async fn kobold_at(
+    replies: &[&[&str]],
+    does: Does,
+    pace: Duration,
+) -> (Gen, Arc<AtomicUsize>) {
+    let fake = FakeKobold::start_script(replies, pace).await;
     let url = fake.url();
     let (tools, ran) = probe(does);
     (setup_tools(fake, &url, json!({}), Some(tools)).await, ran)

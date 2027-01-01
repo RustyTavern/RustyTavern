@@ -61,6 +61,18 @@ impl Toolset {
         }
     }
 
+    /// Takes out the tools the user turned off since. One turned on meanwhile
+    /// waits for the next reply.
+    fn hold_to(&mut self, now: &[Offer]) {
+        self.offers
+            .retain(|o| now.iter().any(|n| n.spec.name == o.spec.name));
+        self.input.tools.clear();
+        let specs = self.specs();
+        if !specs.is_empty() {
+            self.input.tools = texts::instructions(&specs);
+        }
+    }
+
     /// Keeps the finished input for the rounds to come.
     pub(super) fn keep(&mut self, input: Input, recall_share: usize) {
         self.input = input;
@@ -193,6 +205,14 @@ impl Job {
             .as_ref()
             .map(|t| t.preset.first_calls())
             .unwrap_or_default()
+    }
+
+    /// Drops the tools that are not in `now` from the rounds to come.
+    pub(crate) fn hold_tools_to(&mut self, now: &[Offer]) {
+        if let Some(set) = &mut self.tools {
+            set.hold_to(now);
+            self.request.tools = set.specs();
+        }
     }
 
     /// Sends the calls so far and their results along. `closed` when the

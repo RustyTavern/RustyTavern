@@ -187,7 +187,7 @@ pub(crate) async fn preview(
 
     let can_call = crate::tools::wanted(g) && tools::usable(kind, &conn_view.caps);
     let offers = if can_call {
-        engine.tools.offered(g.user_id, chat_id).await?
+        crate::tools::offered(engine, g, chat_id).await?
     } else {
         Vec::new()
     };
