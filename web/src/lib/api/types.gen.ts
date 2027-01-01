@@ -352,7 +352,12 @@ service?: BackendService,
 /**
  * Only for KoboldCpp.
  */
-admin?: BackendAdmin, };
+admin?: BackendAdmin, 
+/**
+ * The model could not be checked after the address or API style of its
+ * server changed. Refreshing the connection checks it again.
+ */
+unchecked?: boolean, };
 
 export type Connection = { id: number, 
 /**

@@ -22,7 +22,16 @@ const MODEL_FACTS: &[&str] = &[
     "max_context_length",
     "vision",
     "tools",
+    UNCHECKED,
 ];
+
+/// Set for a connection whose model could not be checked after the address
+/// or kind of its server changed. The next check that works takes it away.
+const UNCHECKED: &str = "unchecked";
+
+/// The most context a connection is trusted with after its server moved and
+/// it could not be checked there. The same as the engine's default.
+const UNCHECKED_CONTEXT: u64 = 4096;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConnectionView {
@@ -437,7 +446,8 @@ pub struct Probe<'a> {
     pub seen: Option<&'a ConnectionView>,
     /// For another address or kind: the other connections to the server, and
     /// what the probe found there for the model of each. One that is not
-    /// here, because the probe failed, keeps what it had.
+    /// here, because the probe failed or it is in the trash, is marked as
+    /// not checked.
     pub others: &'a [(ConnectionView, Value)],
 }
 
@@ -516,6 +526,7 @@ pub fn update(
                 "UPDATE api_servers SET kind = ?2, base_url = ?3 WHERE id = ?1",
                 params![server_id, p.kind, p.base_url],
             )?;
+            mark_unchecked(conn, server_id, id, p.base_url != current.base_url)?;
             for (seen, caps) in p.others {
                 let now = get(conn, user_id, seen.id).ok();
                 // It may have got another model or server since.
@@ -551,6 +562,39 @@ pub fn update(
         touch_others(conn, user_id, view.server_id, id)?;
     }
     Ok(view)
+}
+
+/// Marks the other connections to a server as not checked. A new address
+/// is another program, so nothing they knew about their model holds there.
+/// Their context size stays as a limit, so that a larger setting does not
+/// get prompts which are too long.
+fn mark_unchecked(conn: &Connection, server_id: i64, but: i64, new_address: bool) -> Result<()> {
+    let others: Vec<(i64, String)> = conn
+        .prepare_cached("SELECT id, caps FROM connections WHERE server_id = ?1 AND id <> ?2")?
+        .query_map(params![server_id, but], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, caps) in others {
+        let mut caps = object(&caps);
+        if new_address {
+            let limit = ["context_length", "max_context_length"]
+                .iter()
+                .filter_map(|k| caps.get(*k)?.as_u64())
+                .min();
+            caps.retain(|k, _| k == "model");
+            if let Some(limit) = limit {
+                caps.insert(
+                    "max_context_length".into(),
+                    limit.min(UNCHECKED_CONTEXT).into(),
+                );
+            }
+        }
+        caps.insert(UNCHECKED.into(), true.into());
+        conn.execute(
+            "UPDATE connections SET caps = ?2 WHERE id = ?1",
+            params![id, Value::Object(caps).to_string()],
+        )?;
+    }
+    Ok(())
 }
 
 fn save_model(conn: &Connection, id: i64, facts: &Value) -> Result<()> {

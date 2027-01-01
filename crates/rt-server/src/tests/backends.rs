@@ -158,3 +158,101 @@ async fn connections_to_one_server_share_its_key() {
         two["rev"].as_i64().map(|r| r + 2)
     );
 }
+
+/// A stand-in API that lists the models it is given with one context size.
+/// `answers` is how many checks it answers before it gives 503.
+async fn fake_models(models: &[&str], context: u32, answers: usize) -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let data: Vec<_> = models
+        .iter()
+        .map(|m| json!({"id": m, "context_length": context}))
+        .collect();
+    let left = std::sync::Arc::new(AtomicUsize::new(answers));
+    let app = axum::Router::new().route(
+        "/api/v1/models",
+        axum::routing::get(move || async move {
+            left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .map(|_| axum::Json(json!({ "data": data })))
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/api/v1")
+}
+
+/// #1205: a connection that could not be checked at the new address of its
+/// server says so, and does not keep the old server's context size.
+#[tokio::test]
+async fn a_new_address_marks_the_connections_it_could_not_check() {
+    // Given three connections to one server
+    let h = harness(AuthMode::Local).await;
+    let old = fake_models(&["m-1", "m-2", "m-3"], 2000, usize::MAX).await;
+    let lacks_one = fake_models(&["m-1", "m-2"], 22, usize::MAX).await;
+    let fails_later = fake_models(&["m-1", "m-2", "m-3"], 33, 1).await;
+    let post = async |path: &str, body: serde_json::Value| {
+        let (s, _, j) = send(&h.app, post_local(path, body)).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        j
+    };
+    for (i, url) in [&old, &lacks_one, &fails_later].into_iter().enumerate() {
+        let body = json!({"op_id": format!("op-approve-u{i}"), "url": url});
+        post("/api/endpoints/approve", body).await;
+    }
+    let mut ids = Vec::new();
+    for m in ["m-1", "m-2", "m-3"] {
+        let body = json!({"op_id": format!("op-conn-{m}"), "url": old, "name": m, "model": m});
+        ids.push(post("/api/connections", body).await["id"].clone());
+    }
+    let update = format!("/api/connections/{}/update", ids[0]);
+    let caps = async || {
+        let (_, _, list) = send(&h.app, get("/api/connections", None)).await;
+        let all = list.as_array().unwrap().iter();
+        all.map(|c| {
+            assert_eq!(c["caps"]["model"], c["name"]);
+            (
+                c["caps"]["context_length"].as_i64(),
+                c["caps"]["unchecked"] == true,
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    let list = async || send(&h.app, get("/api/connections", None)).await.2;
+
+    // When the server moves to one that lacks the model of the third
+    let body =
+        json!({"op_id": "op-conn-u001", "base_rev": list().await[0]["rev"], "url": lacks_one});
+    post(&update, body).await;
+    // Then only that one is marked, without the old context size
+    assert_eq!(
+        caps().await,
+        [(Some(22), false), (Some(22), false), (None, true)]
+    );
+
+    // When it moves to one that answers only the first check
+    let body =
+        json!({"op_id": "op-conn-u002", "base_rev": list().await[0]["rev"], "url": fails_later});
+    post(&update, body).await;
+    // Then both others are marked
+    assert_eq!(
+        caps().await,
+        [(Some(33), false), (None, true), (None, true)]
+    );
+
+    // When the address is one that answers again, and one is checked again
+    let body =
+        json!({"op_id": "op-conn-u003", "base_rev": list().await[0]["rev"], "url": lacks_one});
+    post(&update, body).await;
+    assert_eq!(caps().await[2], (None, true));
+    let again = format!("/api/connections/{}/refresh", ids[2]);
+    let (s, _, _) = send(&h.app, post_local(&again, json!({"op_id": "op-conn-u004"}))).await;
+    // Then a check that fails leaves the mark
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(caps().await[2], (None, true));
+    // And one that works takes it away
+    let body = json!({"op_id": "op-conn-u005", "base_rev": list().await[2]["rev"], "model": "m-2"});
+    let now = post(&format!("/api/connections/{}/update", ids[2]), body).await;
+    assert_eq!(now["caps"]["context_length"], 22);
+    assert!(now["caps"].get("unchecked").is_none(), "{now}");
+}

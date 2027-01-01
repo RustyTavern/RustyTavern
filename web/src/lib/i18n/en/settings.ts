@@ -302,6 +302,7 @@ export const settings = {
     modelFor: 'Model for {name}',
     useForReplies: 'Use for replies',
     checkAgain: 'Check again',
+    unchecked: 'Could not be checked after its server changed. Press Check again, or pick another model.',
     loadedModel: 'Whatever is loaded',
     startModel: 'The model KoboldCpp started with',
     startForModels: 'To pick its model here, start KoboldCpp with {flags}.',

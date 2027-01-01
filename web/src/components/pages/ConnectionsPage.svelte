@@ -266,6 +266,7 @@
           <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">{t('settings.connections.usedForReplies')}</span>{/if}</div>
           <div class="muted small">{summary(c.caps)}</div>
           <code class="small">{c.base_url}</code>
+          {#if c.caps.unchecked}<div class="small unchecked">{t('settings.connections.unchecked')}</div>{/if}
           {#if canSwitchStyle(c.caps)}
             <label class="small">
               <input type="checkbox" checked={c.kind === 'openai_chat'} onchange={(e) => setStyle(c, e.currentTarget.checked)} />
@@ -351,6 +352,7 @@
   li { display: flex; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel); border-radius: var(--radius-md); padding: 8px 10px; flex-wrap: wrap; }
   .main { display: grid; gap: 2px; min-width: 0; }
   .small { font-size: var(--text-sm); }
+  .unchecked { color: var(--danger); }
   .key { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .inline { display: flex; gap: 6px; margin: 0; flex-wrap: wrap; }
   .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0 2px; font-size: var(--text-sm); }

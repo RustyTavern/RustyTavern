@@ -44,6 +44,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   as `reasoning_content`.
  * @property {boolean} [vision] Says the model can see images (a KoboldCpp
  *   vision projector, or `image` in the OpenAI model's input modalities).
+ * @property {string[]} [models] OpenAI: the models it lists.
  * @property {FakeAdmin} [admin] KoboldCpp: started with `--admin --admindir`.
  *
  * @typedef {object} FakeAdmin
@@ -64,6 +65,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   tool with `<tool_call>{"name": ..., "arguments": {...}}</tool_call>`.
  * @property {(ms: number) => void} setDelay
  * @property {(polls: number) => void} setPolls
+ * @property {(models: string[]) => void} setModels
  * @property {string[]} loads KoboldCpp files that were loaded.
  * @property {() => Promise<void>} close
  */
@@ -107,6 +109,7 @@ export async function startFakeModel(options = {}) {
   const nextReply = () => next.shift() ?? reply;
   let delayMs = options.delayMs ?? 5;
   let polls = options.polls ?? 3;
+  let models = options.models ?? ['fake-chat'];
   const thinking = tokens(options.thinking ?? '').map((t) => ({ reasoning_content: t }));
   const requests = [];
   const aborted = [];
@@ -191,14 +194,12 @@ export async function startFakeModel(options = {}) {
   const openai = {
     'GET /v1/models': (_req, res) => json(res, {
         object: 'list',
-        data: [
-          {
-            id: 'fake-chat',
-            object: 'model',
-            context_length: 8192,
-            architecture: { input_modalities: vision ? ['text', 'image'] : ['text'] },
-          },
-        ],
+        data: models.map((id) => ({
+          id,
+          object: 'model',
+          context_length: 8192,
+          architecture: { input_modalities: vision ? ['text', 'image'] : ['text'] },
+        })),
       }),
     'POST /v1/completions': async (req, res) => {
       const b = await readJson(req);
@@ -280,6 +281,7 @@ export async function startFakeModel(options = {}) {
     setReplies: (r) => (next = [...r]),
     setDelay: (ms) => (delayMs = ms),
     setPolls: (n) => (polls = n),
+    setModels: (list) => (models = list),
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();
