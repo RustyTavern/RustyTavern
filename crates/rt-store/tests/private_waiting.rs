@@ -228,6 +228,23 @@ async fn two_messages_made_private_leave_those_who_heard_both() {
     .await;
 }
 
+/// The first change takes Bo off the list, and Bo has the words all the same.
+#[tokio::test]
+async fn a_second_change_to_the_same_message_counts_too() {
+    given(|t| {
+        let (g, _) = t.asking()?;
+        t.hears(t.secret, &[t.mira, t.cleo])?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo, t.cleo]);
+        t.hears(t.secret, &[t.cleo])?;
+        assert_eq!(t.heard_by(&g)?, [t.bo, t.cleo]);
+        // The wrong pick, put right.
+        t.hears(t.secret, &[t.mira])?;
+        assert_eq!(t.heard_by(&g)?, [t.bo]);
+        Ok(())
+    })
+    .await;
+}
+
 /// The text has no character as its author, so nobody has to stay on its list.
 #[tokio::test]
 async fn a_continued_message_of_the_user_follows_too() {
