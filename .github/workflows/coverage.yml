@@ -15,7 +15,7 @@ on:
       - scripts/coverage-summary.test.mjs
 
 concurrency:
-  group: coverage-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: coverage-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -49,7 +49,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: coverage
+          # The version is in the key so that raising it installs the new one.
+          key: coverage-0.9.4
       # Built from source at a fixed version, so no third-party action has to
       # be trusted with this job. The cache above keeps the binary.
       - name: cargo-llvm-cov
@@ -71,12 +72,13 @@ jobs:
             echo
             node scripts/coverage-summary.mjs "$PWD" < coverage.json
             echo
-            echo "Report only: no threshold. The per-file report is in the lcov.info artifact."
+            echo "Report only: no threshold. Test code inside src files counts as lines, and rt-servo-host is not measured (it is not in the workspace). The per-file report is in the lcov.info artifact."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-linux
+          retention-days: 30
           path: |
             coverage.json
             lcov.info

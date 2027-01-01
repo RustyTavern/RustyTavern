@@ -131,7 +131,7 @@ npm --prefix e2e test                     # needs web/dist and `cargo build -p r
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800
 ```
 
-The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux and Windows), `perf`, `docker`. The rest (`web`, `e2e`, `android`, `servo`, CodeQL) count too: see **Green** above. The Servo window program is outside the workspace (`docs/desktop.md`).
+The server embeds `web/dist`, so build the web client first. Required checks: `fmt`, `clippy`, `test` (Linux and Windows), `perf`, `docker`. The rest (`web`, `e2e`, `android`, `servo`, CodeQL, and `coverage` on pushes to `main`, a report with no threshold) count too: see **Green** above. The Servo window program is outside the workspace (`docs/desktop.md`).
 
 ## Where things are
 
