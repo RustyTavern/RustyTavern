@@ -225,16 +225,52 @@ impl Kobold<'_> {
         let store = &self.engine.store;
         let known = {
             let (url, facts) = (url.clone(), facts.clone());
-            store.read(move |c| model_loads::loaded(c, &url, &facts))
+            store.read(move |c| {
+                let loaded = model_loads::loaded(c, &url, &facts)?;
+                Ok((loaded, model_loads::pending(c, &url)?))
+            })
         };
-        if let Some(file) = known.await? {
-            return Ok(Some(file));
-        }
+        let started = match known.await? {
+            (Some(file), _) => return Ok(Some(file)),
+            (None, Some(_)) => self.started().await,
+            (None, None) => None,
+        };
         let want = want.map(str::to_string);
         let noticed = store.write(Durability::Normal, move |tx| {
-            model_loads::notice(tx, &url, &facts, want.as_deref())
+            model_loads::notice(tx, &url, &facts, want.as_deref(), started)
         });
         Ok(noticed.await?)
+    }
+
+    /// When the program that answers was started, in seconds since 1970.
+    async fn started(&self) -> Option<i64> {
+        let mut up = kobold::uptime(&self.target).await;
+        if up.is_none() {
+            // Without an answer a load of many minutes counts for nothing.
+            tokio::time::sleep(ASK_EVERY).await;
+            up = kobold::uptime(&self.target).await;
+        }
+        let up = up?;
+        Some(rt_store::now_secs() - i64::try_from(up.as_secs()).ok()?)
+    }
+
+    /// What a check finds with the start model loaded, which it loads unless
+    /// it did so for the last job: that one may have waited too short.
+    async fn start_model(&self, now: &Caps, wanted: &str) -> Result<Caps> {
+        let (url, facts) = (self.connection.base_url.clone(), value(now)?);
+        let started = self.started().await;
+        let store = &self.engine.store;
+        let is_start = store.read(move |c| model_loads::is_start(c, &url, &facts, started));
+        if is_start.await? {
+            return Ok(now.clone());
+        }
+        if !now.models.iter().any(|m| m == INITIAL) {
+            return Err(self.error(
+                wanted,
+                "KoboldCpp does not list the model it was started with (initial_model), and only that one shows whether a config loaded. Update KoboldCpp, or pick a .gguf file or \"Whatever is loaded\" under Settings, Connections.",
+            ));
+        }
+        self.reload(INITIAL, now, wanted, None).await
     }
 
     fn check_offered(&self, file: &str, now: &Caps) -> Result<()> {
@@ -283,14 +319,14 @@ impl Kobold<'_> {
         let mut now = before.clone();
         let mut start = None;
         if config && known.is_none() {
-            now = self.reload(INITIAL, &now, file).await?;
+            now = self.start_model(&now, file).await?;
             start = Some(value(&now)?);
         }
         loop {
             if self.unwanted().await? {
                 return Ok(None);
             }
-            now = self.reload(file, &now, file).await?;
+            now = self.reload(file, &now, file, start.clone()).await?;
             if no_model(&now) {
                 self.forget().await;
                 return Err(self.error(
@@ -316,7 +352,7 @@ impl Kobold<'_> {
             if self.unwanted().await? {
                 return Ok(None);
             }
-            now = self.reload(INITIAL, &now, file).await?;
+            now = self.start_model(&now, file).await?;
             start = Some(value(&now)?);
         }
         let model = now.model.as_deref().unwrap_or("no model");
@@ -338,13 +374,19 @@ impl Kobold<'_> {
     /// Asks for `file` and waits until KoboldCpp is back, with whichever
     /// model. It goes on when the job is stopped, because KoboldCpp does too,
     /// and nothing can use it until then. Errors name the file that is
-    /// `wanted` in the end.
-    async fn reload(&self, file: &str, before: &Caps, wanted: &str) -> Result<Caps> {
+    /// `wanted` in the end. `start` is for [`model_loads::begin`].
+    async fn reload(
+        &self,
+        file: &str,
+        before: &Caps,
+        wanted: &str,
+        start: Option<Value>,
+    ) -> Result<Caps> {
         let (url, asked) = (self.connection.base_url.clone(), file.to_string());
         self.engine
             .store
             .write(Durability::Full, move |tx| {
-                model_loads::begin(tx, &url, &asked)
+                model_loads::begin(tx, &url, &asked, start.as_ref())
             })
             .await?;
         let limit = self.engine.queue.load_limit();

@@ -459,7 +459,7 @@ async fn a_picked_model_keeps_its_own_facts_while_another_one_is_loaded() {
             ..With::default()
         };
         let a = add_kobold(c, me, "a", &pick);
-        loads::begin(c, KOBOLD, "a.gguf").unwrap();
+        loads::begin(c, KOBOLD, "a.gguf", None).unwrap();
         loads::done(c, KOBOLD, "a.gguf", &loaded("a", 16384)).unwrap();
         conns::found(c, me, &a, &loaded("a", 16384)).unwrap();
         let a = conns::get(c, me, a.id).unwrap();
@@ -481,7 +481,7 @@ async fn what_is_loaded_is_known_by_address() {
         let is = |model| loads::loaded(c, "http://localhost:5001/", &loaded(model, 1)).unwrap();
         let start = loaded("Start", 1);
         let settle = |file, model, first: Option<&Value>| {
-            loads::begin(c, KOBOLD, file).unwrap();
+            loads::begin(c, KOBOLD, file, None).unwrap();
             loads::settle(c, KOBOLD, file, &loaded(model, 1), first).unwrap()
         };
         // A failed load brings the start model back.
@@ -503,10 +503,10 @@ async fn what_is_loaded_is_known_by_address() {
         assert_eq!(settle("b.kcpps", "B 7", None), Settled::Loaded);
         assert_eq!(settle("b.kcpps", "Start", None), Settled::NeedsStart);
         // Somebody loads another one.
-        let other = loads::notice(c, KOBOLD, &loaded("C", 1), None);
+        let other = loads::notice(c, KOBOLD, &loaded("C", 1), None, None);
         assert_eq!(other.unwrap(), None);
         assert_eq!(is("B 7"), None);
-        let other = loads::notice(c, KOBOLD, &loaded("C", 1), Some("c.gguf"));
+        let other = loads::notice(c, KOBOLD, &loaded("C", 1), Some("c.gguf"), None);
         assert_eq!(other.unwrap().as_deref(), Some("c.gguf"));
     })
     .await;
@@ -516,13 +516,41 @@ async fn what_is_loaded_is_known_by_address() {
 #[tokio::test]
 async fn a_load_that_was_cut_short_is_told_by_the_name_of_the_file() {
     with(|c, _| {
-        loads::begin(c, KOBOLD, "sub/A-7b.Q4.gguf").unwrap();
-        let file = loads::notice(c, KOBOLD, &loaded("A-7b.Q4", 1), None).unwrap();
+        loads::begin(c, KOBOLD, "sub/A-7b.Q4.gguf", None).unwrap();
+        let file = loads::notice(c, KOBOLD, &loaded("A-7b.Q4", 1), None, None).unwrap();
         assert_eq!(file.as_deref(), Some("sub/A-7b.Q4.gguf"));
-        loads::begin(c, KOBOLD, "b.kcpps").unwrap();
-        let file = loads::notice(c, KOBOLD, &loaded("B 7", 1), Some("b.kcpps"));
+        loads::begin(c, KOBOLD, "b.kcpps", None).unwrap();
+        let file = loads::notice(c, KOBOLD, &loaded("B 7", 1), Some("b.kcpps"), None);
         assert_eq!(file.unwrap(), None, "it can be the start model");
         assert_eq!(loads::pending(c, KOBOLD).unwrap(), None);
+    })
+    .await;
+}
+
+/// RustyTavern stopped waiting for a config. What answers later is the config
+/// only when it is not the start model and KoboldCpp started it for the load.
+#[tokio::test]
+async fn a_config_nobody_waited_for_is_told_by_when_its_program_started() {
+    with(|c, _| {
+        let now = rt_store::now_secs();
+        let start = loaded("Start", 1);
+        let finds = |first: Option<&Value>, model, started| {
+            loads::begin(c, KOBOLD, "b.kcpps", first).unwrap();
+            let file = loads::notice(c, KOBOLD, &loaded(model, 1), None, started).unwrap();
+            loads::forget(c, KOBOLD).unwrap();
+            c.execute("DELETE FROM loaded_models", []).unwrap();
+            file.is_some()
+        };
+        assert!(finds(Some(&start), "B 7", Some(now + 5)));
+        assert!(!finds(Some(&start), "Start", Some(now + 5)), "it failed");
+        assert!(!finds(Some(&start), "inactive", Some(now + 5)), "no model");
+        assert!(!finds(Some(&start), "B 7", Some(now - 30)), "the old one");
+        assert!(!finds(Some(&start), "B 7", Some(now + 300)), "another one");
+        assert!(!finds(Some(&start), "B 7", None), "it does not say");
+        assert!(
+            !finds(None, "B 7", Some(now + 5)),
+            "it can be the start model"
+        );
     })
     .await;
 }

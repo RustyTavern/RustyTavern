@@ -80,6 +80,12 @@ struct Admin {
     loading: Option<(Option<tokio::time::Instant>, FakeFile)>,
     takes: Duration,
     load: FakeLoad,
+    /// When the program that runs now was started.
+    since: tokio::time::Instant,
+    /// The next requests for the uptime that fail.
+    no_uptime: usize,
+    /// `initial_model` is not in the list, and cannot be loaded.
+    no_start: bool,
 }
 
 impl Inner {
@@ -151,6 +157,9 @@ impl FakeKobold {
             loading: None,
             takes: Duration::from_millis(50),
             load: FakeLoad::Works,
+            since: tokio::time::Instant::now(),
+            no_uptime: 0,
+            no_start: false,
         });
         fake
     }
@@ -207,6 +216,21 @@ impl FakeKobold {
                 get(|State(f): State<FakeKobold>| async move {
                     let context = f.inner.lock().unwrap().model().map_or(0, |m| m.context);
                     Json(json!({"value": context}))
+                }),
+            )
+            .route(
+                "/api/extra/perf",
+                get(|State(f): State<FakeKobold>| async move {
+                    let mut inner = f.inner.lock().unwrap();
+                    let mut up = 0.0;
+                    if let Some(a) = &mut inner.admin {
+                        if a.no_uptime > 0 {
+                            a.no_uptime -= 1;
+                            return Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+                        }
+                        up = a.since.elapsed().as_secs_f64();
+                    }
+                    Ok(Json(json!({"uptime": up})))
                 }),
             )
             .route("/api/admin/list_options", get(list_options))
@@ -278,7 +302,20 @@ impl FakeKobold {
 
     /// Somebody else loads another model.
     pub fn load_outside(&self, file: &FakeFile) {
-        self.admin(|a| a.loaded = file.clone());
+        self.admin(|a| {
+            (a.loaded, a.loading) = (file.clone(), None);
+            a.since = tokio::time::Instant::now();
+        });
+    }
+
+    /// The next `n` requests for its uptime fail.
+    pub fn fail_uptime(&self, n: usize) {
+        self.admin(|a| a.no_uptime = n);
+    }
+
+    /// It does not know `initial_model`.
+    pub fn without_start_model(&self) {
+        self.admin(|a| a.no_start = true);
     }
 
     /// A load that never came back is over now.
@@ -349,7 +386,8 @@ async fn list_options(
     let mut out = Vec::new();
     if let Some(a) = inner.admin.as_ref().filter(|a| may_admin(a, &headers)) {
         out.extend(a.files.iter().map(|x| x.file.clone()));
-        out.extend(["initial_model".to_string(), "unload_model".to_string()]);
+        out.extend((!a.no_start).then(|| "initial_model".to_string()));
+        out.push("unload_model".to_string());
     }
     Json(out)
 }
@@ -365,13 +403,20 @@ async fn reload_config(
         return Json(json!({"success": false}));
     };
     let wanted = match name.as_str() {
-        "initial_model" => Some(a.started.clone()),
+        "initial_model" => (!a.no_start).then(|| a.started.clone()),
         _ => a.files.iter().find(|x| x.file == name).cloned(),
     };
     let Some(wanted) = wanted.filter(|_| a.load != FakeLoad::Refused) else {
         return Json(json!({"success": false}));
     };
-    let at = tokio::time::Instant::now() + a.takes;
+    let now = tokio::time::Instant::now();
+    let at = now + a.takes;
+    match a.load {
+        // The start model gets a program of its own once the other one gave up.
+        FakeLoad::Fails => a.since = at,
+        FakeLoad::Ignored => {}
+        _ => a.since = now,
+    }
     a.loading = match a.load {
         FakeLoad::Fails => Some((Some(at), a.started.clone())),
         FakeLoad::Hangs => Some((None, wanted)),
