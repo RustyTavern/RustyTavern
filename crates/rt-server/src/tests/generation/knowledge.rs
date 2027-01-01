@@ -818,6 +818,54 @@ async fn copy_keeps_a_memory_without_messages_from_who_missed_a_deleted_one() {
     }
 }
 
+/// The same for a combined memory that covers an early message. Where the
+/// member gets what it was made from instead, or the copy does, that goes by
+/// its own rule (#1238).
+#[tokio::test]
+async fn copy_keeps_a_combined_memory_from_who_missed_a_deleted_one() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    let greeting = chat_view(g, chat).await["messages"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let body = json!({"op_id": "op-kc-scene1", "range": {"first": m.gap, "last": m.gap}});
+    let job = ok(g, &format!("/api/chats/{chat}/memory/drafts"), body).await;
+    let id = job["id"].as_i64().unwrap();
+    g.finished(id).await;
+    delete(g, m.gap).await;
+    let body = json!({"op_id": "op-kc-save01", "content": "KEY-SCENE", "changed_ok": true});
+    let saved = ok(g, &format!("/api/memory/drafts/{id}/save"), body).await;
+    let (late, book) = (&saved["memory"]["id"], &saved["memory"]["book_id"]);
+    let book = book.as_i64().unwrap();
+    let path = format!("/api/memory/books/{book}/memories");
+    let body = json!({"op_id": "op-kc-note01", "content": "HELLO-SCENE",
+                      "ranges": [{"first": greeting, "last": greeting}]});
+    let early = ok(g, &path, body).await["id"].as_i64().unwrap();
+    let late = late.as_i64().unwrap();
+    let arc = super::memory_combine::combined(g, "op-kc-arc001", book, &[early, late]).await;
+    let body = json!({"op_id": "op-kc-save02", "content": "KEY-ARC"});
+    ok(g, &format!("/api/memory/drafts/{arc}/save"), body).await;
+    assert_eq!(m.told("KEY-ARC").await, ONLY_SERA);
+    assert_eq!(m.told("HELLO-SCENE").await, [true, false]);
+
+    let other = json!({"op_id": "op-kc-other1", "text": "Instead.", "parent_id": greeting});
+    let other = ok(g, &format!("/api/chats/{chat}/messages"), other).await["message"]["id"]
+        .as_i64()
+        .unwrap();
+    for (op, upto) in [("op-kc-copy01", m.there), ("op-kc-copy02", other)] {
+        let copy = copy_upto(g, op, upto).await;
+        for (text, ann, sera) in [("KEY-ARC", false, true), ("HELLO-SCENE", true, false)] {
+            assert_eq!(m.told_in(copy, m.ann, text).await, ann, "{op}: {text}");
+            assert_eq!(m.told_in(copy, m.sera, text).await, sera, "{op}: {text}");
+        }
+    }
+    let copy = copy_upto(g, "op-kc-copy03", greeting).await;
+    for who in [m.ann, m.sera] {
+        assert!(!m.told_in(copy, who, "KEY-ARC").await);
+        assert!(m.told_in(copy, who, "HELLO-SCENE").await);
+    }
+}
+
 /// A tracker's state tells of everything up to its message.
 #[tokio::test]
 async fn copy_up_to_a_message_keeps_a_tracker_from_who_missed_a_deleted_one() {
