@@ -110,7 +110,8 @@ export class GenQueue {
     // A fast backend can finish before this answer arrives.
     const done = this.finished.get(g.id);
     if (done) this.settle(done);
-    else this.apply({ op: 'queued', generation: g });
+    // So can news that leaves the revision as it was, such as a model that loads: this answer is older.
+    else if (!this.items.some((x) => x.id === g.id && x.rev >= g.rev)) this.apply({ op: 'queued', generation: g });
     return g;
   }
 
