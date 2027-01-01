@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Issue #1209: reading a message again starts from the state before it and
-// what the user changed, also when no state stands before the message.
+// what the user changed, also when no state stands before the message, and
+// however often it is read (#1246).
 
 import { expect, type Page } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
@@ -125,4 +126,37 @@ scenario('a character the model dropped is there when the message is read again'
   await Then('the request has the character with the health from before the message', () => expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": 100\\b`)));
   await And('without the mood the user emptied', () => expect(notes()).not.toContain('calm'));
   await And('the panel shows the new answer', () => expect(box(page, character.name)).toHaveValue('95'));
+});
+
+/** A chat where the character had 100 health, the next message was read as 90, and the user wrote 50. */
+async function updatedAndSetTo50(page: Page) {
+  const chat = (await env.api.post<any>('/api/chats', { character_id: character.id })).chat_id as number;
+  await env.api.post(`/api/chats/${chat}/messages`, { text: 'I wave.' });
+  await env.api.post(`/api/chats/${chat}/trackers/${stats.id}/turn`, { on: true, base_rev: 0 });
+  model.setReplies([answer(100)]);
+  await page.goto(`${env.server.url}/#/chat/${chat}`);
+  await page.getByRole('button', { name: 'Chat menu' }).click();
+  await page.getByRole('menuitem', { name: /^Trackers…/ }).click();
+  await button(page, 'Update now').click();
+  await expect(box(page, character.name)).toHaveValue('100');
+  await env.api.post(`/api/chats/${chat}/messages`, { text: 'You lose 10.' });
+  model.setReplies([answer(90)]);
+  await button(page, 'Update now').click();
+  await expect(box(page, character.name)).toHaveValue('90');
+  await box(page, character.name).fill('50');
+  await button(page, 'Save').click();
+  await expect(button(page, 'Save')).toHaveCount(0);
+}
+
+scenario('a number changed by hand is where every reading again starts', async ({ page }) => {
+  await Given('a health of 50 that the user wrote', () => updatedAndSetTo50(page));
+  await And('it was updated again once', async () => {
+    await updateAgain(page, 40);
+    await expect(box(page, character.name)).toHaveValue('40');
+  });
+
+  await When('the user updates it again', () => updateAgain(page, 30));
+
+  await Then('the request has the 50 the user wrote', () => expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": 50\\b`)));
+  await And('the panel shows the new answer', () => expect(box(page, character.name)).toHaveValue('30'));
 });
