@@ -60,6 +60,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {{ id: string, context: number, broken?: boolean }[]} models None
  *   is loaded at first. A broken one fails to load.
  * @property {number} [loadMs] How long a load takes.
+ * @property {number} [most] How many models it says it holds at once; 4 when left out.
  *
  * @typedef {object} FakeModel
  * @property {string} url
@@ -292,7 +293,7 @@ export async function startFakeModel(options = {}) {
       const id = new URL(req.url, 'http://x').searchParams.get('model');
       if (!id) {
         return json(res, {
-          role: 'router', max_instances: 4, models_autoload: true, model_alias: 'llama-server', model_path: 'none',
+          role: 'router', max_instances: router.most ?? 4, models_autoload: true, model_alias: 'llama-server', model_path: 'none',
           default_generation_settings: { params: null, n_ctx: 0 }, build_info: 'b9999-fake',
         });
       }

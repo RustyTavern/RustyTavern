@@ -25,3 +25,7 @@ export function joinsWith(list: Connection[], c: Connection, kind: BackendKind):
     (o) => o.server_id !== c.server_id && o.base_url === c.base_url && o.kind === kind && o.has_key === c.has_key && (o.caps.service ?? null) === (c.caps.service ?? null),
   );
 }
+
+export function switching(_profiles: Connection[]): { count: number; used: number } | null {
+  return null;
+}

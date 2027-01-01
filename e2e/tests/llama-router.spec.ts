@@ -26,6 +26,7 @@ test.beforeAll(async () => {
         { id: 'too-large', context: 32768, broken: true },
       ],
       loadMs: 2500,
+      most: 1,
     },
   });
   await env.api.post('/api/endpoints/approve', { url: llama.url });
@@ -85,4 +86,26 @@ scenario('a model that does not load ends the reply with an error that names it'
   await When('a message is sent', () => send(page, 'Are you still there?'));
 
   await Then('the error names the model and says what to do', () => expect(page.getByText(/Could not load "too-large".*memory/).first()).toBeVisible());
+});
+
+scenario('profiles that use more models than llama.cpp holds get a warning', async ({ page }) => {
+  const warning = page.getByText('llama.cpp keeps 1 model loaded at a time, and these profiles use 2. Replies can wait while it switches.');
+  await Given('a llama.cpp that holds one model, and one profile', async () => {
+    await page.goto(env.server.url);
+    await openSettings(page, 'Connections');
+    await expect(page.getByRole('combobox', { name: 'Model for Router' })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+  });
+
+  await When('a second profile picks another model', async () => {
+    const first = (await env.api.get('/api/connections')).find((c: { name: string }) => c.name === 'Router');
+    const second = await env.api.post(`/api/connections/${first.id}/duplicate`, { op_id: 'op-e2e-router-dup', name: 'Second', settings: false });
+    await env.api.post(`/api/connections/${second.id}/update`, { op_id: 'op-e2e-router-pick', base_rev: second.rev, model: 'big' });
+    await page.reload();
+    await openSettings(page, 'Connections');
+  });
+  await Then('the page says that replies can wait', () => expect(warning).toBeVisible());
+
+  await When('both use the same model', () => choose(page.getByRole('combobox', { name: 'Model for Router' }), 'big'));
+  await Then('the warning goes away', () => expect(warning).toHaveCount(0));
 });

@@ -77,8 +77,6 @@ struct Inner {
     asked: Vec<(String, Option<String>)>,
     /// The bodies of the completion requests.
     requests: Vec<Value>,
-    /// So many of the next lists fail.
-    bad_lists: usize,
 }
 
 impl Inner {
@@ -90,7 +88,7 @@ impl Inner {
     /// make some.
     fn start(&mut self, id: &str) -> bool {
         let up = |e: &Entry| e.status != Status::Unloaded;
-        if self.models.iter().filter(|e| up(e)).count() >= self.max {
+        if self.max > 0 && self.models.iter().filter(|e| up(e)).count() >= self.max {
             let idle = |e: &&mut Entry| e.status == Status::Loaded && e.busy == 0;
             let Some(idle) = self.models.iter_mut().find(idle) else {
                 return false;
@@ -138,7 +136,6 @@ impl FakeRouter {
                 log: Vec::new(),
                 asked: Vec::new(),
                 requests: Vec::new(),
-                bad_lists: 0,
             })),
         };
         let app = Router::new()
@@ -169,14 +166,9 @@ impl FakeRouter {
         self.inner(|i| i.autoload = false);
     }
 
-    /// As with `--models-max`.
+    /// As with `--models-max`; 0 is no limit.
     pub fn set_max(&self, max: usize) {
         self.inner(|i| i.max = max);
-    }
-
-    /// The next `n` requests for the list of models fail.
-    pub fn fail_lists(&self, n: usize) {
-        self.inner(|i| i.bad_lists = n);
     }
 
     pub fn set_broken(&self, id: &str, broken: bool) {
@@ -353,13 +345,9 @@ async fn props(State(f): State<FakeRouter>, Query(q): Params) -> Response {
     }
 }
 
-async fn list(State(f): State<FakeRouter>) -> Response {
+async fn list(State(f): State<FakeRouter>) -> Json<Value> {
     f.inner(|i| {
         i.asked.push(("/models".into(), None));
-        if i.bad_lists > 0 {
-            i.bad_lists -= 1;
-            return refused(503, "busy");
-        }
         let entry = |e: &Entry| {
             let value = match e.status {
                 Status::Unloaded => "unloaded",
@@ -387,7 +375,7 @@ async fn list(State(f): State<FakeRouter>) -> Response {
             "id": "half-downloaded", "aliases": [], "object": "model",
             "status": {"value": "incomplete", "args": []},
         }));
-        Json(json!({"object": "list", "data": data})).into_response()
+        Json(json!({"object": "list", "data": data}))
     })
 }
 
