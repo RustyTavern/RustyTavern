@@ -1581,3 +1581,165 @@ async fn copy_takes_an_arc_cut_short_with_its_source_deleted_for_good() {
     })
     .await;
 }
+
+/// The copy of message `One` in a copy of a chat.
+fn one_in(c: &Connection, copy: i64) -> i64 {
+    c.query_row(
+        "SELECT m.id FROM messages m JOIN message_parts p ON p.message_id = m.id
+         WHERE m.chat_id = ?1 AND p.content = 'One'",
+        [copy],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+/// [`arc_of_first_and_all`], with the arc combined into `top` and then in the
+/// trash together with `all`.
+fn top_over_the_trash(c: &Connection, u: i64, chat: i64) -> [i64; 3] {
+    let (ids, all, arc) = arc_of_first_and_all(c, u, chat);
+    let plain = with_told(c, u, chat, "plain", &[]);
+    let top = combined(c, u, chat, "top", &[arc, plain], covers(ids[0], ids[0]));
+    // An arc inside another one cannot be deleted alone.
+    for id in [top, arc, all] {
+        bin(c, u, id);
+    }
+    trash::restore(c, u, Kind::Memory, top).unwrap();
+    ids
+}
+
+/// Every tier says where a combined memory belongs, also in the trash (#1260).
+#[tokio::test]
+async fn copy_leaves_an_arc_behind_with_a_source_two_tiers_down_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let ids = top_over_the_trash(c, u, chat);
+        let (messages, memories) = held(c, u, chat, ids[0]);
+        assert_eq!(messages, pairs(&[("One", false)]));
+        assert_eq!(memories, pairs(&[("first", true), ("plain", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// A copy has no way to a source in the trash, so it notes what that told of.
+#[tokio::test]
+async fn copy_of_a_copy_leaves_an_arc_behind_with_a_source_that_was_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let (_, all, _) = arc_of_first_and_all(c, u, chat);
+        bin(c, u, all);
+        let copy = conv::duplicate(c, u, chat, None)?.chat_id;
+        // One more in between changes nothing.
+        let again = conv::duplicate(c, u, copy, None)?.chat_id;
+        for copy in [copy, again] {
+            let (messages, memories) = held(c, u, copy, one_in(c, copy));
+            assert_eq!(messages, pairs(&[("One", false)]));
+            assert_eq!(memories, pairs(&[("first", true)]));
+        }
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copy_of_a_copy_leaves_an_arc_behind_with_two_tiers_that_were_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        top_over_the_trash(c, u, chat);
+        let copy = conv::duplicate(c, u, chat, None)?.chat_id;
+        let (messages, memories) = held(c, u, copy, one_in(c, copy));
+        assert_eq!(messages, pairs(&[("One", false)]));
+        assert_eq!(memories, pairs(&[("first", true), ("plain", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// The copy still leads to the source there, but that one only tells of the
+/// messages of the first chat.
+#[tokio::test]
+async fn copy_of_a_copy_leaves_an_arc_behind_with_a_source_in_a_book_both_share() {
+    for purged in [false, true] {
+        with(move |c, u, _, sera, chat| {
+            let (_, all, arc) = arc_of_first_and_all(c, u, chat);
+            let set = |id, p: MemoryPatch| {
+                let rev = entries::memory(c, u, id)?.rev;
+                entries::update(c, u, id, rev, &p)
+            };
+            let enabled = |on| MemoryPatch {
+                enabled: Some(on),
+                ..MemoryPatch::default()
+            };
+            set(arc, enabled(false))?;
+            set(all, enabled(true))?;
+            let shared = books::create(c, u, "Shared", Scope::Character(sera), 0)?;
+            let moved = MemoryPatch {
+                book_id: Some(shared.id),
+                ..MemoryPatch::default()
+            };
+            set(all, moved)?;
+            let copy = conv::duplicate(c, u, chat, None)?.chat_id;
+            if purged {
+                purge(c, u, all);
+            }
+            let (messages, memories) = held(c, u, copy, one_in(c, copy));
+            assert_eq!(messages, pairs(&[("One", false)]), "purged: {purged}");
+            assert!(!memories.iter().any(|(text, _)| text == "arc"));
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// What a source in the trash read right after the messages it covered does
+/// not hold the arc back, in a copy of a copy either.
+#[tokio::test]
+async fn copy_of_a_copy_takes_an_arc_cut_short_with_its_source_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        let mut cut = text("cut", covers(ids[0], ids[0]));
+        cut.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[0],
+                last: ids[2],
+            },
+            source: false,
+            apart: false,
+        }];
+        let cut = entries::create(c, u, book, &cut)?.id;
+        combined(c, u, chat, "arc", &[first, cut], covers(ids[0], ids[0]));
+        bin(c, u, cut);
+        let copy = conv::duplicate(c, u, chat, None)?.chat_id;
+        let (_, memories) = held(c, u, copy, one_in(c, copy));
+        assert_eq!(memories, pairs(&[("first", false), ("arc", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// The messages were deleted right after the end of the last copy.
+#[tokio::test]
+async fn copy_of_a_copy_takes_an_arc_of_messages_deleted_near_its_end() {
+    with(|c, u, _, _, chat| {
+        let (_, arc) = arc_of_first_and_late(c, u, chat);
+        for f in entries::memory(c, u, arc)?.made_from {
+            if entries::memory(c, u, f.id)?.content == "late" {
+                bin(c, u, f.id);
+            }
+        }
+        let copy = conv::duplicate(c, u, chat, None)?.chat_id;
+        let end: i64 = c.query_row(
+            "SELECT max(id) FROM messages WHERE chat_id = ?1 AND deleted_at IS NULL",
+            [copy],
+            |r| r.get(0),
+        )?;
+        let (messages, memories) = held(c, u, copy, end);
+        assert_eq!(
+            messages[37..],
+            pairs(&[("Line 37", false), ("Line 38", true), ("Line 39", true)])
+        );
+        assert_eq!(memories, pairs(&[("first", false), ("arc", true)]));
+        Ok(())
+    })
+    .await;
+}
