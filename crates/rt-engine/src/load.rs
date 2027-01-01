@@ -270,7 +270,15 @@ impl Kobold<'_> {
                 "KoboldCpp does not list the model it was started with (initial_model), and only that one shows whether a config loaded. Update KoboldCpp, or pick a .gguf file or \"Whatever is loaded\" under Settings, Connections.",
             ));
         }
-        self.reload(INITIAL, now, wanted, None).await
+        let now = self.reload(INITIAL, now, wanted, None).await?;
+        let (url, started) = (self.connection.base_url.clone(), self.started().await);
+        let replaced = store.write(Durability::Full, move |tx| {
+            model_loads::replaced(tx, &url, started)
+        });
+        if replaced.await? {
+            return Err(self.replaced(wanted, &now));
+        }
+        Ok(now)
     }
 
     fn check_offered(&self, file: &str, now: &Caps) -> Result<()> {
@@ -351,12 +359,7 @@ impl Kobold<'_> {
             match settled {
                 Settled::Loaded => return Ok(Some(now)),
                 Settled::Failed => break,
-                Settled::Replaced => {
-                    let model = now.model.as_deref().unwrap_or("no model");
-                    return Err(self.error(file, &format!(
-                        "KoboldCpp was started again during the load and has \"{model}\" now, so nothing was written. Try again to load the file, or pick \"Whatever is loaded\" under Settings, Connections."
-                    )));
-                }
+                Settled::Replaced => return Err(self.replaced(file, &now)),
                 // The config or KoboldCpp changed since it was loaded last.
                 Settled::NeedsStart => {}
             }
@@ -375,6 +378,14 @@ impl Kobold<'_> {
         Err(self.error(file, &format!(
             "KoboldCpp came back with \"{model}\", so nothing was written. Its own window says why a model does not load; often there is not enough memory.{other}"
         )))
+    }
+
+    /// Somebody started KoboldCpp while `file` was wanted, and it has `now`.
+    fn replaced(&self, file: &str, now: &Caps) -> JobError {
+        let model = now.model.as_deref().unwrap_or("no model");
+        self.error(file, &format!(
+            "KoboldCpp was started again during the load and has \"{model}\" now, so nothing was written. Try again to load the file, or pick \"Whatever is loaded\" under Settings, Connections."
+        ))
     }
 
     fn error(&self, file: &str, why: &str) -> JobError {
