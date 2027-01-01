@@ -345,7 +345,8 @@ fn measure(conn: &Connection, p: &mut Plan) -> Result<()> {
          WHERE e.deleted_at IS NULL AND e.book_id IN (SELECT value FROM json_each(?1))",
         &p.memory_books,
     )? + sum(
-        "SELECT coalesce(sum(octet_length(value) + coalesce(octet_length(edited), 0)), 0)
+        "SELECT coalesce(sum(octet_length(value) + coalesce(octet_length(edited), 0)
+                + coalesce(octet_length(dropped), 0)), 0)
          FROM tracker_states WHERE chat_id IN (SELECT value FROM json_each(?1))",
         &p.chats,
     )?;

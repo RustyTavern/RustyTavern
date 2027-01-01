@@ -87,3 +87,42 @@ scenario('a first message read again a second time starts from the same place', 
   await Then('the request has Ash with 7 health', () => expect(notes()).toMatch(/"Ash": \{\s*"Health": 7\b/));
   await And('the character without the health the model counted before', () => expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": null`)));
 });
+
+/**
+ * A chat where the character had 100 health and was calm, and the user emptied
+ * the mood after the next message was read.
+ */
+async function updatedAndMoodEmptied(page: Page) {
+  const named = (values: unknown) => JSON.stringify({ Stats: { Characters: { [character.name]: values } } });
+  const chat = (await env.api.post<any>('/api/chats', { character_id: character.id })).chat_id as number;
+  await env.api.post(`/api/chats/${chat}/messages`, { text: 'I wave.' });
+  await env.api.post(`/api/chats/${chat}/trackers/${stats.id}/turn`, { on: true, base_rev: 0 });
+  model.setReplies([named({ Health: 100, Mood: 'calm' })]);
+  await page.goto(`${env.server.url}/#/chat/${chat}`);
+  await page.getByRole('button', { name: 'Chat menu' }).click();
+  await page.getByRole('menuitem', { name: /^Trackers…/ }).click();
+  await button(page, 'Update now').click();
+  await expect(box(page, character.name)).toHaveValue('100');
+  await env.api.post(`/api/chats/${chat}/messages`, { text: 'You leave.' });
+  model.setReplies(['{}']);
+  await button(page, 'Update now').click();
+  await expect(button(page, 'Update again')).toBeVisible();
+  await panel(page).getByRole('textbox', { name: `${character.name}, Mood`, exact: true }).fill('');
+  await button(page, 'Save').click();
+  await expect(button(page, 'Save')).toHaveCount(0);
+}
+
+scenario('a character the model dropped is there when the message is read again', async ({ page }) => {
+  await Given('a character whose mood the user emptied', () => updatedAndMoodEmptied(page));
+  await And('an update that dropped the character', async () => {
+    model.setReplies([JSON.stringify({ Stats: { Characters: { [character.name]: null } } })]);
+    await button(page, 'Update again').click();
+    await expect(box(page, character.name)).toHaveCount(0);
+  });
+
+  await When('the user updates it again', () => updateAgain(page, 95));
+
+  await Then('the request has the character with the health from before the message', () => expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": 100\\b`)));
+  await And('without the mood the user emptied', () => expect(notes()).not.toContain('calm'));
+  await And('the panel shows the new answer', () => expect(box(page, character.name)).toHaveValue('95'));
+});

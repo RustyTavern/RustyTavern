@@ -4,7 +4,7 @@
 //! message, so the state that counts for a branch is the one of the last
 //! message on it that has any, for the reply it shows.
 
-use rt_core::tracker::{self as rules, Values};
+use rt_core::tracker::{self as rules, Dropped, Values};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -44,6 +44,8 @@ pub(super) struct Row {
     /// What the model wrote.
     pub value: Values,
     pub edited: Option<Values>,
+    /// Characters that the model dropped after a person changed them.
+    pub dropped: Option<Dropped>,
     pub text_hash: String,
     pub rev: i64,
     pub updated_at: i64,
@@ -96,7 +98,9 @@ impl Row {
             // As in `stands`: no message is counted in it yet.
             rules::merge(&self.value, mine, &before)
         } else {
-            rules::put_on(&before, &self.value, mine)
+            let all = self.dropped.as_ref().map(|d| d.put_on(&before));
+            all.unwrap_or_else(|| Ok(before.clone()))
+                .and_then(|before| rules::put_on(&before, &self.value, mine))
         };
         let values = values.unwrap_or_else(|_| mine.clone());
         Ok(Start { before, values })
@@ -157,7 +161,7 @@ fn rev_of<'a>(rows: impl Iterator<Item = &'a Row>) -> i64 {
 
 const COLUMNS: &str =
     "s.id, s.message_id, s.swipe_index, s.value, s.edited, s.text_hash, s.rev, s.updated_at,
-     s.chat_id, s.tracker_id";
+     s.chat_id, s.tracker_id, s.dropped";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -171,6 +175,9 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         updated_at: r.get(7)?,
         chat_id: r.get(8)?,
         tracker_id: r.get(9)?,
+        dropped: r
+            .get::<_, Option<String>>(10)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
     })
 }
 
@@ -342,22 +349,30 @@ pub fn edit(
         None => Values::new(),
     };
     let edited = rules::edit(&tracker.fields, &base, changes).map_err(StoreError::Invalid)?;
-    let edited = json!(edited).to_string();
     let Some(last) = generations::written_head(conn, chat_id, Some(head))? else {
         return Err(no_messages());
     };
     let id = match now {
         Some(r) if r.message_id >= last => {
             // What it follows may have changed since the last edit.
+            let before = r.start(conn)?.before;
             let value = if r.by_hand() {
-                r.start(conn)?.before
+                before
             } else {
-                r.value
+                rules::listed_by_hand(&tracker.fields, r.value, &before, &base, &edited)
             };
+            let dropped = r.dropped.and_then(|d| d.without(&edited));
             conn.execute(
-                "UPDATE tracker_states SET value = ?2, edited = ?3, rev = rev + 1, updated_at = ?4
+                "UPDATE tracker_states SET value = ?2, edited = ?3, rev = rev + 1, updated_at = ?4,
+                    dropped = ?5
                  WHERE id = ?1",
-                params![r.id, json!(value).to_string(), edited, now_secs()],
+                params![
+                    r.id,
+                    json!(value).to_string(),
+                    json!(edited).to_string(),
+                    now_secs(),
+                    dropped.map(|d| json!(d).to_string())
+                ],
             )?;
             r.id
         }
@@ -373,7 +388,7 @@ pub fn edit(
                     swipe,
                     tracker_id,
                     json!(base).to_string(),
-                    edited,
+                    json!(edited).to_string(),
                     now_secs()
                 ],
                 |r| r.get(0),
@@ -399,6 +414,7 @@ pub(super) struct New<'a> {
     pub tracker_id: i64,
     pub value: &'a Values,
     pub edited: Option<&'a Values>,
+    pub dropped: Option<&'a Dropped>,
     pub text_hash: &'a str,
 }
 
@@ -406,11 +422,11 @@ pub(super) struct New<'a> {
 pub(super) fn save(conn: &Connection, user_id: i64, n: &New<'_>) -> Result<()> {
     conn.prepare_cached(
         "INSERT INTO tracker_states (chat_id, message_id, swipe_index, tracker_id, value, edited,
-            text_hash, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+            text_hash, created_at, updated_at, dropped)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)
          ON CONFLICT (message_id, swipe_index, tracker_id) DO UPDATE SET
             value = excluded.value, edited = excluded.edited, text_hash = excluded.text_hash,
-            updated_at = excluded.updated_at, rev = rev + 1",
+            dropped = excluded.dropped, updated_at = excluded.updated_at, rev = rev + 1",
     )?
     .execute(params![
         n.chat_id,
@@ -420,7 +436,8 @@ pub(super) fn save(conn: &Connection, user_id: i64, n: &New<'_>) -> Result<()> {
         json!(n.value).to_string(),
         n.edited.map(|e| json!(e).to_string()),
         n.text_hash,
-        now_secs()
+        now_secs(),
+        n.dropped.map(|d| json!(d).to_string())
     ])?;
     emit_chat(conn, user_id, n.chat_id, n.tracker_id)
 }
@@ -429,13 +446,13 @@ pub(super) fn save(conn: &Connection, user_id: i64, n: &New<'_>) -> Result<()> {
 /// `removed_swipes.trackers` keeps, and how they come back at place ?2 from
 /// removed swipe ?1. A tracker deleted for good meanwhile is left out.
 pub(crate) const REMOVED: &str = "(SELECT json_group_array(json_object('tracker', tracker_id,
-        'value', value, 'edited', edited, 'hash', text_hash, 'rev', rev,
+        'value', value, 'edited', edited, 'dropped', dropped, 'hash', text_hash, 'rev', rev,
         'created', created_at, 'updated', updated_at))
      FROM tracker_states WHERE message_id = ?1 AND swipe_index = ?2)";
 pub(crate) const PUT_BACK: &str = "INSERT INTO tracker_states (chat_id, message_id, swipe_index,
-        tracker_id, value, edited, text_hash, rev, created_at, updated_at)
+        tracker_id, value, edited, dropped, text_hash, rev, created_at, updated_at)
      SELECT m.chat_id, m.id, ?2, t.id, s.value ->> 'value', s.value ->> 'edited',
-            s.value ->> 'hash', s.value ->> 'rev', s.value ->> 'created', s.value ->> 'updated'
+            s.value ->> 'dropped', s.value ->> 'hash', s.value ->> 'rev', s.value ->> 'created', s.value ->> 'updated'
      FROM removed_swipes r JOIN messages m ON m.id = r.message_id,
           json_each(r.trackers) s
      JOIN trackers t ON t.id = s.value ->> 'tracker'

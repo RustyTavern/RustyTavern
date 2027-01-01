@@ -514,13 +514,153 @@ pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, St
 /// A character that `before` does not have came with the message, so the
 /// name stays, but no value that the person left alone.
 pub fn put_on(before: &Values, was: &Values, mine: &Values) -> Result<Values, String> {
-    sized(join(was, mine, before, Some(New::Mine)))
+    // A set that is empty by now still says who was taken out of it.
+    let mut mine = mine.clone();
+    for (key, _) in was.iter().filter(|(_, v)| v.is_object()) {
+        let empty = || Values::new().into();
+        mine.entry(key.clone()).or_insert_with(empty);
+    }
+    let mut out = join(was, &mine, before, Some(New::Mine));
+    out.retain(|_, v| v.as_object().is_none_or(|set| !set.is_empty()));
+    sized(out)
 }
 
 /// The other way around, once the model answered: `all` without what the
 /// person had put on top of `before` to get `start`.
 pub fn take_off(before: &Values, start: &Values, all: &Values) -> Result<Values, String> {
     sized(join(start, before, all, Some(New::Theirs)))
+}
+
+/// Characters that a model dropped although a person had changed them, with
+/// what the person changed. The answer counts, so the state does not have
+/// them, but a model that reads the message again starts with them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Dropped {
+    /// As they are in the state before the message.
+    pub was: Values,
+    /// The same with the person's changes.
+    pub mine: Values,
+}
+
+impl Dropped {
+    /// The characters of `start` that are not in `all`, what the update made
+    /// of it, and that differ from `before`. `value`, the model's own part,
+    /// loses every character the model dropped: one that it has and the
+    /// state does not counts as taken out by a person.
+    pub fn take(
+        fields: &[Field],
+        before: &Values,
+        start: &Values,
+        all: &Values,
+        value: &mut Values,
+    ) -> Option<Self> {
+        let none = Values::new();
+        let (mut was, mut mine) = (Values::new(), Values::new());
+        for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
+            let key = f.key();
+            let (before, all) = (set(before, &key), set(all, &key));
+            let (mut old, mut new) = (Values::new(), Values::new());
+            let gone = |who: &String| !all.is_some_and(|set| has(set, who));
+            let start = set(start, &key).unwrap_or(&none);
+            for (who, v) in start.iter().filter(|(who, _)| gone(who)) {
+                let b = before.and_then(|set| entry(set, who));
+                // A name alone can come from a model as well, and then an
+                // answer without it is the end of it.
+                let changed = match b {
+                    Some(b) => b != v,
+                    None => v.as_object().is_some_and(|v| !v.is_empty()),
+                };
+                if !changed {
+                    continue;
+                }
+                if let Some(b) = b {
+                    old.insert(who.clone(), b.clone());
+                }
+                new.insert(who.clone(), v.clone());
+            }
+            if let Some(Value::Object(set)) = value.get_mut(&key) {
+                set.retain(|who, _| !(has(start, who) && gone(who)));
+                if set.is_empty() {
+                    value.shift_remove(&key);
+                }
+            }
+            if new.is_empty() {
+                continue;
+            }
+            if !old.is_empty() {
+                was.insert(key.clone(), old.into());
+            }
+            mine.insert(key, new.into());
+        }
+        (!mine.is_empty()).then_some(Self { was, mine })
+    }
+
+    /// The state before the message with the person's changes to them.
+    pub fn put_on(&self, before: &Values) -> Result<Values, String> {
+        put_on(before, &self.was, &self.mine)
+    }
+
+    /// Without the characters that `now` lists: a person added them again,
+    /// and then only what they wrote counts.
+    pub fn without(mut self, now: &Values) -> Option<Self> {
+        for values in [&mut self.was, &mut self.mine] {
+            for (key, v) in values.iter_mut() {
+                if let (Value::Object(own), Some(now)) = (v, set(now, key)) {
+                    own.retain(|who, _| !has(now, who));
+                }
+            }
+            values.retain(|_, v| v.as_object().is_some_and(|set| !set.is_empty()));
+        }
+        (!self.mine.is_empty()).then_some(self)
+    }
+}
+
+/// What a model wrote, after a person changed the state from `was` to `now`.
+/// It says what of a character is the person's, also of one it did not have:
+///
+/// - One they took out is there as a name alone, so it counts as taken out.
+/// - One they added is there as in `before`, the state before the message, so
+///   a value they left blank counts as emptied.
+///
+/// It stays as it is when it would get too long to be stored.
+pub fn listed_by_hand(
+    fields: &[Field],
+    value: Values,
+    before: &Values,
+    was: &Values,
+    now: &Values,
+) -> Values {
+    let none = Values::new();
+    let mut out = value.clone();
+    for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
+        let key = f.key();
+        let of = |values| set(values, &key).unwrap_or(&none);
+        let (before, was, now) = (of(before), of(was), of(now));
+        let mut own = of(&value).clone();
+        for who in was.keys().filter(|who| !has(now, who)) {
+            if !has(&own, who) {
+                own.insert(who.clone(), Values::new().into());
+            }
+        }
+        for who in now.keys().filter(|who| !has(was, who)) {
+            let b = entry(before, who).cloned();
+            // Somebody new: all of them is the person's already.
+            if b.is_none() && !has(&own, who) {
+                continue;
+            }
+            own.retain(|k, _| !same(k, who));
+            own.insert(who.clone(), b.unwrap_or_else(|| Values::new().into()));
+        }
+        if !own.is_empty() {
+            out.insert(key, own.into());
+        }
+    }
+    sized(out).unwrap_or(value)
+}
+
+/// The characters in the field with this key.
+fn set<'a>(values: &'a Values, key: &str) -> Option<&'a Values> {
+    values.get(key).and_then(Value::as_object)
 }
 
 /// The side of a [`join`] that can have characters, or a whole set of them,

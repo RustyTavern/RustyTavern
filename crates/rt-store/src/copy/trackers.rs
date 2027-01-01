@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rt_core::tracker::{self as rules, Field, Values};
+use rt_core::tracker::{self as rules, Dropped, Field, Values};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -43,6 +43,9 @@ pub struct TrackerState {
     pub swipe: i64,
     pub value: Values,
     pub edited: Option<Values>,
+    /// An older server does not send it.
+    #[serde(default)]
+    pub dropped: Option<Dropped>,
     pub text_hash: String,
     pub created_at: i64,
     pub updated_at: i64,
@@ -113,7 +116,7 @@ pub(super) fn gather_chat(conn: &Connection, c: &mut Chat, ids: &BTreeSet<i64>) 
     let have: HashSet<i64> = c.messages.iter().map(|m| m.id).collect();
     let mut st = conn.prepare_cached(
         "SELECT tracker_id, message_id, swipe_index, value, edited, text_hash, created_at,
-                updated_at
+                updated_at, dropped
          FROM tracker_states WHERE chat_id = ?1 ORDER BY id",
     )?;
     c.tracker_states = st
@@ -127,6 +130,9 @@ pub(super) fn gather_chat(conn: &Connection, c: &mut Chat, ids: &BTreeSet<i64>) 
                 text_hash: r.get(5)?,
                 created_at: r.get(6)?,
                 updated_at: r.get(7)?,
+                dropped: r
+                    .get::<_, Option<String>>(8)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -230,16 +236,25 @@ impl Apply<'_> {
                 }
             };
             let (value, edited) = (values(&s.value), s.edited.as_ref().map(values));
+            let dropped = s.dropped.as_ref().map(|d| Dropped {
+                was: values(&d.was),
+                mine: values(&d.mine),
+            });
             let value = json!(value).to_string();
             let edited = edited.map(|e| json!(e).to_string());
-            if value.len().max(edited.as_ref().map_or(0, String::len)) > rules::MAX_STATE {
+            let sets = dropped.iter().flat_map(|d| [&d.was, &d.mine]);
+            let sizes = sets
+                .map(|v| json!(v).to_string().len())
+                .chain(edited.as_ref().map(String::len));
+            if sizes.fold(value.len(), usize::max) > rules::MAX_STATE {
                 return Err(damaged());
             }
             self.conn
                 .prepare_cached(
                     "INSERT OR IGNORE INTO tracker_states (chat_id, message_id, swipe_index,
-                        tracker_id, value, edited, text_hash, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                        tracker_id, value, edited, text_hash, created_at, updated_at,
+                        dropped)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 )?
                 .execute(params![
                     chat,
@@ -250,7 +265,8 @@ impl Apply<'_> {
                     edited,
                     s.text_hash,
                     s.created_at,
-                    s.updated_at
+                    s.updated_at,
+                    dropped.map(|d| json!(d).to_string())
                 ])?;
         }
         Ok(())

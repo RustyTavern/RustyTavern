@@ -35,8 +35,9 @@ pub(crate) fn copy_chat(
         .collect::<rusqlite::Result<_>>()?;
     let mut st = conn.prepare(
         "INSERT INTO tracker_states (chat_id, message_id, swipe_index, tracker_id, value, edited,
-            text_hash, created_at, updated_at)
-         SELECT ?2, ?3, swipe_index, tracker_id, value, edited, text_hash, created_at, updated_at
+            dropped, text_hash, created_at, updated_at)
+         SELECT ?2, ?3, swipe_index, tracker_id, value, edited, dropped, text_hash, created_at,
+            updated_at
          FROM tracker_states WHERE id = ?1",
     )?;
     for (id, message) in states {

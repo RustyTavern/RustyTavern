@@ -2072,6 +2072,94 @@ async fn trackers_go_along_with_the_states_of_the_messages() {
     }
 }
 
+#[tokio::test]
+async fn a_character_dropped_from_a_tracker_is_known_in_the_copy_too() {
+    use rt_core::tracker::{Values, templates};
+    use rt_store::trackers::{self, Seen, TrackerJob};
+    /// What the model gets when it reads the newest message again.
+    fn again(c: &Connection, u: i64, chat: i64) -> rt_store::Result<trackers::Plan> {
+        Ok(trackers::plan(c, u, chat, None, true, None)?.unwrap())
+    }
+    let a = world().await;
+    let b = Server::new().await;
+    let chat = a.chat;
+    let from = a
+        .server
+        .w(move |c, u| {
+            let stats = templates().into_iter().find(|t| t.key == "stats").unwrap();
+            let t = trackers::create(c, u, "stats", stats.fields)?.id;
+            trackers::turn(c, u, chat, t, true, 0)?;
+            let connection = connections::create(
+                c,
+                u,
+                &connections::NewConnection {
+                    name: "k",
+                    kind: "koboldcpp",
+                    base_url: "http://127.0.0.1:9/",
+                    caps: &json!({}),
+                },
+            )?
+            .id;
+            let edit = |values: Value| {
+                let s = trackers::of_chat(c, u, chat).unwrap().remove(0).state;
+                let seen = s.map(|s| Seen {
+                    id: s.id,
+                    rev: s.rev,
+                });
+                let values: &Values = values.as_object().unwrap();
+                trackers::edit(c, u, chat, t, seen, values).unwrap();
+            };
+            edit(json!({"5": {"Ash": {"1": 7}}}));
+            let plan = again(c, u, chat)?;
+            let job = TrackerJob {
+                message_id: plan.message_id,
+                swipe_index: Some(plan.swipe_index),
+                read: plan.read,
+                trackers: plan.trackers,
+                cast: plan.cast,
+                then: plan.then,
+                again: false,
+                left: 0,
+                auto: false,
+                cut: false,
+                failed: None,
+            };
+            let g = gens::enqueue(
+                c,
+                u,
+                &Enqueue {
+                    chat_id: Some(chat),
+                    kind: GenKind::Text,
+                    target: None,
+                    connection_id: connection,
+                    request: json!({}),
+                    priority: gens::BACKGROUND_PRIORITY,
+                    revise: None,
+                    owner: gens::OWNER_TRACKER.into(),
+                    label: job.names(),
+                    detail: job.to_detail(),
+                },
+            )?;
+            gens::start(c, g.id, None, None)?;
+            let answer = r#"{"stats": {"Characters": {"Ash": null}}}"#;
+            gens::finish(c, g.id, gens::End::Done, answer, None)?;
+            let now = trackers::of_chat(c, u, chat)?.remove(0).state.unwrap();
+            assert_eq!(json!(now.values), json!({}));
+            Ok(again(c, u, chat)?.trackers.remove(0).values)
+        })
+        .await;
+    assert_eq!(json!(from), json!({"5": {"Ash": {"1": 7}}}));
+
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.chats[0].meta.uid.clone();
+    b.receive(sent).await.unwrap();
+    let there = b.by_uid(uid).await;
+    let copied = b
+        .w(move |c, u| Ok(again(c, u, there)?.trackers.remove(0).values))
+        .await;
+    assert_eq!(copied, from);
+}
+
 /// Combines memories of the chat's first book into one that says `text`.
 fn combine(c: &Connection, user: i64, chat: i64, ids: &[i64], text: &str) -> i64 {
     let book = memory_books::in_scope(c, user, SettingScope::Chat(chat)).unwrap()[0].id;
