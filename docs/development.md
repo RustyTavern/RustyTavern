@@ -173,11 +173,22 @@ scenario('a message sent again after a crash is stored once', async () => {
 
 `e2e/tests/retried-message.spec.ts` is the whole file. `scenario` is Playwright's `test`, so `page`, tags, `.skip` and the rest work as usual, and a step returns what its body returns. A scenario has one Given, one When and one Then, in that order, each followed by any number of And. One with a step missing or out of order fails and says so. A second When is a second behavior: write a second scenario.
 
-Run it before the code exists. It has to fail because the behavior is missing: in `Then`, or in `When` if the new button or route is not there yet. The report says which step it was. A failure in `Given` is a mistake in the setup. `PLAYWRIGHT_LIST_PRINT_STEPS=1` prints every step.
+Run it before the code exists. It has to fail because the behavior is missing: in `Then`, or in `When` if the new button or route is not there yet. The report says which step it was. A failure in `Given` is a mistake in the setup. Every scenario in the file has to be seen failing, so do not use `mode: 'serial'` in a new file: it skips everything after the first failure. Without it, Playwright goes on in a new worker, which runs `beforeAll` again on a fresh server. A scenario that counts on what an earlier one left behind then fails in its setup, so let each `Given` make what it needs. To check one alone: `npx playwright test tests/<file>.spec.ts -g "<title>" --trace off`. `PLAYWRIGHT_LIST_PRINT_STEPS=1` prints every step.
+
+**The hard cases.** Most bugs that reviews find are in a case nobody wrote down. Before the red commit, go through these for each criterion:
+
+- Two at once: a second reply, tab, device or background job while the first one runs.
+- A change halfway: a setting, connection or message is edited or removed while a job uses it.
+- A restart or a kill in the middle.
+- The same request again, with the same `op_id`.
+- A stale value: an old revision, or facts that were read before something changed elsewhere.
+- A check or request that fails, is refused or takes too long.
+
+Each one gets a scenario, or a word in the pull request on why it does not apply.
 
 There is no Gherkin and no `.feature` file: the words would live in one file and the code that runs them in another, with a build step between, for the same report.
 
-**Where a test goes.** The page and the HTTP API reach most criteria, crashes included (`server.stop('SIGKILL')`), so a scenario goes in `e2e/`. Write a cargo test when neither can show the rule, or when it has many cases, such as a parser, a prompt's layout or a race in the writer; web logic without a page is a unit test in `web/`. Name those after the behavior (`a_retried_send_is_stored_once`) and write them first too.
+**Where a test goes.** Each criterion a user can see has at least one scenario in `e2e/`; it can go through the page or the HTTP API, crashes included (`server.stop('SIGKILL')`). Write a cargo test for a race, a conflict, a rule with many cases, such as a parser or a prompt's layout, and a rule a user cannot see. Cargo tests in `crates/rt-server/src/tests/` can call the routes too. Web logic without a page is a unit test in `web/`. Name those after the behavior (`a_retried_send_is_stored_once`) and write them first too.
 
 ## End-to-end tests
 
