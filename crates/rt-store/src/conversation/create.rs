@@ -16,7 +16,7 @@ use crate::chats::{AuthorKind, Part};
 use crate::error::{Result, StoreError};
 use crate::generations;
 use crate::library;
-use crate::memory::{Range, ToldInCopies};
+use crate::memory::Range;
 use crate::migrate::now_secs;
 use crate::sync;
 
@@ -141,10 +141,10 @@ pub fn duplicate(
         }
         None => tree.parent.keys().copied().collect(),
     };
-    let mut aside = HashSet::new();
-    if upto.is_some() {
+    let (mut aside, mut behind) = (HashSet::new(), HashSet::new());
+    if let Some(end) = upto {
         let path: HashSet<i64> = ids.iter().copied().collect();
-        aside = told_aside(conn, chat_id, &tree, &path)?;
+        (aside, behind) = told_aside(conn, chat_id, &tree, &path, end)?;
         ids.extend(&aside);
     }
     // A message is stored after the one it follows, so that one is copied
@@ -197,7 +197,7 @@ pub fn duplicate(
     let last = upto.and_then(|m| map.get(&m).copied());
     copy_member_spans(conn, chat_id, new_chat, &map, last)?;
     crate::memory::copy_summary(conn, user_id, chat_id, new_chat, &map, &all)?;
-    crate::memory::copy_books(conn, user_id, chat_id, new_chat, &map, &all)?;
+    crate::memory::copy_books(conn, user_id, chat_id, new_chat, &map, &all, &behind)?;
     // A reply being written again stops here with the text it has so far.
     if let Some(&m) = generations::being_rewritten(conn, chat_id)?.and_then(|m| map.get(&m)) {
         generations::mark_rewritten(conn, user_id, new_chat, m)?;
@@ -225,33 +225,47 @@ pub fn duplicate(
 /// Messages off `path` that a text which goes along tells of, and those
 /// between them and it: deleted from the end of the chat before a newer one
 /// was written (#1063). A copy has them as deleted, also one that is back on a
-/// branch of its own, which the copy does not get. Of what only a topic tells
-/// of it gets a few, see [`stand_ins`].
+/// branch of its own, which the copy does not get. Of what only a text that is
+/// used on every branch tells of it gets a few, see [`stand_ins`]. Also the
+/// memories that stay behind, as they tell of what comes after `end`.
 fn told_aside(
     conn: &Connection,
     chat_id: i64,
     tree: &Tree,
     path: &HashSet<i64>,
-) -> Result<HashSet<i64>> {
+    end: i64,
+) -> Result<(HashSet<i64>, HashSet<i64>)> {
+    // Messages deleted right after the end are not later than it: with nothing
+    // in between, the chat went on without them.
+    let later = |r: Range| {
+        let mut live = false;
+        for id in tree.up(r.last) {
+            if path.contains(&id) {
+                return live && id == end;
+            }
+            live |= tree.is_live(id);
+        }
+        false
+    };
+    let told = crate::memory::told_in_copies(conn, chat_id, path, later)?;
     let mut aside = HashSet::new();
-    let ToldInCopies { ranges, topics } = crate::memory::told_in_copies(conn, chat_id, path)?;
-    for t in ranges {
+    for t in told.ranges {
         aside.extend(tree.up(t.last).take_while(|id| !path.contains(id)));
     }
     let mut there = HashMap::new();
-    for ranges in topics {
+    for ranges in told.everywhere {
         aside.extend(stand_ins(conn, tree, path, &ranges, &mut there)?);
     }
-    Ok(aside)
+    Ok((aside, told.behind))
 }
 
 /// Who was there for a message, and who heard it; `None` for everybody.
 type Knowing = (Option<Vec<i64>>, Option<Vec<i64>>);
 
-/// The messages off `path` that say who missed something a topic tells of
-/// (#1060). It can tell of all that comes after `path`, which a copy must not
-/// get, so these stand for the others that the same members were there for
-/// and heard.
+/// The messages off `path` that say who missed something that a topic, or a
+/// memory with no messages left, tells of (#1060, #1165). It can tell of all
+/// that comes after `path`, which a copy must not get, so these stand for the
+/// others that the same members were there for and heard.
 /// Of each run of messages down to one it tells of: the first that each set
 /// of members was there for, and the last such that it tells of. Whether a
 /// member missed something, and whether that was before they were first there,
