@@ -84,6 +84,20 @@ impl<F> Gen<F> {
 }
 
 impl Gen {
+    /// Waits until KoboldCpp was asked for its first load and hangs in it. A
+    /// job says that it loads a moment before it asks, and a `come_back` in
+    /// between would be lost (#1216).
+    async fn hangs_in_load(&self, id: i64) {
+        self.loading(id).await;
+        for _ in 0..1000 {
+            if !self.fake.loads().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("KoboldCpp was never asked to load for job {id}");
+    }
+
     /// The connection the chat uses, named after the model it found.
     async fn first(&self) -> Value {
         let all = self.connections().await;
@@ -251,7 +265,7 @@ async fn stop_works_while_a_model_loads() {
     g.pick("op-pick-0005", BIG).await;
     g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
     let id = g.new_reply("op-gen-stop1").await;
-    g.loading(id).await;
+    g.hangs_in_load(id).await;
     let path = format!("/api/generations/{id}/cancel");
     let (s, _, j) = send(
         &g.h.app,
@@ -339,7 +353,7 @@ async fn a_restart_during_a_load_leaves_no_job_stuck() {
     g.pick("op-pick-0009", BIG).await;
     g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
     let id = g.new_reply("op-gen-crash").await;
-    g.loading(id).await;
+    g.hangs_in_load(id).await;
 
     // A second server on what a crash leaves on disk.
     let dir = tempfile::tempdir().unwrap();
@@ -565,7 +579,7 @@ async fn a_new_address_during_a_load_moves_the_reply_to_its_queue() {
     g.pick("op-pick-cfg3", BIG).await;
     g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
     let id = g.new_reply("op-gen-cfg07").await;
-    g.loading(id).await;
+    g.hangs_in_load(id).await;
     let c = g.first().await;
     let (s, j) = g.update("op-move-0001", &c, json!({"url": b.url()})).await;
     assert_eq!(s, StatusCode::OK, "{j}");
@@ -607,7 +621,7 @@ async fn background_work_that_makes_room_says_no_longer_that_it_loads() {
     let big = g.add("op-conn-cfg2", "Zbig", BIG).await;
     g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
     let background = g.text(big, true).await;
-    g.loading(background).await;
+    g.hangs_in_load(background).await;
     let asked = g.text(small, false).await;
     g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
     g.fake.come_back();
