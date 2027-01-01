@@ -49,6 +49,8 @@ cargo run -p rt-perf --release -- check
 npm --prefix e2e ci && npm --prefix e2e test
 ```
 
+Line coverage of the Rust workspace is a report, not a check: the `Coverage` workflow (`coverage.yml`) runs on every push to `main` and by hand (`gh workflow run coverage.yml --ref <branch>`), and puts a per-crate table in the run summary with `lcov.info` as an artifact. It has no threshold and is not required. Locally: `cargo install cargo-llvm-cov`, then `cargo llvm-cov --workspace --summary-only`.
+
 A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. After a failure, rerun only the failing tests.
 
 CI runs `cargo test` on Linux and Windows for every pull request that changes something Rust code reads and for every push to `main` or a `release/X.Y` branch. On a pull request it leaves out the slower crates that the change cannot reach (`scripts/rust-tests.mjs`); a push tests every crate. macOS runs once as a warning when a release branch is cut, and in the release build, because GitHub often has no macOS runner to give (#490). A macOS break in ordinary work shows up only then. Keep paths, line endings and process handling portable even when the PR's own checks are green.
