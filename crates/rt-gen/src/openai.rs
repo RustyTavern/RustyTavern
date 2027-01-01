@@ -137,13 +137,12 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
 
 /// The service at an address. Servers people run themselves say in their
 /// model list what they are, and that counts more than what was picked for
-/// them: the sampler names depend on it.
+/// them: the sampler names and the context size depend on it.
 fn named(picked: Option<Service>, owner: Option<&str>) -> Option<Service> {
-    match picked {
-        Some(s) if s.chat_only() => Some(s),
-        _ if owner == Some("koboldcpp") => None,
-        _ => Service::from_owner(owner).or(picked),
+    if owner == Some("koboldcpp") {
+        return None;
     }
+    Service::from_owner(owner).or(picked)
 }
 
 /// DeepSeek's list does not say; its docs give this for every model.

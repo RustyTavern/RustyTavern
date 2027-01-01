@@ -7,7 +7,7 @@
   import { canSwitchStyle } from '../../lib/api/backends';
   import type { ApproveEndpoint, BackendService, Connection, DuplicateConnection, RemoveConnection, TrashTarget, UpdateConnection } from '../../lib/api/types';
   import { app, errText } from '../../lib/app.svelte';
-  import { ADMIN_FLAGS, capsSummary as summary, modelGone } from '../../lib/connections/add';
+  import { ADMIN_FLAGS, capsSummary as summary, modelNote } from '../../lib/connections/add';
   import { canPickService, SERVICES } from '../../lib/connections/services';
   import { joinsWith, namesOf, switching } from '../../lib/connections/servers';
   import { slots, t } from '../../lib/i18n/index.svelte';
@@ -134,7 +134,9 @@
 
   /** Changes which OpenAI-compatible service the server is used as, '' for none with rules of its own. */
   async function setService(service: BackendService | '') {
-    const joins = joinsWith(all, first, first.kind, service || null);
+    // The server uses a service that only takes chats as one.
+    const kind = service && !canSwitchStyle({ kind: first.kind, service }) ? 'openai_chat' : first.kind;
+    const joins = joinsWith(all, first, kind, service || null);
     if (joins.length && !(await askConfirm(t('settings.connections.joinServiceConfirm', { names: namesOf(joins) }), { confirm: t('settings.connections.join') }))) return;
     const e = await update(first, { service });
     if (e !== null) app.toast(errText(e), 'error');
@@ -257,7 +259,7 @@
           <div><b>{c.name}</b>{#if chosen === c.id}<span class="tag">{t('settings.connections.usedForReplies')}</span>{/if}</div>
           <div class="muted small">{summary(c.caps)}</div>
           {#if c.caps.unchecked}<div class="small unchecked">{t('settings.connections.unchecked')}</div>{/if}
-          {#if modelGone(c.caps)}<div class="small unchecked">{t('settings.connections.modelGone', { model: c.caps.model ?? '' })}</div>{/if}
+          {#if modelNote(c.caps)}<div class="small unchecked">{modelNote(c.caps)}</div>{/if}
         </div>
         <div class="row">
           <ModelSelect profile={c} label={t('settings.connections.modelFor', { name: c.name })} onpick={(m) => void switchModel(c, m)} />

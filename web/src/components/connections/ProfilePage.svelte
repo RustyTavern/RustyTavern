@@ -8,7 +8,7 @@
   import type { Connection, DuplicateConnection, Tool, TrashTarget, UpdateConnection } from '../../lib/api/types';
   import { app, errText } from '../../lib/app.svelte';
   import { toolAbout, toolName, toolPermission } from '../../lib/chat/toolCalls';
-  import { capsSummary, modelGone, modelOptions, pickedModel } from '../../lib/connections/add';
+  import { capsSummary, modelNote, modelOptions, pickedModel } from '../../lib/connections/add';
   import { t } from '../../lib/i18n/index.svelte';
   import { SYSTEM_PROMPT, TOOL_ROUNDS_FIELD } from '../../lib/settings/generationFields';
   import { Picked } from '../../lib/settings/picked.svelte';
@@ -114,10 +114,7 @@
   }
 
   const noChoice = $derived(modelOptions(c.caps, pickedModel(c), true).length === 0);
-  const modelNote = $derived.by(() => {
-    if (modelGone(c.caps)) return t('settings.connections.modelGone', { model: c.caps.model ?? '' });
-    return c.caps.unchecked ? t('settings.connections.unchecked') : undefined;
-  });
+  const note = $derived(modelNote(c.caps) ?? (c.caps.unchecked ? t('settings.connections.unchecked') : undefined));
   const presets = $derived([...picked.presets].sort((a, b) => a.section.localeCompare(b.section)).map((p) => ({ value: String(p.id), label: p.name, group: p.section || undefined })));
   const widerPreset = $derived(picked.presets.find((p) => p.id === app.userSettings['preset']?.value)?.name ?? t('settings.overview.noPreset'));
 
@@ -153,7 +150,7 @@
         <label for="{id}-name">{t('settings.connections.profile.name')}</label>
         <input id="{id}-name" value={c.name} maxlength="200" onchange={(e) => void rename(e.currentTarget)} />
       </div>
-      <SettingRow setting="connections.model" name={t('settings.connections.profile.model')} named note={modelNote}>
+      <SettingRow setting="connections.model" name={t('settings.connections.profile.model')} named {note}>
         {#snippet field()}
           {#if noChoice}<span>{c.caps.model ?? t('settings.connections.loadedModel')}</span>{/if}
           <ModelSelect profile={c} label={t('settings.connections.profile.model')} single onpick={(model) => void update({ model })} />

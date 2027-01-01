@@ -324,6 +324,7 @@ export const settings = {
     },
     unchecked: 'Could not be checked after its server changed. Press Check again, or pick another model.',
     modelGone: 'The server does not list {model} any more. Pick another model, or load it there and press Check again.',
+    modelBack: 'The server lists {model} again. Press Check again under Connections. Until then its prompts are kept short.',
     loadedModel: 'Whatever is loaded',
     startModel: 'The model KoboldCpp started with',
     startForModels: 'To pick its model here, start KoboldCpp with {flags}.',

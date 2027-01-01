@@ -39,6 +39,13 @@ export function modelGone(c: Caps): boolean {
   return c.missing === true || (LISTS_ALL.includes(c.kind) && models.length > 0 && models.length < LISTED);
 }
 
+/** What is wrong with a profile's model, if anything. One that was gone is limited until it is checked itself, also when the list has it again. */
+export function modelNote(c: Caps): string | undefined {
+  const model = c.model ?? '';
+  if (modelGone(c)) return t('settings.connections.modelGone', { model });
+  return c.missing ? t('settings.connections.modelBack', { model }) : undefined;
+}
+
 /** The models to pick from for a connection, `''` for whatever KoboldCpp has loaded. Empty when there is no choice,
  *  unless `single` asks for a lone model too. `picked` stays in the list when it is gone, so it is not shown as another one. */
 export function modelOptions(c: Caps, picked = '', single = false): { value: string; label: string }[] {

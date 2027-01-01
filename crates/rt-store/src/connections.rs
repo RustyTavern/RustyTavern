@@ -527,7 +527,7 @@ pub struct Probe<'a> {
     pub caps: &'a Value,
     /// The connection as it was when the probe started, when no revision
     /// guards the change: an answer from an old address must not bring that
-    /// address back, nor one about an old model that model.
+    /// address back, nor one about an old model or service that one.
     pub seen: Option<&'a ConnectionView>,
     /// For another address or kind: the other connections to the server, and
     /// what the probe found there for the model of each. One that is not
@@ -601,7 +601,10 @@ pub fn update(
         set_load_model(conn, id, load)?;
     }
     if let Some(p) = &change.probe {
-        let (model, server) = split(p.caps);
+        let (model, mut server) = split(p.caps);
+        if let Some(seen) = p.seen {
+            keep_service(&mut server, seen, &current);
+        }
         let kept = load.is_some() && load == current.load_model.as_deref();
         let before = kept.then(|| split(&current.caps).0);
         let model = facts_of_pick(conn, p.base_url, load, model, before)?;
@@ -688,6 +691,19 @@ fn mark_unchecked(conn: &Connection, server_id: i64, but: i64, new_address: bool
 /// `model` is what is loaded; the pick is a file, and has its own rules.
 fn same_pick(seen: &ConnectionView, now: &ConnectionView) -> bool {
     seen.kind == "koboldcpp" || seen.caps.get("model") == now.caps.get("model")
+}
+
+/// A service that the user picked between the two stays. The check asked for
+/// the one before it.
+fn keep_service(found: &mut Value, seen: &ConnectionView, now: &ConnectionView) {
+    let service = now.caps.get("service");
+    if seen.caps.get("service") == service {
+        return;
+    }
+    if let Some(found) = found.as_object_mut() {
+        found.remove("service");
+        found.extend(service.map(|s| ("service".to_string(), s.clone())));
+    }
 }
 
 fn save_model(conn: &Connection, id: i64, facts: &Value) -> Result<()> {

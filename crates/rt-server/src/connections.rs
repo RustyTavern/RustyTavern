@@ -222,6 +222,10 @@ async fn probe_url(
         (Err(BackendError::NoModel(_)), Some(had)) if had.base_url == url => {
             without_model(look(None).await?, had)
         }
+        // An empty list says nothing new about a model that was gone.
+        (Ok(found), Some(had)) if still_gone(&found, had) && had.base_url == url => {
+            without_model(found, had)
+        }
         (found, _) => found?,
     };
     // API services keep their own path; local servers are stored by
@@ -254,6 +258,11 @@ fn without_model(found: Caps, had: &ConnectionView) -> Caps {
         missing: true,
         ..found
     }
+}
+
+fn still_gone(found: &Caps, had: &ConnectionView) -> bool {
+    let gone = had.caps.get("missing") == Some(&Value::Bool(true));
+    gone && found.models.is_empty() && found.model == model_of(had)
 }
 
 /// The same as for a connection that could not be checked.
