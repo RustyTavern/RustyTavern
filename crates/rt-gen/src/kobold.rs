@@ -86,6 +86,13 @@ pub async fn load(target: &Target, file: &str) -> Result<bool, BackendError> {
     Ok(!no)
 }
 
+/// How long the program that answers has run. KoboldCpp starts a new one for
+/// each load. `None` when it does not say.
+pub async fn uptime(target: &Target) -> Option<Duration> {
+    let perf = get_json(target, "api/extra/perf").await.ok()??;
+    Duration::try_from_secs_f64(perf.get("uptime")?.as_f64()?).ok()
+}
+
 /// `Some(caps)` if KoboldCpp answers at `target`, `None` if something else
 /// does.
 pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {

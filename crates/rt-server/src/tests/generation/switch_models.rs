@@ -641,3 +641,174 @@ async fn background_work_that_makes_room_says_no_longer_that_it_loads() {
     g.fake.come_back();
     assert_eq!(g.finished(background).await["status"], "done");
 }
+
+const OTHER: &str = "other.kcpps";
+
+impl Gen {
+    /// A reply whose load goes over the limit.
+    async fn late(&self, op: &str) {
+        let id = self.new_reply(op).await;
+        let error = self.error_of(id).await;
+        assert!(error.contains("did not come back"), "{error}");
+    }
+
+    async fn answered(&self, op: &str) {
+        let id = self.new_reply(op).await;
+        let done = self.finished(id).await;
+        assert_eq!(done["status"], "done", "{done} {:?}", self.fake.log());
+    }
+
+    /// The last load was asked for an hour ago.
+    async fn an_hour_later(&self) {
+        let write = |tx: &rt_store::rusqlite::Transaction<'_>| {
+            Ok(tx.execute("UPDATE model_loads SET asked_at = asked_at - 3600", [])?)
+        };
+        let changed = self.h.store.write(Durability::Full, write).await.unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    /// The start model loads in time for `OTHER`, which then goes over the
+    /// limit.
+    async fn other_is_late(&self, op: &str) {
+        self.h
+            .state
+            .engine
+            .set_load_limit(Duration::from_millis(600));
+        self.fake
+            .set_load(FakeLoad::Works, Duration::from_millis(50));
+        let id = self.new_reply(op).await;
+        while self.fake.loads().is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        self.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+        let error = self.error_of(id).await;
+        assert!(error.contains("did not come back"), "{error}");
+        assert_eq!(self.fake.loads(), [FIRST, OTHER]);
+    }
+}
+
+#[tokio::test]
+async fn a_config_over_the_limit_is_used_once_it_is_done() {
+    let (g, _) = configs().await;
+    g.pick("op-pick-slow1", OTHER).await;
+    g.other_is_late("op-gen-slow01").await;
+    g.fake.come_back();
+    g.answered("op-gen-slow02").await;
+    assert_eq!(g.fake.loads(), [FIRST, OTHER], "not loaded again");
+    assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
+    g.answered("op-gen-slow03").await;
+    assert_eq!(g.fake.loads(), [FIRST, OTHER]);
+}
+
+#[tokio::test]
+async fn a_start_model_over_the_limit_is_not_loaded_again_for_a_config() {
+    let (g, all) = configs().await;
+    g.fake.load_outside(&all[1]);
+    g.pick("op-pick-slow2", OTHER).await;
+    (g.h.state.engine).set_load_limit(Duration::from_millis(300));
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    g.late("op-gen-slow04").await;
+    g.fake.come_back();
+    g.late("op-gen-slow05").await;
+    g.fake.come_back();
+    g.answered("op-gen-slow06").await;
+    assert_eq!(g.fake.loads(), [FIRST, OTHER]);
+    assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
+}
+
+#[tokio::test]
+async fn a_changed_config_over_the_limit_is_used_in_the_end() {
+    let (g, _) = configs().await;
+    g.pick("op-pick-slow3", OTHER).await;
+    // What it loaded before it was changed.
+    let url = g.first().await["base_url"].as_str().unwrap().to_string();
+    let old = json!({"model": "Old-3B", "context_length": 2048});
+    let write = move |tx: &rt_store::rusqlite::Transaction<'_>| {
+        rt_store::model_loads::done(tx, &url, OTHER, &old)
+    };
+    g.h.store.write(Durability::Full, write).await.unwrap();
+    (g.h.state.engine).set_load_limit(Duration::from_millis(300));
+    g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
+    for op in ["op-gen-slow07", "op-gen-slow08", "op-gen-slow09"] {
+        g.late(op).await;
+        g.fake.come_back();
+    }
+    g.answered("op-gen-slow10").await;
+    assert_eq!(g.fake.loads(), [OTHER, FIRST, OTHER]);
+}
+
+/// KoboldCpp came back with the start model after the limit.
+#[tokio::test]
+async fn a_config_that_fails_after_the_limit_is_not_taken_for_loaded() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-slow4", OTHER).await;
+    g.other_is_late("op-gen-slow11").await;
+    g.fake.load_outside(&all[0]);
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(100));
+    let id = g.new_reply("op-gen-slow12").await;
+    let error = g.error_of(id).await;
+    assert!(error.contains("came back with \"Small-7B\""), "{error}");
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+}
+
+/// Somebody gave up on the slow config and started KoboldCpp with another one.
+#[tokio::test]
+async fn a_model_that_was_started_later_is_not_taken_for_the_config() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-slow5", OTHER).await;
+    g.other_is_late("op-gen-slow13").await;
+    g.an_hour_later().await;
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(20));
+    g.fake.load_outside(&all[3]);
+    g.answered("op-gen-slow14").await;
+    assert_eq!(g.fake.loads(), [FIRST, OTHER, FIRST, OTHER]);
+    assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
+}
+
+#[tokio::test]
+async fn a_config_needs_a_kobold_that_lists_its_start_model() {
+    let (g, _) = configs().await;
+    g.fake.without_start_model();
+    g.pick("op-pick-slow6", OTHER).await;
+    let id = g.new_reply("op-gen-slow15").await;
+    let error = g.error_of(id).await;
+    for says in [
+        OTHER,
+        "does not list the model it was started with",
+        ".gguf",
+    ] {
+        assert!(error.contains(says), "{error}");
+    }
+    assert!(!error.contains("password"), "{error}");
+    assert!(g.fake.log().is_empty(), "{:?}", g.fake.log());
+
+    g.pick("op-pick-slow7", BIG).await;
+    g.answered("op-gen-slow16").await;
+    assert_eq!(g.fake.loads(), [BIG]);
+}
+
+#[tokio::test]
+async fn one_failed_question_does_not_lose_a_config_that_came_up() {
+    let (g, _) = configs().await;
+    g.pick("op-pick-slow8", OTHER).await;
+    g.other_is_late("op-gen-slow17").await;
+    g.fake.come_back();
+    g.fake.fail_uptime(1);
+    g.answered("op-gen-slow18").await;
+    assert_eq!(g.fake.loads(), [FIRST, OTHER], "not loaded again");
+}
+
+/// After a restart by hand the start model can be another one.
+#[tokio::test]
+async fn a_start_model_from_before_a_restart_is_loaded_again_for_a_config() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-slow9", BIG).await;
+    g.answered("op-gen-slow19").await;
+    g.pick("op-pick-slow10", FIRST).await;
+    g.answered("op-gen-slow20").await;
+    g.an_hour_later().await;
+    g.fake.load_outside(&all[0]);
+    g.pick("op-pick-slow11", OTHER).await;
+    g.answered("op-gen-slow21").await;
+    assert_eq!(g.fake.loads(), [BIG, FIRST, FIRST, OTHER]);
+}
