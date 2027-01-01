@@ -1265,3 +1265,24 @@ async fn copy_takes_a_memory_cut_short_up_to_the_last_message_it_covers() {
         .await;
     }
 }
+
+/// What a source tells of can reach into what another source covers. The arc
+/// still tells of all that the one left behind does.
+#[tokio::test]
+async fn copy_leaves_an_arc_behind_with_a_memory_it_was_made_from() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let all = with_told(c, u, chat, "all", &[(ids[0], ids[2])]);
+        let book = entries::memory(c, u, all)?.book_id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        let arc = combined(c, u, chat, "arc", &[first, all], covers(ids[0], ids[0]));
+        let plain = with_told(c, u, chat, "plain", &[]);
+        let ranges = covers(ids[0], ids[0]);
+        combined(c, u, chat, "top", &[arc, plain], ranges);
+        let (messages, memories) = held(c, u, chat, ids[0]);
+        assert_eq!(messages, pairs(&[("One", false)]));
+        assert_eq!(memories, pairs(&[("plain", true), ("first", true)]));
+        Ok(())
+    })
+    .await;
+}
