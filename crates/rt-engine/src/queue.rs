@@ -78,6 +78,9 @@ pub struct Queue {
     /// Queued jobs that the store refused to start. They keep their place
     /// and are tried again, with a longer wait after each try.
     unstarted: Mutex<HashMap<i64, Unstarted>>,
+    /// How many jobs a model of a router answers at once, as a job found it.
+    /// A connection that has not used the model yet does not know.
+    slots: Mutex<HashMap<Line, usize>>,
     /// Instead of [`LOAD_LIMIT`].
     load_limit: Mutex<Option<Duration>>,
 }
@@ -109,6 +112,10 @@ struct Running {
     load: Option<String>,
     /// Its model is loaded. Until then no other job starts on its line.
     ready: bool,
+    /// It waited for a place on its llama.cpp router. Until it is over, jobs
+    /// with a lower priority use no other model there: the router would
+    /// unload its model for them whenever that does not write.
+    needed_place: bool,
     priority: i64,
     /// Summary jobs and background text jobs step aside: their text is not
     /// in the chat, so starting over loses nothing the user sees.
@@ -322,10 +329,67 @@ impl Queue {
         self.ask_to_yield(|r| r.line == *line, priority)
     }
 
-    /// The same for a job that writes with any model of the router at
-    /// `address`. One that waits for its model holds no place there.
-    pub(crate) fn make_room_on(&self, address: &str, priority: i64) -> bool {
-        self.ask_to_yield(|r| r.ready && r.line.is_on(address), priority)
+    /// Keeps how many jobs the model of a job on a router answers at once.
+    pub(crate) fn set_slots(&self, id: i64, slots: usize) {
+        let line = self
+            .running
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|r| r.line.clone());
+        if let Some(line) = line {
+            self.slots.lock().unwrap().insert(line, slots);
+        }
+    }
+
+    /// A job needs a place on the router at `address`. One that writes there
+    /// with any model and a lower priority is asked to step aside, one at a
+    /// time. One that waits for its model holds no place.
+    pub(crate) fn need_place(&self, id: i64, address: &str, priority: i64) {
+        {
+            let mut running = self.running.lock().unwrap();
+            if let Some(r) = running.get_mut(&id) {
+                r.needed_place = true;
+            }
+            let leaves = |r: &Running| r.line.is_on(address) && *r.stop.borrow() == Stop::Yield;
+            if running.values().any(leaves) {
+                return;
+            }
+        }
+        self.ask_to_yield(|r| r.ready && r.line.is_on(address), priority);
+    }
+
+    /// Whether a job has to leave the places of its router to one with a
+    /// higher priority that needed one.
+    pub(crate) fn gives_way(&self, id: i64) -> bool {
+        let running = self.running.lock().unwrap();
+        let Some(me) = running.get(&id) else {
+            return false;
+        };
+        let Line::Model(address, _) = &me.line else {
+            return false;
+        };
+        running.values().any(|r| {
+            r.needed_place && r.priority > me.priority && r.line != me.line && r.line.is_on(address)
+        })
+    }
+
+    /// Whether another job on the router at `address` writes with a model that
+    /// `is` describes, or has a higher priority than `priority` and is about
+    /// to.
+    pub(crate) fn uses(
+        &self,
+        id: i64,
+        address: &str,
+        priority: i64,
+        is: impl Fn(&str) -> bool,
+    ) -> bool {
+        let running = self.running.lock().unwrap();
+        running.iter().any(|(other, r)| {
+            *other != id
+                && (r.ready || r.priority > priority)
+                && matches!(&r.line, Line::Model(at, model) if at == address && is(model))
+        })
     }
 
     fn ask_to_yield(&self, on: impl Fn(&Running) -> bool, priority: i64) -> bool {
@@ -483,6 +547,8 @@ async fn dispatch(engine: &Engine) -> Result<()> {
         if (engine.queue.unstarted.lock().unwrap().get(&g.id)).is_some_and(waits) {
             continue;
         }
+        let found = engine.queue.slots.lock().unwrap().get(&line).copied();
+        let limit = found.unwrap_or(limit);
         let load = g.load_model().map(str::to_string);
         if full.contains(&line) || !engine.queue.has_room(&line, load.as_deref(), limit) {
             // A reply never waits behind background work (core rule 11):
@@ -496,6 +562,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
             g.id,
             Running {
                 ready: matches!(line, Line::Connection(_)),
+                needed_place: false,
                 line,
                 load,
                 priority: g.priority,
@@ -632,6 +699,7 @@ mod tests {
                 line: Line::Connection(connection),
                 load: None,
                 ready: true,
+                needed_place: false,
                 priority: gens::BACKGROUND_PRIORITY,
                 yields: true,
                 stop,

@@ -197,6 +197,7 @@ pub struct Probed {
     pub caps: Caps,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn probe_url(
     state: &AppState,
     user: &User,
@@ -205,10 +206,13 @@ async fn probe_url(
     secrets: Secrets,
     kind: Option<Kind>,
     service: Option<Service>,
+    // The model it has on a llama.cpp router, which may be gone there.
+    had: Option<&str>,
 ) -> ApiResult<Probed> {
     let t = target_with(state, user, url, secrets)
         .await?
-        .with_service(service);
+        .with_service(service)
+        .with_router_model(had.map(str::to_string));
     let caps = match kind {
         Some(k) => rt_gen::detect_as(&t, k, model).await?,
         None => rt_gen::detect(&t, model).await?,
@@ -282,6 +286,7 @@ pub async fn probe(
             },
             b.kind,
             b.service,
+            None,
         )
         .await?,
     ))
@@ -320,6 +325,7 @@ pub async fn create(
         },
         b.kind,
         b.service,
+        None,
     )
     .await?;
     check_password_opens(&p.caps, b.admin_password.as_deref())?;
@@ -475,6 +481,7 @@ async fn probe_others(
                     secrets,
                     kind,
                     service,
+                    c.router_model(),
                 )
                 .await;
                 let caps = serde_json::to_value(p.ok()?.caps).ok()?;
@@ -536,6 +543,7 @@ pub async fn update(
             secrets.clone(),
             kind,
             service,
+            current.router_model().filter(|_| b.model.is_none()),
         )
         .await?;
         // A check cannot tell the two styles apart and says text, so a new
@@ -605,6 +613,7 @@ pub async fn refresh(
         },
         kind,
         service_of(&current),
+        current.router_model(),
     )
     .await?;
     save(

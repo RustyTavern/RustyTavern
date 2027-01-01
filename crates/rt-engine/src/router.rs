@@ -3,12 +3,14 @@
 //! Before a job for a llama.cpp router (#1198): its model has to be loaded,
 //! because the prompt is built for what that model can do. The router loads
 //! it, and makes room for it, when a request names it. Unlike a KoboldCpp it
-//! can hold several models, so nothing else has to wait here.
+//! can hold several models. When it has no place left, the router gives the
+//! next one to whoever asks, and unloads a model as soon as it does not write.
+//! So jobs wait here for their turn, by priority, and not at the router.
 
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
-use rt_gen::llamacpp::{self, NoModel, Refusal, Router, State};
+use rt_gen::llamacpp::{self, NoModel, Refusal, State};
 use rt_gen::{BackendError, Caps, Target};
 use rt_store::connections::{self, ConnectionView};
 use rt_store::generations::{self as gens, GenView, Progress};
@@ -23,6 +25,8 @@ use crate::{Engine, JobError, Result};
 /// How long the router may take to begin a load. After that it waits for a
 /// place, which background work may hold.
 const BEGINS: Duration = Duration::from_secs(1);
+/// How often in a row the router may not say what is loaded while it loads.
+const MISSES: u32 = 5;
 
 type Load = BoxFuture<'static, Result<Caps, NoModel>>;
 
@@ -38,6 +42,7 @@ pub(crate) async fn ready(
     let Some(caps) = loaded(engine, g, stop, connection, target).await? else {
         return Ok(None);
     };
+    engine.queue.set_slots(g.id, caps.parallel.max(1) as usize);
     let caps = value(&caps)?;
     let (uid, seen, found) = (g.user_id, connection.clone(), caps.clone());
     let save =
@@ -57,59 +62,102 @@ async fn loaded(
     target: &Target,
 ) -> Result<Option<Caps>> {
     let model = connection.router_model().unwrap_or_default();
-    let limit = engine.queue.load_limit();
-    let start = Instant::now();
-    let mut load: Option<(Instant, Load)> = None;
+    let address = model_loads::address(&connection.base_url);
+    let (queue, limit) = (&engine.queue, engine.queue.load_limit());
+    // Since when nothing but the load can take the time.
+    let mut start = Instant::now();
+    // When the router was asked to load the model, or a place was asked for.
+    let mut asked = start;
+    let mut load: Option<Load> = None;
     let mut told = false;
     // Somebody's load was seen, so a model that is not loaded now failed.
     let mut loading = false;
+    let mut misses = 0;
     loop {
-        let router = look(target, model).await?;
-        let Some(listed) = router.find(model) else {
-            return Err(Refusal::Gone.explain(target).into());
-        };
-        let (state, failed) = (listed.state, listed.failed);
-        match state {
-            State::Ready if load.is_none() => {
-                match llamacpp::model_caps(target, &router, false, rt_gen::PROBE_TIMEOUT).await {
-                    Ok(caps) => return Ok(Some(caps)),
-                    // Unloaded since the list was made.
-                    Err(NoModel::Refused(Refusal::NotLoaded)) => {}
-                    Err(e) => return Err(why(e, target)),
-                }
+        match llamacpp::router(target).await {
+            // The router is busy with the load, and that still has no answer.
+            Err(e) if load.is_some() && misses < MISSES => {
+                misses += 1;
+                tracing::debug!(error = %e, id = g.id, "llama.cpp did not say what is loaded");
             }
-            State::Downloading => {
-                let at = &target.base;
+            Err(e) => return Err(why(NoModel::Error(e), target)),
+            Ok(None) => {
                 return Err(JobError::invalid(format!(
-                    "llama.cpp on {at} still downloads \"{model}\". Try again when that is done."
+                    "llama.cpp on {} has one model now and cannot load \"{model}\". Press Check again for this connection under Settings, Connections, to use the one it has.",
+                    target.base
                 )));
             }
-            State::Unloaded if load.is_none() => {
-                if loading && failed {
-                    return Err(Refusal::Failed.explain(target).into());
+            Ok(Some(router)) => {
+                misses = 0;
+                let Some(listed) = router.find(model) else {
+                    return Err(Refusal::Gone.explain(target).into());
+                };
+                let (state, failed) = (listed.state, listed.failed);
+                // All places have a model that one of our jobs needs.
+                let taken = state == State::Unloaded
+                    && router.full().is_some_and(|up| {
+                        up.iter()
+                            .all(|m| queue.uses(g.id, &address, g.priority, |name| m.is(name)))
+                    });
+                let waits = queue.gives_way(g.id) || taken;
+                if waits {
+                    // A request that waits at the router would get the next
+                    // place, also that of a reply which is about to write.
+                    load = None;
+                    start = Instant::now();
                 }
-                if !router.autoload {
-                    return Err(Refusal::NotLoaded.explain(target).into());
+                if taken {
+                    queue.need_place(g.id, &address, g.priority);
                 }
-                let target = target.clone();
-                // The check below ends it first, and says it better.
-                let asks =
-                    async move { llamacpp::model_caps(&target, &router, true, limit * 2).await };
-                load = Some((Instant::now(), Box::pin(asks)));
+                match state {
+                    State::Downloading => {
+                        let at = &target.base;
+                        return Err(JobError::invalid(format!(
+                            "llama.cpp on {at} still downloads \"{model}\". Try again when that is done."
+                        )));
+                    }
+                    _ if waits => {}
+                    State::Ready if load.is_none() => {
+                        let limit = rt_gen::PROBE_TIMEOUT;
+                        match llamacpp::model_caps(target, &router, false, limit).await {
+                            Ok(caps) => return Ok(Some(caps)),
+                            // Unloaded since the list was made.
+                            Err(NoModel::Refused(Refusal::NotLoaded)) => {}
+                            Err(e) => return Err(why(e, target)),
+                        }
+                    }
+                    State::Unloaded if load.is_none() => {
+                        if loading && failed {
+                            return Err(Refusal::Failed.explain(target).into());
+                        }
+                        if !router.autoload {
+                            return Err(Refusal::NotLoaded.explain(target).into());
+                        }
+                        let target = target.clone();
+                        // The check below ends it first, and says it better.
+                        let asks = async move {
+                            llamacpp::model_caps(&target, &router, true, limit * 2).await
+                        };
+                        asked = Instant::now();
+                        load = Some(Box::pin(asks));
+                    }
+                    State::Unloaded if asked.elapsed() >= BEGINS => {
+                        // It has no place after all, for a reason it does not
+                        // tell, such as its memory.
+                        asked = Instant::now();
+                        if queue.uses(g.id, &address, g.priority, |_| true) {
+                            start = Instant::now();
+                            queue.need_place(g.id, &address, g.priority);
+                        }
+                    }
+                    State::Loading => loading = true,
+                    State::Ready | State::Unloaded => {}
+                }
+                if !told && state != State::Ready {
+                    told = true;
+                    tell(engine, g, model).await?;
+                }
             }
-            State::Loading => loading = true,
-            State::Ready | State::Unloaded => {}
-        }
-        let waits = (load.as_ref()).is_some_and(|(asked, _)| asked.elapsed() >= BEGINS);
-        if waits && state == State::Unloaded {
-            // All places are taken by models that answer. A reply does not
-            // wait behind background work for one of them.
-            let address = model_loads::address(&connection.base_url);
-            engine.queue.make_room_on(&address, g.priority);
-        }
-        if !told && state != State::Ready {
-            told = true;
-            tell(engine, g, model).await?;
         }
         tokio::select! {
             answer = answer(&mut load) => match answer {
@@ -153,21 +201,10 @@ async fn tell(engine: &Engine, g: &GenView, model: &str) -> Result<()> {
     Ok(())
 }
 
-async fn look(target: &Target, model: &str) -> Result<Router> {
-    match llamacpp::router(target).await {
-        Ok(Some(router)) => Ok(router),
-        Ok(None) => Err(JobError::invalid(format!(
-            "llama.cpp on {} has one model now and cannot load \"{model}\". Press Check again for this connection under Settings, Connections, to use the one it has.",
-            target.base
-        ))),
-        Err(e) => Err(why(NoModel::Error(e), target)),
-    }
-}
-
 /// The answer of the load; never without one.
-async fn answer(load: &mut Option<(Instant, Load)>) -> Result<Caps, NoModel> {
+async fn answer(load: &mut Option<Load>) -> Result<Caps, NoModel> {
     match load {
-        Some((_, load)) => load.await,
+        Some(load) => load.await,
         None => std::future::pending().await,
     }
 }

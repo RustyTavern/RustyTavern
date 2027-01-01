@@ -30,6 +30,7 @@ fn hold(engine: &Engine, connection_id: i64, id: i64) -> watch::Receiver<Stop> {
         line: Line::Connection(connection_id),
         load: None,
         ready: true,
+        needed_place: false,
         priority: 0,
         yields: true,
         stop,

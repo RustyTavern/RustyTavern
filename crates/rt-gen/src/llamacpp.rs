@@ -19,6 +19,8 @@ use crate::{
 pub struct Router {
     /// It loads a model that a request names.
     pub autoload: bool,
+    /// How many models it holds at most, when it says so and has a limit.
+    most: Option<u32>,
     pub models: Vec<Listed>,
     version: Option<String>,
 }
@@ -45,10 +47,24 @@ pub enum State {
     Ready,
 }
 
+impl Listed {
+    /// Whether `model` is its name or one of its other names.
+    pub fn is(&self, model: &str) -> bool {
+        self.id == model || self.aliases.iter().any(|a| a == model)
+    }
+}
+
 impl Router {
     pub fn find(&self, model: &str) -> Option<&Listed> {
-        let named = |m: &&Listed| m.id == model || m.aliases.iter().any(|a| a == model);
-        self.models.iter().find(named)
+        self.models.iter().find(|m| m.is(model))
+    }
+
+    /// The models that take all its places; `None` when it has room for one
+    /// more, or does not say.
+    pub fn full(&self) -> Option<Vec<&Listed>> {
+        let up = |m: &&Listed| matches!(m.state, State::Loading | State::Ready);
+        let up: Vec<&Listed> = self.models.iter().filter(up).collect();
+        (up.len() >= self.most? as usize).then_some(up)
     }
 
     fn read(props: &Value, list: &Value) -> Router {
@@ -79,6 +95,8 @@ impl Router {
         });
         Router {
             autoload: props.get("models_autoload").and_then(Value::as_bool) != Some(false),
+            // 0 means no limit.
+            most: number(props.get("max_instances")),
             models: models.collect(),
             version: text(props, "build_info"),
         }
@@ -104,6 +122,19 @@ impl Router {
             admin: None,
             router: true,
         }
+    }
+
+    /// The same for a model that is not in the list any more.
+    fn caps_without(&self, name: &str) -> Caps {
+        let gone = Listed {
+            id: name.to_string(),
+            aliases: Vec::new(),
+            state: State::Unloaded,
+            failed: false,
+            context_length: None,
+            vision: false,
+        };
+        self.caps(&gone, name)
     }
 
     /// The same with what `/props` says once the model is loaded.
@@ -153,7 +184,8 @@ impl Refusal {
             400 if says("model is not loaded") || says("is not running") => {
                 Some(Refusal::NotLoaded)
             }
-            500 if says("failed to load") => Some(Refusal::Failed),
+            // Not an image that failed to load, for example.
+            500 if says("model name=") && says("failed to load") => Some(Refusal::Failed),
             _ => None,
         }
     }
@@ -181,7 +213,9 @@ impl Refusal {
 
 /// `e` in words for the user when a router refused the model.
 fn explained(target: &Target, e: BackendError) -> BackendError {
-    Refusal::of(&e).map_or(e, |r| r.explain(target))
+    // One with a single model has no other reason to speak of models.
+    let routes = |r: &Refusal| target.router_model.is_some() || *r == Refusal::Unnamed;
+    (Refusal::of(&e).filter(routes)).map_or(e, |r| r.explain(target))
 }
 
 async fn get(target: &Target, url: Url, limit: Duration) -> Result<Value, BackendError> {
@@ -270,6 +304,9 @@ async fn probe_router(
         None => &router.models.iter().find(ready).unwrap_or(first).id,
     };
     let Some(listed) = router.find(name) else {
+        if target.router_model.as_deref() == Some(name) {
+            return Ok(router.caps_without(name));
+        }
         let all: Vec<&str> = router.models.iter().map(|m| m.id.as_str()).collect();
         return Err(BackendError::Model(format!(
             "llama.cpp on {} has no model named \"{name}\". It has: {}.",
@@ -288,7 +325,9 @@ async fn probe_router(
 }
 
 /// `Some(caps)` if llama.cpp's server answers at `target`. `model` picks one
-/// of a router's models, and nothing is loaded for this.
+/// of a router's models, and nothing is loaded for this. It has to be listed,
+/// unless it is the one that `target` has already: that stays, so that the
+/// user gets the new list to pick from.
 pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>, BackendError> {
     let url = target.url("props");
     let res = target
@@ -528,6 +567,13 @@ mod tests {
         ]});
         let r = Router::read(&json!({"role": "router"}), &list);
         assert!(r.autoload, "older versions do not say");
+        assert_eq!(r.full(), None, "nor this");
+        let full = |most: u32| {
+            let props = json!({"role": "router", "max_instances": most});
+            let r = Router::read(&props, &list);
+            r.full().map(|up| up.len())
+        };
+        assert_eq!([full(0), full(1), full(2)], [None, Some(1), None]);
         let states: Vec<State> = r.models.iter().map(|m| m.state).collect();
         assert_eq!(states, [State::Ready, State::Unloaded, State::Downloading]);
         assert_eq!(r.find("nick").unwrap().id, "a");
