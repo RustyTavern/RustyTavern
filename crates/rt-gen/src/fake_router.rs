@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A stand-in for `llama-server` started without a model (#1198): it lists
+//! models, loads the one a request names and sends the request there. The
+//! answers and the errors are those of llama.cpp's `tools/server`
+//! (`server-models.cpp`), read on 2027-01-01.
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::stream;
+use serde_json::{Value, json};
+
+/// The media marker of a model's process; another one each time in the real
+/// server.
+fn marker(model: &str) -> String {
+    format!("<__media_{model}__>")
+}
+
+#[derive(Debug, Clone)]
+pub struct FakeModel {
+    pub id: String,
+    /// The context size of each slot.
+    pub context: u32,
+    pub slots: u32,
+    pub vision: bool,
+    /// Its process ends before it is ready.
+    pub broken: bool,
+}
+
+impl FakeModel {
+    pub fn new(id: &str, context: u32, slots: u32) -> FakeModel {
+        FakeModel {
+            id: id.into(),
+            context,
+            slots,
+            vision: false,
+            broken: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Unloaded,
+    Loading,
+    Loaded,
+}
+
+struct Entry {
+    model: FakeModel,
+    status: Status,
+    failed: bool,
+    /// Requests it answers now.
+    busy: usize,
+}
+
+struct Inner {
+    models: Vec<Entry>,
+    autoload: bool,
+    /// How many stay loaded.
+    max: usize,
+    takes: Duration,
+    /// It was started again with this model only.
+    single: Option<FakeModel>,
+    /// Loads and replies, in the order they happened.
+    log: Vec<String>,
+    /// Each request by path, with the model it names.
+    asked: Vec<(String, Option<String>)>,
+    /// The bodies of the completion requests.
+    requests: Vec<Value>,
+}
+
+impl Inner {
+    fn entry(&mut self, id: &str) -> Option<&mut Entry> {
+        self.models.iter_mut().find(|e| e.model.id == id)
+    }
+
+    /// Starts to load `id` if there is room, or a model that is not busy can
+    /// make some.
+    fn start(&mut self, id: &str) -> bool {
+        let up = |e: &Entry| e.status != Status::Unloaded;
+        if self.models.iter().filter(|e| up(e)).count() >= self.max {
+            let idle = |e: &&mut Entry| e.status == Status::Loaded && e.busy == 0;
+            let Some(idle) = self.models.iter_mut().find(idle) else {
+                return false;
+            };
+            idle.status = Status::Unloaded;
+        }
+        self.log.push(format!("load {id}"));
+        let entry = self.entry(id).unwrap();
+        entry.status = Status::Loading;
+        entry.failed = false;
+        true
+    }
+}
+
+#[derive(Clone)]
+pub struct FakeRouter {
+    pub addr: SocketAddr,
+    tokens: Arc<Vec<String>>,
+    delay: Duration,
+    inner: Arc<Mutex<Inner>>,
+}
+
+type Params = Query<HashMap<String, String>>;
+
+impl FakeRouter {
+    /// Nothing is loaded at first. Every model replies with `tokens`.
+    pub async fn start(tokens: &[&str], delay: Duration, models: &[FakeModel]) -> FakeRouter {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let entry = |m: &FakeModel| Entry {
+            model: m.clone(),
+            status: Status::Unloaded,
+            failed: false,
+            busy: 0,
+        };
+        let fake = FakeRouter {
+            addr: listener.local_addr().unwrap(),
+            tokens: Arc::new(tokens.iter().map(|t| t.to_string()).collect()),
+            delay,
+            inner: Arc::new(Mutex::new(Inner {
+                models: models.iter().map(entry).collect(),
+                autoload: true,
+                max: 4,
+                takes: Duration::from_millis(50),
+                single: None,
+                log: Vec::new(),
+                asked: Vec::new(),
+                requests: Vec::new(),
+            })),
+        };
+        let app = Router::new()
+            .route("/props", get(props))
+            .route("/models", get(list))
+            .route("/tokenize", post(tokenize))
+            .route("/completion", post(completion))
+            .with_state(fake.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        fake
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    fn inner<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
+        f(&mut self.inner.lock().unwrap())
+    }
+
+    /// How long a model takes to load.
+    pub fn set_takes(&self, takes: Duration) {
+        self.inner(|i| i.takes = takes);
+    }
+
+    /// As with `--no-models-autoload`.
+    pub fn no_autoload(&self) {
+        self.inner(|i| i.autoload = false);
+    }
+
+    /// As with `--models-max`.
+    pub fn set_max(&self, max: usize) {
+        self.inner(|i| i.max = max);
+    }
+
+    pub fn set_broken(&self, id: &str, broken: bool) {
+        self.inner(|i| i.entry(id).unwrap().model.broken = broken);
+    }
+
+    /// The file is gone.
+    pub fn remove(&self, id: &str) {
+        self.inner(|i| i.models.retain(|e| e.model.id != id));
+    }
+
+    /// Loads a model outside RustyTavern.
+    pub fn load_outside(&self, id: &str) {
+        self.inner(|i| i.entry(id).unwrap().status = Status::Loaded);
+    }
+
+    /// Starts llama.cpp again with one model.
+    pub fn restart_with(&self, model: Option<FakeModel>) {
+        self.inner(|i| i.single = model);
+    }
+
+    pub fn log(&self) -> Vec<String> {
+        self.inner(|i| i.log.clone())
+    }
+
+    /// The models that were loaded, in order.
+    pub fn loads(&self) -> Vec<String> {
+        let log = self.log();
+        let loads = log.iter().filter_map(|l| l.strip_prefix("load "));
+        loads.map(str::to_string).collect()
+    }
+
+    /// The model each request to `path` named.
+    pub fn asked(&self, path: &str) -> Vec<Option<String>> {
+        self.inner(|i| {
+            let to = i.asked.iter().filter(|(p, _)| p == path);
+            to.map(|(_, m)| m.clone()).collect()
+        })
+    }
+
+    pub fn requests(&self) -> Vec<Value> {
+        self.inner(|i| i.requests.clone())
+    }
+
+    /// The model that answers a request, once it is loaded.
+    async fn answers(
+        &self,
+        path: &str,
+        name: Option<String>,
+        query: &HashMap<String, String>,
+    ) -> Result<Busy, Response> {
+        let single = self.inner(|i| {
+            i.asked.push((path.into(), name.clone()));
+            i.single.clone()
+        });
+        if let Some(model) = single {
+            return Ok(Busy { of: None, model });
+        }
+        let Some(id) = name.filter(|n| !n.is_empty()) else {
+            return Err(refused(400, "model name is missing from the request"));
+        };
+        let autoload = match query.get("autoload") {
+            Some(v) => v == "true" || v == "1",
+            None => self.inner(|i| i.autoload),
+        };
+        let mut loading = false;
+        loop {
+            let now = self.inner(|i| i.entry(&id).map(|e| (e.status, e.failed)));
+            match now {
+                None => return Err(refused(400, &format!("model '{id}' not found"))),
+                Some((Status::Loaded, _)) => {
+                    let model = self.inner(|i| {
+                        let e = i.entry(&id).unwrap();
+                        e.busy += 1;
+                        e.model.clone()
+                    });
+                    let of = Some(self.clone());
+                    return Ok(Busy { of, model });
+                }
+                Some((Status::Unloaded, _)) if !autoload => {
+                    return Err(refused(400, "model is not loaded"));
+                }
+                Some((Status::Loading, _)) if !autoload => {
+                    return Err(refused(400, &format!("model name={id} is not running")));
+                }
+                Some((Status::Unloaded, true)) if loading => {
+                    return Err(refused(500, &format!("model name={id} failed to load")));
+                }
+                Some((Status::Unloaded, _)) => {
+                    if self.inner(|i| i.start(&id)) {
+                        loading = true;
+                        self.load(id.clone());
+                    }
+                }
+                Some((Status::Loading, _)) => loading = true,
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Goes on when the request that asked for it is gone.
+    fn load(&self, id: String) {
+        let fake = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(fake.inner(|i| i.takes)).await;
+            fake.inner(|i| {
+                if let Some(e) = i.entry(&id) {
+                    e.failed = e.model.broken;
+                    e.status = if e.failed {
+                        Status::Unloaded
+                    } else {
+                        Status::Loaded
+                    };
+                }
+            });
+        });
+    }
+}
+
+/// A model while it answers a request, which keeps it loaded.
+struct Busy {
+    of: Option<FakeRouter>,
+    model: FakeModel,
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if let Some(router) = &self.of {
+            router.inner(|i| {
+                if let Some(e) = i.entry(&self.model.id) {
+                    e.busy -= 1;
+                }
+            });
+        }
+    }
+}
+
+fn refused(code: u16, message: &str) -> Response {
+    let kind = if code == 400 {
+        "invalid_request_error"
+    } else {
+        "server_error"
+    };
+    let error = json!({"error": {"code": code, "message": message, "type": kind}});
+    (StatusCode::from_u16(code).unwrap(), Json(error)).into_response()
+}
+
+async fn props(State(f): State<FakeRouter>, Query(q): Params) -> Response {
+    let model = q.get("model").cloned();
+    let (single, autoload, max) = f.inner(|i| (i.single.is_some(), i.autoload, i.max));
+    if model.is_none() && !single {
+        f.inner(|i| i.asked.push(("/props".into(), None)));
+        return Json(json!({
+            "role": "router", "max_instances": max, "models_autoload": autoload,
+            "model_alias": "llama-server", "model_path": "none",
+            "default_generation_settings": {"params": null, "n_ctx": 0},
+            "build_info": "b9999-fake",
+        }))
+        .into_response();
+    }
+    match f.answers("/props", model, &q).await {
+        Err(e) => e,
+        Ok(b) => Json(json!({
+            "default_generation_settings": {"params": {}, "n_ctx": b.model.context},
+            "total_slots": b.model.slots,
+            "model_alias": b.model.id,
+            "model_path": format!("/models/{}.gguf", b.model.id),
+            "modalities": {"vision": b.model.vision, "audio": false},
+            "media_marker": marker(&b.model.id),
+            "build_info": "b9999-fake",
+            "is_sleeping": false,
+        }))
+        .into_response(),
+    }
+}
+
+async fn list(State(f): State<FakeRouter>) -> Json<Value> {
+    f.inner(|i| {
+        i.asked.push(("/models".into(), None));
+        let entry = |e: &Entry| {
+            let value = match e.status {
+                Status::Unloaded => "unloaded",
+                Status::Loading => "loading",
+                Status::Loaded => "loaded",
+            };
+            let mut status = json!({"value": value, "args": []});
+            if e.failed {
+                status["failed"] = json!(true);
+                status["exit_code"] = json!(1);
+            }
+            let inputs = if e.model.vision {
+                json!(["text", "image"])
+            } else {
+                json!(["text"])
+            };
+            json!({
+                "id": e.model.id, "aliases": [], "object": "model", "owned_by": "llamacpp",
+                "status": status, "context_length": e.model.context,
+                "architecture": {"input_modalities": inputs, "output_modalities": ["text"]},
+            })
+        };
+        let mut data: Vec<Value> = i.models.iter().map(entry).collect();
+        data.push(json!({
+            "id": "half-downloaded", "aliases": [], "object": "model",
+            "status": {"value": "incomplete", "args": []},
+        }));
+        Json(json!({"object": "list", "data": data}))
+    })
+}
+
+fn model_of(body: &Value) -> Option<String> {
+    Some(body.get("model")?.as_str()?.to_string())
+}
+
+async fn tokenize(State(f): State<FakeRouter>, Query(q): Params, Json(b): Json<Value>) -> Response {
+    if let Err(e) = f.answers("/tokenize", model_of(&b), &q).await {
+        return e;
+    }
+    let words = b["content"].as_str().unwrap_or("").split_whitespace();
+    Json(json!({"tokens": vec![1; words.count()]})).into_response()
+}
+
+async fn completion(
+    State(f): State<FakeRouter>,
+    Query(q): Params,
+    Json(b): Json<Value>,
+) -> Response {
+    let busy = match f.answers("/completion", model_of(&b), &q).await {
+        Ok(busy) => busy,
+        Err(e) => return e,
+    };
+    f.inner(|i| {
+        i.requests.push(b);
+        i.log.push(format!("reply {}", busy.model.id));
+    });
+    let writes = Writes(f.clone(), busy);
+    let events = stream::unfold((f, writes, 0usize), |(f, writes, n)| async move {
+        if n > f.tokens.len() {
+            return None;
+        }
+        tokio::time::sleep(f.delay).await;
+        let data = match f.tokens.get(n) {
+            Some(t) => json!({"content": t, "stop": false}),
+            None => json!({"content": "", "stop": true, "stop_type": "eos"}),
+        };
+        let event = Ok::<_, Infallible>(format!("data: {data}\n\n"));
+        Some((event, (f, writes, n + 1)))
+    });
+    let body = axum::body::Body::from_stream(events);
+    ([("content-type", "text/event-stream")], body).into_response()
+}
+
+/// Logs the end of a reply, also when the client goes away.
+struct Writes(FakeRouter, Busy);
+
+impl Drop for Writes {
+    fn drop(&mut self) {
+        self.0
+            .inner(|i| i.log.push(format!("end {}", self.1.model.id)));
+    }
+}

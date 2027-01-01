@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A `llama-server` started without a model (#1198): a connection picks one
+//! of its models, and a reply waits while llama.cpp loads it.
+
+use rt_gen::fake_router::{FakeModel, FakeRouter};
+
+use super::*;
+
+const SMALL: &str = "org/small-GGUF:Q4_K_M";
+const BIG: &str = "big";
+
+fn models() -> [FakeModel; 2] {
+    let mut big = FakeModel::new(BIG, 16384, 1);
+    big.vision = true;
+    [FakeModel::new(SMALL, 4096, 2), big]
+}
+
+/// A chat on a router that has nothing loaded, with a connection for `model`.
+async fn router_with(tokens: &[&str], delay_ms: u64, model: &str) -> Gen<FakeRouter> {
+    let fake = FakeRouter::start(tokens, Duration::from_millis(delay_ms), &models()).await;
+    let url = fake.url();
+    setup_at(fake, &url, json!({"name": "Main", "model": model})).await
+}
+
+impl Gen<FakeRouter> {
+    async fn named(&self, name: &str) -> Value {
+        let all = self.connections().await;
+        all.into_iter().find(|c| c["name"] == name).unwrap()
+    }
+
+    async fn add_model(&self, op: &str, name: &str, model: &str) -> i64 {
+        let body = json!({"op_id": op, "url": self.fake.url(), "name": name, "model": model});
+        let (s, _, j) = send(&self.h.app, post_local("/api/connections", body)).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        assert_eq!(j["caps"]["model"], model, "{j}");
+        j["id"].as_i64().unwrap()
+    }
+
+    async fn check_again(&self, op: &str, c: &Value) -> (StatusCode, Value) {
+        let path = format!("/api/connections/{}/refresh", c["id"]);
+        let (s, _, j) = send(&self.h.app, post_local(&path, json!({"op_id": op}))).await;
+        (s, j)
+    }
+
+    /// Waits until the log has this line.
+    async fn until(&self, line: &str) {
+        for _ in 0..1000 {
+            if self.fake.log().iter().any(|l| l == line) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("no {line:?} in {:?}", self.fake.log());
+    }
+}
+
+#[tokio::test]
+async fn checking_a_router_lists_its_models_and_loads_none() {
+    let g = router_with(&["Hi."], 1, BIG).await;
+    let body = json!({"url": g.fake.url()});
+    let (s, _, j) = send(&g.h.app, post_local("/api/connections/probe", body)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["caps"]["kind"], "llamacpp");
+    assert_eq!(j["caps"]["models"], json!([SMALL, BIG]), "{j}");
+    assert_eq!(j["caps"]["model"], SMALL, "the first one: {j}");
+    // What the list says about a model that is not loaded.
+    let c = g.named("Main").await;
+    assert_eq!(c["caps"]["model"], BIG, "{c}");
+    assert_eq!(c["caps"]["context_length"], 16384);
+    assert_eq!(c["caps"]["vision"], true);
+    let (s, j) = g.check_again("op-again-r001", &c).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert!(g.fake.loads().is_empty(), "{:?}", g.fake.log());
+}
+
+#[tokio::test]
+async fn a_new_connection_starts_with_the_model_that_is_loaded() {
+    let g = router_with(&["Hi."], 1, SMALL).await;
+    g.fake.load_outside(BIG);
+    let body = json!({"url": g.fake.url()});
+    let (_, _, j) = send(&g.h.app, post_local("/api/connections/probe", body)).await;
+    assert_eq!(j["caps"]["model"], BIG, "{j}");
+    g.fake.load_outside(SMALL);
+    let c = g.named("Main").await;
+    let (_, c) = g.check_again("op-again-r002", &c).await;
+    assert_eq!(c["caps"]["model"], SMALL, "the pick stays: {c}");
+    assert_eq!(c["caps"]["parallel"], 2, "{c}");
+}
+
+#[tokio::test]
+async fn only_a_listed_model_can_be_picked_and_a_stale_pick_is_a_conflict() {
+    let g = router_with(&["Hi."], 1, SMALL).await;
+    let old = g.named("Main").await;
+    let (s, j) = g
+        .update("op-pick-r001", &old, json!({"model": "gone"}))
+        .await;
+    assert!(!s.is_success(), "{j}");
+    assert!(j["message"].as_str().unwrap().contains("gone"), "{j}");
+    let pick = json!({"model": BIG});
+    let (s, first) = g.update("op-pick-r002", &old, pick.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    let (_, again) = g.update("op-pick-r002", &old, pick).await;
+    assert_eq!(again["rev"], first["rev"]);
+    let (s, _) = g
+        .update("op-pick-r003", &old, json!({"model": SMALL}))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(g.named("Main").await["caps"]["model"], BIG);
+}
+
+#[tokio::test]
+async fn a_reply_says_that_its_model_loads_and_every_request_names_it() {
+    let g = router_with(&["Hi", "."], 1, BIG).await;
+    g.fake.set_takes(Duration::from_millis(400));
+    let (s, att) = g.attach(png_bytes(8, 8)).await;
+    assert_eq!(s, StatusCode::OK, "{att}");
+    let (s, j) = g
+        .say_with("op-say-r001", "What is this?", json!([att["hash"]]))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = g.new_reply("op-gen-r001").await;
+    let waits = g.loading(id).await;
+    assert_eq!(waits["progress"]["loading"], BIG, "{waits}");
+    assert_eq!(waits["status"], "queued");
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["output"], "Hi.");
+    assert_eq!(done["progress"], Value::Null);
+    assert_eq!(g.fake.log(), ["load big", "reply big", "end big"]);
+
+    let sent = g.fake.requests();
+    assert_eq!(sent[0]["model"], BIG);
+    let prompt = sent[0]["prompt"]["prompt_string"].as_str().unwrap();
+    assert!(prompt.contains("<__media_big__>"), "{prompt}");
+
+    // An exact token count is for that model too.
+    let path = format!("/api/chats/{}/prompt", g.chat);
+    let body = json!({"kind": "new", "exact": true});
+    let (s, _, p) = send(&g.h.app, post_local(&path, body)).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert!(p["exact_tokens"].as_u64().unwrap() > 0, "{p}");
+    assert_eq!(g.fake.asked("/tokenize"), [Some(BIG.to_string())]);
+}
+
+#[tokio::test]
+async fn an_exact_count_does_not_load_a_model() {
+    let g = router_with(&["Hi."], 1, BIG).await;
+    let path = format!("/api/chats/{}/prompt", g.chat);
+    let body = json!({"kind": "new", "exact": true});
+    let (s, _, p) = send(&g.h.app, post_local(&path, body)).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["exact_tokens"], Value::Null, "{p}");
+    assert!(g.fake.loads().is_empty());
+}
+
+#[tokio::test]
+async fn context_vision_and_slots_are_those_of_the_picked_model() {
+    let g = router_with(&["Hi."], 1, SMALL).await;
+    let big = g.add_model("op-conn-r001", "Big", BIG).await;
+    let small = g.named("Main").await["id"].as_i64().unwrap();
+    for id in [small, big] {
+        let job = g.text(id, false).await;
+        assert_eq!(g.finished(job).await["status"], "done");
+    }
+    let facts = |c: Value| {
+        let c = &c["caps"];
+        json!([c["model"], c["context_length"], c["vision"], c["parallel"]])
+    };
+    assert_eq!(
+        facts(g.named("Main").await),
+        json!([SMALL, 4096, false, 2]),
+        "what one slot has is not divided again"
+    );
+    assert_eq!(facts(g.named("Big").await), json!([BIG, 16384, true, 1]));
+}
+
+#[tokio::test]
+async fn two_models_write_at_the_same_time_and_each_keeps_its_slots() {
+    let g = router_with(&["a", "b", "c", "d", "e"], 60, SMALL).await;
+    let small = g.named("Main").await["id"].as_i64().unwrap();
+    let big = g.add_model("op-conn-r002", "Big", BIG).await;
+    let same = g.add_model("op-conn-r003", "Big too", BIG).await;
+    // The slots of a model are known once it was loaded.
+    for id in [small, big, same] {
+        let job = g.text(id, false).await;
+        assert_eq!(g.finished(job).await["status"], "done");
+    }
+    let before = g.fake.log().len();
+    let mut jobs = Vec::new();
+    for id in [big, same, small, small, small] {
+        jobs.push(g.text(id, false).await);
+    }
+    for id in jobs {
+        assert_eq!(g.finished(id).await["status"], "done");
+    }
+    let (mut now, mut most) = ([0, 0], [0, 0]);
+    let mut together = false;
+    for l in &g.fake.log()[before..] {
+        let (what, model) = l.split_once(' ').unwrap();
+        let of = usize::from(model == BIG);
+        match what {
+            "reply" => now[of] += 1,
+            "end" => now[of] -= 1,
+            _ => panic!("nothing has to load: {l}"),
+        }
+        most[of] = most[of].max(now[of]);
+        together |= now[0] > 0 && now[1] > 0;
+    }
+    assert_eq!(most, [2, 1], "{:?}", g.fake.log());
+    assert!(together, "{:?}", g.fake.log());
+}
+
+#[tokio::test]
+async fn stop_works_while_the_router_loads() {
+    let g = router_with(&["Hi."], 1, BIG).await;
+    g.fake.set_takes(Duration::from_secs(600));
+    let id = g.new_reply("op-gen-r002").await;
+    g.loading(id).await;
+    let path = format!("/api/generations/{id}/cancel");
+    let (s, _, j) = send(
+        &g.h.app,
+        post_local(&path, json!({"op_id": "op-stop-r001"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(g.finished(id).await["status"], "cancelled");
+    assert!(g.fake.requests().is_empty());
+    // The line is free again: another model of the router answers.
+    let small = g.add_model("op-conn-r004", "Small", SMALL).await;
+    g.fake.set_takes(Duration::from_millis(20));
+    let job = g.text(small, false).await;
+    assert_eq!(g.finished(job).await["status"], "done");
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_answer_is_an_error_that_names_it() {
+    type Break = fn(&FakeRouter);
+    let cases: [(Break, &str); 4] = [
+        (|f| f.set_broken(BIG, true), "memory"),
+        (|f| f.remove(BIG), "pick another model"),
+        (|f| f.no_autoload(), "--no-models-autoload"),
+        (
+            |f| f.restart_with(Some(FakeModel::new("other", 4096, 1))),
+            "Check",
+        ),
+    ];
+    for (break_it, says) in cases {
+        let g = router_with(&["Hi."], 1, BIG).await;
+        break_it(&g.fake);
+        let id = g.new_reply("op-gen-r003").await;
+        let error = g.error_of(id).await;
+        assert!(error.contains(BIG) && error.contains(says), "{error}");
+        assert!(g.fake.requests().is_empty(), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_load_over_the_limit_is_an_error() {
+    let g = router_with(&["Hi."], 1, BIG).await;
+    g.h.state.engine.set_load_limit(Duration::from_millis(500));
+    g.fake.set_takes(Duration::from_secs(600));
+    let id = g.new_reply("op-gen-r004").await;
+    let error = g.error_of(id).await;
+    assert!(
+        error.contains(BIG) && error.contains("did not load"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn without_loading_on_request_a_loaded_model_still_answers() {
+    let g = router_with(&["Hi."], 1, BIG).await;
+    g.fake.no_autoload();
+    g.fake.load_outside(BIG);
+    let id = g.new_reply("op-gen-r005").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+}
+
+#[tokio::test]
+async fn a_reply_does_not_wait_for_background_work_that_keeps_the_only_place() {
+    let g = router_with(&["a", "b", "c", "d"], 1000, BIG).await;
+    g.fake.set_max(1);
+    let small = g.add_model("op-conn-r005", "Small", SMALL).await;
+    let background = g.text(small, true).await;
+    g.until(&format!("reply {SMALL}")).await;
+    let id = g.new_reply("op-gen-r006").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    let log = g.fake.log();
+    let place = |what: &str| log.iter().position(|l| l == what).unwrap();
+    assert!(place("reply big") < log.len(), "{log:?}");
+    assert_ne!(
+        g.job(background).await["status"],
+        "done",
+        "it made room: {log:?}"
+    );
+    assert_eq!(g.finished(background).await["status"], "done");
+}
+
+#[tokio::test]
+async fn another_pick_while_a_model_loads_is_followed_and_stays() {
+    let g = router_with(&["Hi."], 1, BIG).await;
+    g.fake.set_takes(Duration::from_millis(600));
+    let id = g.new_reply("op-gen-r007").await;
+    g.loading(id).await;
+    let c = g.named("Main").await;
+    let (s, j) = g.update("op-pick-r004", &c, json!({"model": SMALL})).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.fake.requests()[0]["model"], SMALL);
+    assert_eq!(g.named("Main").await["caps"]["model"], SMALL);
+}
+
+#[tokio::test]
+async fn a_server_that_becomes_a_router_says_so_and_a_check_finds_its_models() {
+    let fake = FakeRouter::start(&["Hi."], Duration::from_millis(1), &models()).await;
+    fake.restart_with(Some(FakeModel::new("solo", 4096, 1)));
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({"name": "Main"})).await;
+    let id = g.new_reply("op-gen-r008").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    let sent = &g.fake.requests()[0];
+    assert!(sent.get("model").is_none(), "as before: {sent}");
+
+    g.fake.restart_with(None);
+    let id = g.new_reply("op-gen-r009").await;
+    let error = g.error_of(id).await;
+    assert!(error.contains("Check"), "{error}");
+    let c = g.named("Main").await;
+    let (s, c) = g.check_again("op-again-r003", &c).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    assert_eq!(c["caps"]["models"], json!([SMALL, BIG]), "{c}");
+    let id = g.new_reply("op-gen-r010").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+}

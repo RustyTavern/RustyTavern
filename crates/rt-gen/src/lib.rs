@@ -13,6 +13,8 @@ mod cut;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 #[cfg(any(test, feature = "fake"))]
+pub mod fake_router;
+#[cfg(any(test, feature = "fake"))]
 pub mod fake_services;
 pub mod gemini;
 pub mod horde;

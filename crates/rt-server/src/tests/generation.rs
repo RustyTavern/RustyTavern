@@ -2462,6 +2462,7 @@ mod group_turn;
 mod hidden_covered;
 mod instruction;
 mod knowledge;
+mod llama_router;
 mod locks;
 mod mcp;
 mod memory_books;

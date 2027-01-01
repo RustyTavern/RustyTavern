@@ -28,25 +28,66 @@ async fn admin(tokens: &[&str], delay_ms: u64, parallel: u32) -> Gen {
     setup_at(fake, &url, json!({})).await
 }
 
-impl Gen {
-    async fn connections(&self) -> Vec<Value> {
+impl<F> Gen<F> {
+    pub(super) async fn connections(&self) -> Vec<Value> {
         let (_, _, j) = send(&self.h.app, get("/api/connections", None)).await;
         j.as_array().unwrap().clone()
     }
 
-    /// The connection the chat uses, named after the model it found.
-    async fn first(&self) -> Value {
-        let all = self.connections().await;
-        all.into_iter().find(|c| c["name"] == "Small-7B").unwrap()
-    }
-
-    async fn update(&self, op: &str, c: &Value, change: Value) -> (StatusCode, Value) {
+    pub(super) async fn update(&self, op: &str, c: &Value, change: Value) -> (StatusCode, Value) {
         let mut body = change;
         body["op_id"] = json!(op);
         body["base_rev"] = c["rev"].clone();
         let path = format!("/api/connections/{}/update", c["id"]);
         let (s, _, j) = send(&self.h.app, post_local(&path, body)).await;
         (s, j)
+    }
+
+    /// Asks for text that belongs to no chat. Gives the job.
+    pub(super) async fn text(&self, connection: i64, background: bool) -> i64 {
+        let uid = self.me;
+        self.text_for(uid, connection, background).await
+    }
+
+    pub(super) async fn text_for(&self, uid: i64, connection: i64, background: bool) -> i64 {
+        let job = serde_json::from_value(json!({
+            "label": "Test", "messages": [{"role": "user", "content": "Hi."}],
+            "connection_id": connection, "background": background,
+        }))
+        .unwrap();
+        let store = &self.h.store;
+        let queued = store
+            .write(Durability::Full, move |tx| {
+                Ok(rt_engine::text::queue(tx, uid, "core:test", &job)?.id)
+            })
+            .await;
+        self.h.state.engine.wake();
+        queued.unwrap()
+    }
+
+    pub(super) async fn new_reply(&self, op: &str) -> i64 {
+        let (s, j) = self.generate(op, json!({"kind": "new"})).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        j["id"].as_i64().unwrap()
+    }
+
+    pub(super) async fn loading(&self, id: i64) -> Value {
+        self.wait(id, |j| j["progress"]["loading"].is_string())
+            .await
+    }
+
+    pub(super) async fn error_of(&self, id: i64) -> String {
+        let done = self.finished(id).await;
+        assert_eq!(done["status"], "error", "{done}");
+        done["error"].as_str().unwrap().to_string()
+    }
+}
+
+impl Gen {
+    /// The connection the chat uses, named after the model it found.
+    async fn first(&self) -> Value {
+        let all = self.connections().await;
+        all.into_iter().find(|c| c["name"] == "Small-7B").unwrap()
     }
 
     /// Picks a model for the chat's connection.
@@ -63,45 +104,6 @@ impl Gen {
         assert_eq!(s, StatusCode::OK, "{j}");
         assert_eq!(j["load_model"], model, "{j}");
         j["id"].as_i64().unwrap()
-    }
-
-    /// Asks for text that belongs to no chat. Gives the job.
-    async fn text(&self, connection: i64, background: bool) -> i64 {
-        let uid = self.me;
-        self.text_for(uid, connection, background).await
-    }
-
-    async fn text_for(&self, uid: i64, connection: i64, background: bool) -> i64 {
-        let job = serde_json::from_value(json!({
-            "label": "Test", "messages": [{"role": "user", "content": "Hi."}],
-            "connection_id": connection, "background": background,
-        }))
-        .unwrap();
-        let store = &self.h.store;
-        let queued = store
-            .write(Durability::Full, move |tx| {
-                Ok(rt_engine::text::queue(tx, uid, "core:test", &job)?.id)
-            })
-            .await;
-        self.h.state.engine.wake();
-        queued.unwrap()
-    }
-
-    async fn new_reply(&self, op: &str) -> i64 {
-        let (s, j) = self.generate(op, json!({"kind": "new"})).await;
-        assert_eq!(s, StatusCode::OK, "{j}");
-        j["id"].as_i64().unwrap()
-    }
-
-    async fn loading(&self, id: i64) -> Value {
-        self.wait(id, |j| j["progress"]["loading"].is_string())
-            .await
-    }
-
-    async fn error_of(&self, id: i64) -> String {
-        let done = self.finished(id).await;
-        assert_eq!(done["status"], "error", "{done}");
-        done["error"].as_str().unwrap().to_string()
     }
 }
 
