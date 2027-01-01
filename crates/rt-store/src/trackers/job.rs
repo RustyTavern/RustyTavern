@@ -372,10 +372,11 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 let edited = row.edited.as_ref().unwrap_or(&row.value);
                 let theirs = rules::without_taken_out(&tracker.fields, theirs, &row.value, edited);
                 rules::merge(&from, &mine, &theirs).map(|all| {
-                    // Without the person's changes, so they are still known
-                    // as theirs when the message is read once more.
-                    let mut value = rules::take_off(&before, &mine, &all).unwrap_or(theirs);
-                    let dropped = Dropped::take(&tracker.fields, &before, &mine, &all, &mut value);
+                    // The person's changes are still known as theirs when the
+                    // message is read once more: by the difference to `value`,
+                    // or in `dropped` where the answer changed the same.
+                    let value = rules::written(&before, &mine, &all).unwrap_or(theirs);
+                    let dropped = Dropped::take(&tracker.fields, &before, &mine, &all);
                     (value, Some(all), dropped)
                 })
             }

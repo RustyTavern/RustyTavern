@@ -1654,6 +1654,9 @@ fn a_character_taken_out_by_hand_is_out_again_when_the_model_listed_it() {
             assert_eq!(w.values(t)["5"]["Mira"], json!({"1": answer}));
             assert_eq!(again(w), json!({"5": {"You": {}}}));
         }
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        let others = json!({"5": {"Ash": {"1": 7}, "You": {}}});
+        assert_eq!(again(w), others, "beside another change");
         // What a person then changes of it is theirs, and no more than that.
         w.edit(t, json!({"5": {"Mira": {"3": "sad"}}}))?;
         assert_eq!(again(w)["5"]["Mira"], json!({"3": "sad"}));
@@ -1735,6 +1738,12 @@ fn a_character_taken_out_and_added_again_after_an_answer_has_only_the_new_values
         w.edit(t, json!({"5": {"Mira": null}}))?;
         w.edit(t, json!({"5": {"Mira": {"3": "sad"}}}))?;
         assert_eq!(again(w)["5"]["Mira"], json!({"3": "sad"}));
+        // The same for one that the state before does not have.
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        read_again(w, json!({"Ash": {"Health": 6}}));
+        w.edit(t, json!({"5": {"Ash": null}}))?;
+        w.edit(t, json!({"5": {"Ash": {"3": "sad"}}}))?;
+        assert_eq!(again(w)["5"]["Ash"], json!({"3": "sad"}));
         Ok(())
     });
 }
@@ -1782,6 +1791,28 @@ fn a_file_still_tells_what_a_person_changed_after_the_answer_changed_it_too() {
         assert_eq!(read["Mira"]["Mood"], "calm");
         assert_eq!(read["Ash"]["Health"], Value::Null);
         assert_eq!(read["Ash"]["Mood"], "sad");
+        // One that is not listed any more is not named as taken out by hand.
+        read_again(w, json!({"Mira": null}));
+        let file = trackers::export(w.c, w.user, w.chat)?;
+        let last = file.states.last().unwrap();
+        let read = &last.changed["stats"]["Characters"];
+        assert_eq!(read.get("Mira"), None);
+        Ok(())
+    });
+}
+
+#[test]
+fn everybody_taken_out_by_hand_stays_out_when_the_model_lists_somebody_new() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null, "You": null}}))?;
+        for answer in [3, 2] {
+            read_again(w, json!({"Bo": {"Health": answer}}));
+            assert_eq!(w.values(t), json!({"5": {"Bo": {"1": answer}}}));
+            let set = again(w)["5"].clone();
+            assert_eq!(set.get("Mira"), None);
+            assert_eq!(set.get("You"), None);
+        }
         Ok(())
     });
 }

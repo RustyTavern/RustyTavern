@@ -515,103 +515,182 @@ pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, St
 /// name stays, but no value that the person left alone.
 pub fn put_on(before: &Values, was: &Values, mine: &Values) -> Result<Values, String> {
     // A set that is empty by now still says who was taken out of it.
-    let mut mine = mine.clone();
-    for (key, _) in was.iter().filter(|(_, v)| v.is_object()) {
-        let empty = || Values::new().into();
-        mine.entry(key.clone()).or_insert_with(empty);
-    }
-    let mut out = join(was, &mine, before, Some(New::Mine));
-    out.retain(|_, v| v.as_object().is_none_or(|set| !set.is_empty()));
-    sized(out)
+    let mine = with_sets_of(mine, was);
+    sized(without_empty_sets(join(
+        was,
+        &mine,
+        before,
+        Some(New::Mine),
+    )))
 }
 
-/// The other way around, once the model answered: `all` without what the
-/// person had put on top of `before` to get `start`.
+/// The other way around: `all` without what the person had put on top of
+/// `before` to get `start`. Where `all` has another value than both, it is
+/// the one from `before`.
 pub fn take_off(before: &Values, start: &Values, all: &Values) -> Result<Values, String> {
     sized(join(start, before, all, Some(New::Theirs)))
 }
 
-/// Characters that a model dropped although a person had changed them, with
-/// what the person changed. The answer counts, so the state does not have
-/// them, but a model that reads the message again starts with them.
+/// What a model wrote, once it read a message from `start` and left `all`:
+/// [`take_off`], but what it changed is its own, also where the person had
+/// changed that too. [`Dropped`] keeps what they had there.
+pub fn written(before: &Values, start: &Values, all: &Values) -> Result<Values, String> {
+    // Who was taken out counts also when the model dropped everybody else.
+    let start = with_sets_of(start, before);
+    let all = with_sets_of(all, &start);
+    let new = Some(New::TheirsFirst);
+    sized(without_empty_sets(join(&start, before, &all, new)))
+}
+
+/// `values` with an empty set for each field for characters that only
+/// `other` has.
+fn with_sets_of(values: &Values, other: &Values) -> Values {
+    let mut out = values.clone();
+    for (key, _) in other.iter().filter(|(_, v)| v.is_object()) {
+        let empty = || Values::new().into();
+        out.entry(key.clone()).or_insert_with(empty);
+    }
+    out
+}
+
+fn without_empty_sets(mut values: Values) -> Values {
+    values.retain(|_, v| v.as_object().is_none_or(|set| !set.is_empty()));
+    values
+}
+
+/// What a person had changed before a model read the message, where the answer
+/// made something else of it: a value it changed too, a character it dropped,
+/// or one it listed although they had taken it out. The answer counts, so the
+/// state does not show these changes, but a model that reads the message again
+/// starts with them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dropped {
-    /// As they are in the state before the message.
+    /// As it is in the state before the message, only what was changed.
     pub was: Values,
     /// The same with the person's changes.
     pub mine: Values,
 }
 
 impl Dropped {
-    /// The characters of `start` that are not in `all`, what the update made
-    /// of it, and that differ from `before`. `value`, the model's own part,
-    /// loses every character the model dropped: one that it has and the
-    /// state does not counts as taken out by a person.
-    pub fn take(
-        fields: &[Field],
-        before: &Values,
-        start: &Values,
-        all: &Values,
-        value: &mut Values,
-    ) -> Option<Self> {
+    /// What differs between `before` and `start`, where `all`, what the update
+    /// made of it, is not as in `start`.
+    pub fn take(fields: &[Field], before: &Values, start: &Values, all: &Values) -> Option<Self> {
         let none = Values::new();
-        let (mut was, mut mine) = (Values::new(), Values::new());
+        let mut out = Self::values(fields, before, start, all);
         for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
             let key = f.key();
-            let (before, all) = (set(before, &key), set(all, &key));
-            let (mut old, mut new) = (Values::new(), Values::new());
-            let gone = |who: &String| !all.is_some_and(|set| has(set, who));
-            let start = set(start, &key).unwrap_or(&none);
-            for (who, v) in start.iter().filter(|(who, _)| gone(who)) {
-                let b = before.and_then(|set| entry(set, who));
-                // A name alone can come from a model as well, and then an
-                // answer without it is the end of it.
-                let changed = match b {
-                    Some(b) => b != v,
-                    None => v.as_object().is_some_and(|v| !v.is_empty()),
-                };
-                if !changed {
+            let of = |values| set(values, &key).unwrap_or(&none);
+            let (before, start, all) = (of(before), of(start), of(all));
+            let (mut was, mut mine) = (Values::new(), Values::new());
+            for (who, v) in start {
+                let (b, a) = (entry(before, who), entry(all, who));
+                let own = v.as_object().unwrap_or(&none);
+                if let Some(a) = a.and_then(Value::as_object) {
+                    let old = b.and_then(Value::as_object).unwrap_or(&none);
+                    let part = Self::values(&f.fields, old, own, a);
+                    if part.is_empty() {
+                        continue;
+                    }
+                    if b.is_some() {
+                        was.insert(who.clone(), part.was.into());
+                    }
+                    mine.insert(who.clone(), part.mine.into());
                     continue;
                 }
-                if let Some(b) = b {
-                    old.insert(who.clone(), b.clone());
-                }
-                new.insert(who.clone(), v.clone());
-            }
-            if let Some(Value::Object(set)) = value.get_mut(&key) {
-                set.retain(|who, _| !(has(start, who) && gone(who)));
-                if set.is_empty() {
-                    value.shift_remove(&key);
+                // A name alone can come from a model as well, and then an
+                // answer without it is the end of it.
+                if b.map_or(!own.is_empty(), |b| b != v) {
+                    if let Some(b) = b {
+                        was.insert(who.clone(), b.clone());
+                    }
+                    mine.insert(who.clone(), v.clone());
                 }
             }
-            if new.is_empty() {
+            // Taken out by the person, and listed by the model again.
+            for (who, b) in before {
+                if !has(start, who) && has(all, who) {
+                    was.insert(who.clone(), b.clone());
+                }
+            }
+            for (values, set) in [(&mut out.was, was), (&mut out.mine, mine)] {
+                if !set.is_empty() {
+                    values.insert(key.clone(), set.into());
+                }
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// The same for single values, without the sets of characters.
+    fn values(fields: &[Field], before: &Values, start: &Values, all: &Values) -> Self {
+        let (mut was, mut mine) = (Values::new(), Values::new());
+        for f in fields.iter().filter(|f| f.kind != FieldKind::Characters) {
+            let key = f.key();
+            let (b, m) = (before.get(&key), start.get(&key));
+            if b == m || all.get(&key) == m {
                 continue;
             }
-            if !old.is_empty() {
-                was.insert(key.clone(), old.into());
-            }
-            mine.insert(key, new.into());
+            was.extend(b.map(|v| (key.clone(), v.clone())));
+            mine.extend(m.map(|v| (key.clone(), v.clone())));
         }
-        (!mine.is_empty()).then_some(Self { was, mine })
+        Self { was, mine }
     }
 
-    /// The state before the message with the person's changes to them.
-    pub fn put_on(&self, before: &Values) -> Result<Values, String> {
-        put_on(before, &self.was, &self.mine)
+    fn is_empty(&self) -> bool {
+        self.was.is_empty() && self.mine.is_empty()
     }
 
-    /// Without the characters that `now` lists: a person added them again,
-    /// and then only what they wrote counts.
-    pub fn without(mut self, now: &Values) -> Option<Self> {
+    /// Where a model that reads the message again starts, as [`put_on`] has
+    /// it for `value` and `now`, with these changes too.
+    pub fn start(&self, before: &Values, value: &Values, now: &Values) -> Result<Values, String> {
+        let before = put_on(before, &self.was, &self.mine)?;
+        let mut out = put_on(&before, value, now)?;
+        // One they had taken out is there by name again, since the model
+        // listed it. That is the person's only if they changed it after that.
+        let none = Values::new();
+        for (key, v) in &mut out {
+            let Value::Object(names) = v else { continue };
+            let of = |values| set(values, key).unwrap_or(&none);
+            names.retain(|who, _| {
+                let taken_out = has(of(&self.was), who) && !has(of(&self.mine), who);
+                !taken_out || entry(of(value), who) != entry(of(now), who)
+            });
+        }
+        Ok(without_empty_sets(out))
+    }
+
+    /// Without the characters that a person added when they changed the state
+    /// from `was` to `now`: then only what they wrote counts.
+    pub fn without_added(mut self, was: &Values, now: &Values) -> Option<Self> {
+        let none = Values::new();
+        self.keep(|key, who| {
+            let of = |values| set(values, key).unwrap_or(&none);
+            has(of(was), who) || !has(of(now), who)
+        });
+        (!self.is_empty()).then_some(self)
+    }
+
+    /// `value`, what the model wrote, with the values from before the message
+    /// where the person had changed them too. Against the state as it is, that
+    /// tells a reader who cannot be given both that they are the person's.
+    pub fn take_off(&self, value: &Values) -> Result<Values, String> {
+        let none = Values::new();
+        let mut listed = self.clone();
+        // One that is not in `value` would count as taken out by the person.
+        listed.keep(|key, who| has(set(value, key).unwrap_or(&none), who));
+        take_off(&listed.was, &listed.mine, value)
+    }
+
+    /// Keeps the characters for which this holds, by the key of their field.
+    fn keep(&mut self, holds: impl Fn(&str, &str) -> bool) {
         for values in [&mut self.was, &mut self.mine] {
             for (key, v) in values.iter_mut() {
-                if let (Value::Object(own), Some(now)) = (v, set(now, key)) {
-                    own.retain(|who, _| !has(now, who));
+                if let Value::Object(set) = v {
+                    set.retain(|who, _| holds(key, who));
                 }
             }
-            values.retain(|_, v| v.as_object().is_some_and(|set| !set.is_empty()));
+            *values = without_empty_sets(std::mem::take(values));
         }
-        (!self.mine.is_empty()).then_some(self)
     }
 }
 
@@ -666,10 +745,12 @@ fn set<'a>(values: &'a Values, key: &str) -> Option<&'a Values> {
 /// The side of a [`join`] that can have characters, or a whole set of them,
 /// that the other side does not have because they came later. Otherwise the
 /// other side removed them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum New {
     Mine,
     Theirs,
+    /// The same, and where both changed a value, theirs counts.
+    TheirsFirst,
 }
 
 /// The value of a key, which can be a character's name in another case.
@@ -694,10 +775,16 @@ fn join(base: &Values, mine: &Values, theirs: &Values, new: Option<New>) -> Valu
             (Some(Value::Object(m)), None, Some(New::Mine)) => Some(within(m, &none).into()),
             _ if m == b => t.cloned(),
             _ if t == b => m.cloned(),
+            // A character the person had taken out and the model listed again:
+            // nothing of it is from before.
+            (Some(_), Some(t), Some(New::TheirsFirst)) if b.is_none() => Some(t.clone()),
             (Some(Value::Object(m)), Some(Value::Object(t)), _) => Some(within(m, t).into()),
-            (None, Some(Value::Object(t)), Some(New::Theirs)) => Some(within(&none, t))
-                .filter(|v| !v.is_empty())
-                .map(Value::from),
+            (None, Some(Value::Object(t)), Some(New::Theirs | New::TheirsFirst)) => {
+                Some(within(&none, t))
+                    .filter(|v| !v.is_empty())
+                    .map(Value::from)
+            }
+            _ if new == Some(New::TheirsFirst) => t.cloned(),
             _ => m.cloned(),
         };
         if let Some(value) = value {
