@@ -546,10 +546,12 @@ async fn a_program_that_was_started_later_does_not_settle_a_config() {
         assert_eq!(settle("Start", Some(now + 300)), Settled::Failed);
         assert_eq!(settle("B 7", Some(now + 5)), Settled::Loaded);
         assert_eq!(settle("B 7", None), Settled::Loaded, "it does not say");
-        // What it loaded before does not count next to the start model.
+        // What it loaded before is forgotten once it loads another one.
         loads::done(c, KOBOLD, "b.kcpps", &start).unwrap();
-        assert_eq!(settle("Start", Some(now + 5)), Settled::Failed);
+        let new = loads::settle(c, KOBOLD, "b.kcpps", &loaded("B 8", 1), None, None);
+        assert_eq!(new.unwrap(), Settled::NeedsStart);
         assert_eq!(known(), None);
+        assert_eq!(settle("Start", Some(now + 5)), Settled::Failed);
     })
     .await;
 }

@@ -219,12 +219,8 @@ fn came_up(
 
 /// Call it before the load is asked for, so a crash in between is known.
 /// `start` is what a check found with the start model loaded, moments ago,
-/// when the load needs it ([`settle`]). Then what `file` loaded before is no
-/// help any more, and can be the start model itself.
+/// when the load needs it ([`settle`]).
 pub fn begin(conn: &Connection, base_url: &str, file: &str, start: Option<&Value>) -> Result<()> {
-    if start.is_some() {
-        forget_facts(conn, base_url, file)?;
-    }
     conn.execute(
         "INSERT OR REPLACE INTO model_loads (address, file, asked_at, done, start)
          VALUES (?1, ?2, ?3, 0, ?4)",
@@ -303,7 +299,12 @@ pub fn settle(
                 }
                 true
             }
-            None => return Ok(Settled::NeedsStart),
+            None => {
+                // What it loaded before can be the start model itself. It goes
+                // now, because the job can end before the next load.
+                forget_facts(conn, base_url, file)?;
+                return Ok(Settled::NeedsStart);
+            }
         }
     };
     if right {
