@@ -11,6 +11,7 @@
   import { ApiError, http, newOpId, qs } from '../../lib/api/http';
   import type { ChatConnection, Connection, Entry, LockSource, ScopeView, SetResult } from '../../lib/api/types';
   import type { ChatState } from '../../lib/chat/chat.svelte';
+  import { REPLY_KINDS } from '../../lib/settings/picked.svelte';
   import { connectionInfo } from '../../lib/chat/connection.svelte';
   import { t } from '../../lib/i18n/index.svelte';
 
@@ -81,7 +82,7 @@
         ...scopes.map((scope) => http.get<ScopeView>('/api/settings' + qs({ scope }))),
       ]);
       connections = c;
-      presets = p.filter((x) => x.kind === 'generation' || x.kind === 'chat_completion');
+      presets = p.filter((x) => REPLY_KINDS.includes(x.kind));
       stored = Object.fromEntries(views.map((v) => [v.scope, v.entries]));
     } catch (e) {
       app.toast(errText(e), 'error');
@@ -173,7 +174,7 @@
               options={[
                 { value: '', label: t('chat.connection.notSet') },
                 ...presets.map((p) => ({ value: String(p.id), label: p.name })),
-                ...(missing(presets, current(scope, 'preset')) ? [{ value: current(scope, 'preset'), label: t('chat.connection.deletedOption') }] : [])
+                ...(missing(presets, current(scope, 'preset')) ? [{ value: current(scope, 'preset'), label: t('chat.connection.deletedPreset') }] : [])
               ]}
               onchange={(v) => save(scope, 'preset', v)}
             />
