@@ -43,6 +43,19 @@ impl Gen<FakeRouter> {
         (s, j)
     }
 
+    /// Waits until as many replies were asked for since `before` in the log.
+    async fn replies(&self, before: usize, count: usize) {
+        for _ in 0..4000 {
+            let log = self.fake.log();
+            let asked = log[before..].iter().filter(|l| l.starts_with("reply "));
+            if asked.count() >= count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("no {count} replies in {:?}", &self.fake.log()[before..]);
+    }
+
     /// Waits until the log has this line.
     async fn until(&self, line: &str) {
         for _ in 0..1000 {
@@ -178,7 +191,7 @@ async fn context_vision_and_slots_are_those_of_the_picked_model() {
 
 #[tokio::test]
 async fn two_models_write_at_the_same_time_and_each_keeps_its_slots() {
-    let g = router_with(&["a", "b", "c", "d", "e"], 60, SMALL).await;
+    let g = router_with(&["a", "b"], 1, SMALL).await;
     let small = g.named("Main").await["id"].as_i64().unwrap();
     let big = g.add_model("op-conn-r002", "Big", BIG).await;
     let same = g.add_model("op-conn-r003", "Big too", BIG).await;
@@ -188,10 +201,15 @@ async fn two_models_write_at_the_same_time_and_each_keeps_its_slots() {
         assert_eq!(g.finished(job).await["status"], "done");
     }
     let before = g.fake.log().len();
+    g.fake.hold(true);
     let mut jobs = Vec::new();
     for id in [big, same, small, small, small] {
         jobs.push(g.text(id, false).await);
     }
+    // All slots are in use, and the other two jobs wait for one.
+    g.replies(before, 3).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    g.fake.hold(false);
     for id in jobs {
         assert_eq!(g.finished(id).await["status"], "done");
     }
@@ -495,18 +513,19 @@ async fn a_check_finds_the_new_models_when_the_picked_one_is_gone() {
 #[tokio::test]
 async fn all_profiles_of_a_model_use_its_slots() {
     // Given a model with two slots, and a profile that has not written yet.
-    let g = router_with(&["a", "b", "c", "d"], 300, SMALL).await;
+    let g = router_with(&["a", "b"], 1, SMALL).await;
     let small = g.named("Main").await["id"].as_i64().unwrap();
     let other = g.add_model("op-conn-r011", "Other", SMALL).await;
     let job = g.text(small, false).await;
     assert_eq!(g.finished(job).await["status"], "done");
     let before = g.fake.log().len();
     // When it writes beside background work.
+    g.fake.hold(true);
     let background = g.text(small, true).await;
-    while g.fake.log().len() == before {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    g.replies(before, 1).await;
     let job = g.text(other, false).await;
+    g.replies(before, 2).await;
+    g.fake.hold(false);
     assert_eq!(g.finished(job).await["status"], "done");
     assert_eq!(g.finished(background).await["status"], "done");
     // Then both go on at the same time.

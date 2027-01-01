@@ -84,6 +84,8 @@ struct Inner {
     ending: bool,
     /// Replies end because they are as long as asked for.
     cut: bool,
+    /// Replies do not end for now.
+    held: bool,
     /// It was started again with this model only.
     single: Option<FakeModel>,
     /// Loads and replies, in the order they happened.
@@ -177,6 +179,7 @@ impl FakeRouter {
                 unloads: Duration::ZERO,
                 ending: false,
                 cut: false,
+                held: false,
                 single: None,
                 log: Vec::new(),
                 asked: Vec::new(),
@@ -214,6 +217,12 @@ impl FakeRouter {
     /// Whether replies are cut off by the length that was asked for.
     pub fn set_cut(&self, cut: bool) {
         self.inner(|i| i.cut = cut);
+    }
+
+    /// Keeps replies from ending until this is called with `false`. A test
+    /// that needs several at once then does not depend on how fast they start.
+    pub fn hold(&self, held: bool) {
+        self.inner(|i| i.held = held);
     }
 
     /// As after a start with another `--ctx-size`.
@@ -518,6 +527,9 @@ async fn completion(
             return None;
         }
         tokio::time::sleep(f.delay).await;
+        while n == f.tokens.len() && f.inner(|i| i.held) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         let data = match f.tokens.get(n) {
             Some(t) => json!({"content": t, "stop": false}),
             None if f.inner(|i| i.cut) => {
