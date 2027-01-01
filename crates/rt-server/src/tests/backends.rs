@@ -256,3 +256,39 @@ async fn a_new_address_marks_the_connections_it_could_not_check() {
     assert_eq!(now["caps"]["context_length"], 22);
     assert!(now["caps"].get("unchecked").is_none(), "{now}");
 }
+
+/// #1215: the address field sends only the address, and both API styles look
+/// the same to a check.
+#[tokio::test]
+async fn a_new_address_keeps_the_api_style() {
+    for style in ["openai_chat", "openai"] {
+        // Given a connection with two profiles in one style
+        let h = harness(AuthMode::Local).await;
+        let old = fake_models(&["m-1"], 2000, usize::MAX).await;
+        let new = fake_models(&["m-1"], 3000, usize::MAX).await;
+        let post = async |path: &str, body: serde_json::Value| {
+            let (s, _, j) = send(&h.app, post_local(path, body)).await;
+            assert_eq!(s, StatusCode::OK, "{j}");
+            j
+        };
+        for (i, url) in [&old, &new].into_iter().enumerate() {
+            let body = json!({"op_id": format!("op-approve-s{i}"), "url": url});
+            post("/api/endpoints/approve", body).await;
+        }
+        let body = json!({"op_id": "op-conn-s001", "url": old, "name": "a", "model": "m-1", "kind": style});
+        let first = post("/api/connections", body).await;
+        let path = format!("/api/connections/{}", first["id"]);
+        let body = json!({"op_id": "op-conn-s002", "name": "b", "settings": false});
+        post(&format!("{path}/duplicate"), body).await;
+        // When only the address changes
+        let body = json!({"op_id": "op-conn-s003", "base_rev": first["rev"], "url": new});
+        post(&format!("{path}/update"), body).await;
+        // Then both are there in the same style
+        let (_, _, list) = send(&h.app, get("/api/connections", None)).await;
+        for c in list.as_array().unwrap() {
+            assert_eq!(c["kind"], style, "{c}");
+            assert_eq!(c["caps"]["kind"], style, "{c}");
+            assert_eq!(c["caps"]["context_length"], 3000, "{c}");
+        }
+    }
+}

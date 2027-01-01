@@ -6,7 +6,7 @@
 
 use rt_core::settings::Scope;
 
-use super::tools::{CALL, Does, kobold};
+use super::tools::{CALL, Does, kobold, kobold_at};
 use super::*;
 
 impl<F> Gen<F> {
@@ -225,6 +225,35 @@ async fn a_tool_turned_off_in_the_profile_during_a_reply_does_not_run() {
 }
 
 #[tokio::test]
+async fn a_tool_turned_off_while_a_round_streams_is_not_offered_in_the_next() {
+    // Given a reply whose first round is being written, with a tool that is on
+    let replies: &[&[&str]] = &[&["Let me see. ", "Well. ", CALL], &["Done."]];
+    let (g, ran) = kobold_at(replies, Does::Answer, Duration::from_millis(300)).await;
+    g.allow_tool("always").await;
+    g.say("op-pr-say001", "Go on").await;
+    let (_, j) = g.generate("op-pr-gen001", json!({"kind": "new"})).await;
+    while g.fake.requests().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // When the profile turns the tool off before the model calls it
+    let off = Scope::Connection(g.profile().await);
+    g.store_in(off, "tool.probe", json!("off")).await;
+    let done = g.ended(&j["id"]).await;
+    // Then it does not run, and the next round does not describe it
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(ran.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let prompts: Vec<String> = g
+        .fake
+        .requests()
+        .iter()
+        .map(|r| r["prompt"].to_string())
+        .collect();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("Counts."), "{}", prompts[0]);
+    assert!(!prompts[1].contains("Counts."), "{}", prompts[1]);
+}
+
+#[tokio::test]
 async fn a_profile_cannot_turn_a_tool_on() {
     // Given a tool that is off for all chats
     let (g, _) = kobold(&[&["Done."]], Does::Answer).await;
@@ -386,4 +415,35 @@ async fn a_removed_connection_can_be_deleted_forever() {
             .await
             .unwrap();
     assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn deleting_a_connection_forever_says_when_a_part_was_kept() {
+    // Given a removed connection with a profile that wrote a reply and one that did not
+    let g = setup(&["Ok."], 1).await;
+    let p = g.profile().await;
+    let (_, j) = g.generate("op-pr-gen001", json!({"kind": "new"})).await;
+    g.ended(&j["id"]).await;
+    let body = json!({"op_id": "op-pr-dup001", "name": "Second", "settings": true});
+    g.done_ok(&format!("/api/connections/{p}/duplicate"), body)
+        .await;
+    let list = g.fetch("/api/connections").await;
+    let all: Vec<Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| json!({"id": c["id"], "base_rev": c["rev"]}))
+        .collect();
+    let body = json!({"op_id": "op-pr-rem001", "profiles": all});
+    g.done_ok(&format!("/api/connections/{p}/remove"), body)
+        .await;
+    // When it is deleted forever
+    let body = json!({"op_id": "op-pr-pur001", "kind": "connection", "id": p});
+    let done = g.done_ok("/api/trash/purge", body).await;
+    // Then the answer says that only a part is gone
+    assert_eq!(done, json!({"purged": false, "partly": true}));
+    // And again, when nothing more can go, that all of it was kept
+    let body = json!({"op_id": "op-pr-pur002", "kind": "connection", "id": p});
+    let done = g.done_ok("/api/trash/purge", body).await;
+    assert_eq!(done, json!({"purged": false, "partly": false}));
 }
