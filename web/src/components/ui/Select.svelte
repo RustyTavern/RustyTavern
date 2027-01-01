@@ -38,7 +38,10 @@
     const below = window.innerHeight - r.bottom - 8;
     const above = r.top - 8;
     const up = below < 160 && above > below;
-    pos = { left: r.left, top: up ? r.top : r.bottom, width: r.width, maxHeight: Math.min(320, Math.max(120, up ? above : below)), up };
+    // A list wider than its button moves left instead of leaving the window.
+    const room = document.documentElement.clientWidth - 8 - (list?.offsetWidth ?? r.width);
+    const left = Math.max(8, Math.min(r.left, room));
+    pos = { left, top: up ? r.top : r.bottom, width: r.width, maxHeight: Math.min(320, Math.max(120, up ? above : below)), up };
   }
 
   function show() {
@@ -47,7 +50,11 @@
     const i = options.findIndex((o) => o.value === value && !o.disabled);
     active = i >= 0 ? i : options.findIndex((o) => !o.disabled);
     open = true;
-    queueMicrotask(() => list?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }));
+    // The list's own width is known only once it is drawn.
+    queueMicrotask(() => {
+      place();
+      list?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+    });
   }
 
   function close(refocus = false) {
@@ -163,10 +170,10 @@
   .select { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; background: var(--bg-2); padding: 8px 10px; min-height: 0; }
   .select::after { content: ''; flex: none; width: 6px; height: 6px; margin-left: auto; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg); }
   .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .select-list { position: fixed; z-index: 1000; list-style: none; margin: 2px 0; padding: 4px 0; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 4px 16px var(--shadow); }
+  .select-list { position: fixed; width: max-content; max-width: calc(100% - 16px); z-index: 1000; list-style: none; margin: 2px 0; padding: 4px 0; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 4px 16px var(--shadow); }
   li { padding: 0 6px; }
   .head { padding: 6px 6px 2px; font-size: var(--text-sm); font-weight: 600; opacity: 0.75; text-transform: uppercase; letter-spacing: 0.04em; }
-  li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 6px; min-height: 0; border-radius: var(--radius-sm); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li button { display: block; width: 100%; text-align: left; background: none; border: none; padding: 6px; min-height: 0; border-radius: var(--radius-sm); cursor: pointer; overflow-wrap: anywhere; }
   li.active > button { background: var(--panel); }
   li.chosen > button { color: var(--accent); }
   li.off > button { opacity: 0.5; cursor: default; }

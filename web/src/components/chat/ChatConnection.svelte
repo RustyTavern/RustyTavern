@@ -191,12 +191,12 @@
   .conn.gone { border-color: var(--danger); }
   @media (max-width: 480px) { .conn .from { display: none; } }
   .modal { position: fixed; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; padding: 12px; }
-  .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(480px, 100%); max-height: 90%; overflow-y: auto; display: grid; gap: 10px; }
+  .dialog { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; width: min(480px, 100%); max-height: 90%; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   header { display: flex; align-items: center; }
   h2 { margin: 0; font-size: var(--text-xl); flex: 1; }
   .small { font-size: var(--text-sm); margin: 0; }
-  .now { margin: 0; font-size: var(--text-md); }
-  fieldset { border: 1px solid var(--border); border-radius: var(--radius-md); display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; }
+  .now { margin: 0; font-size: var(--text-md); overflow-wrap: anywhere; }
+  fieldset { border: 1px solid var(--border); border-radius: var(--radius-md); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 8px; min-width: 0; }
   legend { font-size: var(--text-md); }
-  label { display: grid; gap: 2px; font-size: var(--text-sm); }
+  label { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 2px; font-size: var(--text-sm); }
 </style>
