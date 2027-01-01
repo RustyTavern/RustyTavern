@@ -25,19 +25,26 @@ fn own_books(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
 /// What the texts that a copy gets tell of besides the messages they cover.
 #[derive(Default)]
 pub(crate) struct ToldInCopies {
-    /// By the summary and the memories.
+    /// By the summary and the memories that cover messages.
     pub(crate) ranges: Vec<Range>,
-    /// By each entry about a topic. It can tell of the whole rest of the chat.
-    pub(crate) topics: Vec<Vec<Range>>,
+    /// By each text that is used on every branch: an entry about a topic, and
+    /// a memory with no messages left. The rest of the chat can be between
+    /// those and the copy.
+    pub(crate) everywhere: Vec<Vec<Range>>,
+    /// Memories that the copy does not get, as what they tell of comes after
+    /// its end (#1165). They have no messages left that would say so.
+    pub(crate) behind: HashSet<i64>,
 }
 
 /// What the texts tell of that a copy of `path` gets. An item is only used
 /// where the message it was learned from is on the branch, so it tells of
-/// nothing beside it.
+/// nothing beside it. `later` says whether a range comes after the end of the
+/// copy.
 pub(crate) fn told_in_copies(
     conn: &Connection,
     chat_id: i64,
     path: &HashSet<i64>,
+    later: impl Fn(Range) -> bool,
 ) -> Result<ToldInCopies> {
     let here = |told: Vec<Told>| {
         let here = told.into_iter().filter(|t| t.chat_id == chat_id);
@@ -55,7 +62,14 @@ pub(crate) fn told_in_copies(
             let stays = m.chat_id == Some(chat_id)
                 && m.ranges.last().is_some_and(|r| !path.contains(&r.last));
             if m.kind == MemoryKind::Topic {
-                told.topics.push(here(m.tells_of));
+                told.everywhere.push(here(m.tells_of));
+            } else if m.kind == MemoryKind::Memory && m.ranges.is_empty() {
+                let ranges = here(m.tells_of);
+                if ranges.iter().any(|r| later(*r)) {
+                    told.behind.insert(m.id);
+                } else {
+                    told.everywhere.push(ranges);
+                }
             } else if !stays && !m.kind.is_item() {
                 told.ranges.extend(here(m.tells_of));
             }
@@ -67,8 +81,8 @@ pub(crate) fn told_in_copies(
 /// Copies the books of a chat to a copy of it. `map` maps old message ids
 /// to the copies, and `all` also those beside the branch that is copied,
 /// which only say who missed what a text tells of. A memory whose messages
-/// were not all copied stays behind; when that is a combined one, those it
-/// was made from are used in the copy. Only the current texts are copied, as
+/// were not all copied stays behind, as does one in `stays`; when that is a
+/// combined one, those it was made from are used in the copy. Only the current texts are copied, as
 /// revision 1.
 pub(crate) fn copy_books(
     conn: &Connection,
@@ -77,6 +91,7 @@ pub(crate) fn copy_books(
     to_chat: i64,
     map: &HashMap<i64, i64>,
     all: &HashMap<i64, i64>,
+    stays: &HashSet<i64>,
 ) -> Result<()> {
     let now = now_secs();
     let mut copies: HashMap<i64, (i64, i64)> = HashMap::new();
@@ -94,20 +109,20 @@ pub(crate) fn copy_books(
         )?;
         let new_book = conn.last_insert_rowid();
         for mut m in entries::of_book(conn, book)? {
-            let (chat_id, ranges) = if m.chat_id == Some(from_chat) {
-                match copied_ranges(conn, &m.ranges, map)? {
-                    Some(r) => (Some(to_chat), r),
-                    None => {
-                        let off = m.made_from.iter().filter(|f| f.turned_off);
-                        behind.insert(m.id, off.map(|f| f.id).collect());
-                        if m.enabled {
-                            free.push(m.id);
-                        }
-                        continue;
-                    }
-                }
+            let covers = if stays.contains(&m.id) {
+                None
+            } else if m.chat_id == Some(from_chat) {
+                copied_ranges(conn, &m.ranges, map)?.map(|r| (Some(to_chat), r))
             } else {
-                (m.chat_id, m.ranges.clone())
+                Some((m.chat_id, m.ranges.clone()))
+            };
+            let Some((chat_id, ranges)) = covers else {
+                let off = m.made_from.iter().filter(|f| f.turned_off);
+                behind.insert(m.id, off.map(|f| f.id).collect());
+                if m.enabled {
+                    free.push(m.id);
+                }
+                continue;
             };
             if m.kind.is_item() {
                 let Some(copy) = item_in_copy(&m, (from_chat, to_chat), map) else {
