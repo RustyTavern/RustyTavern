@@ -536,6 +536,25 @@ mod tests {
         assert_eq!(r.find("d"), None);
     }
 
+    /// An image that cannot be read is not a model that does not load.
+    #[test]
+    fn only_a_routers_refusals_are_explained() {
+        let http = |status, body: &str| BackendError::Http {
+            status,
+            body: body.into(),
+        };
+        let said = |t: &Target, e| explained(t, e).to_string();
+        let image = || http(500, "failed to load image or audio file");
+        let routed = target().with_router_model(Some("b".into()));
+        assert!(said(&target(), image()).contains("image or audio"));
+        assert!(said(&routed, image()).contains("image or audio"));
+        let failed = || http(500, "model name=b failed to load");
+        assert!(said(&routed, failed()).contains("not enough memory"));
+        assert!(said(&target(), failed()).contains("name=b"));
+        let unnamed = http(400, "model name is missing from the request");
+        assert!(said(&target(), unnamed).contains("Check again"));
+    }
+
     #[test]
     fn finish_reason_from_the_last_event() {
         use crate::Finish;

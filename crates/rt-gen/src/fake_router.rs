@@ -77,6 +77,8 @@ struct Inner {
     asked: Vec<(String, Option<String>)>,
     /// The bodies of the completion requests.
     requests: Vec<Value>,
+    /// So many of the next lists fail.
+    bad_lists: usize,
 }
 
 impl Inner {
@@ -136,6 +138,7 @@ impl FakeRouter {
                 log: Vec::new(),
                 asked: Vec::new(),
                 requests: Vec::new(),
+                bad_lists: 0,
             })),
         };
         let app = Router::new()
@@ -169,6 +172,11 @@ impl FakeRouter {
     /// As with `--models-max`.
     pub fn set_max(&self, max: usize) {
         self.inner(|i| i.max = max);
+    }
+
+    /// The next `n` requests for the list of models fail.
+    pub fn fail_lists(&self, n: usize) {
+        self.inner(|i| i.bad_lists = n);
     }
 
     pub fn set_broken(&self, id: &str, broken: bool) {
@@ -345,9 +353,13 @@ async fn props(State(f): State<FakeRouter>, Query(q): Params) -> Response {
     }
 }
 
-async fn list(State(f): State<FakeRouter>) -> Json<Value> {
+async fn list(State(f): State<FakeRouter>) -> Response {
     f.inner(|i| {
         i.asked.push(("/models".into(), None));
+        if i.bad_lists > 0 {
+            i.bad_lists -= 1;
+            return refused(503, "busy");
+        }
         let entry = |e: &Entry| {
             let value = match e.status {
                 Status::Unloaded => "unloaded",
@@ -375,7 +387,7 @@ async fn list(State(f): State<FakeRouter>) -> Json<Value> {
             "id": "half-downloaded", "aliases": [], "object": "model",
             "status": {"value": "incomplete", "args": []},
         }));
-        Json(json!({"object": "list", "data": data}))
+        Json(json!({"object": "list", "data": data})).into_response()
     })
 }
 

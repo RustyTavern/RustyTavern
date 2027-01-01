@@ -292,6 +292,166 @@ async fn a_reply_does_not_wait_for_background_work_that_keeps_the_only_place() {
 }
 
 #[tokio::test]
+async fn background_work_that_made_room_waits_until_the_reply_is_over() {
+    // Given a router with one place, which background work writes in.
+    let g = router_with(&["a", "b", "c", "d"], 300, BIG).await;
+    g.fake.set_max(1);
+    let small = g.add_model("op-conn-r006", "Small", SMALL).await;
+    let background = g.text(small, true).await;
+    g.until(&format!("reply {SMALL}")).await;
+    // When a reply needs another model.
+    let id = g.new_reply("op-gen-r011").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.finished(background).await["status"], "done");
+    // Then its model is loaded once, and the other one after it.
+    let (load, reply, end) = (
+        format!("load {SMALL}"),
+        format!("reply {SMALL}"),
+        format!("end {SMALL}"),
+    );
+    let (load, reply, end) = (load.as_str(), reply.as_str(), end.as_str());
+    assert_eq!(
+        g.fake.log(),
+        [
+            load,
+            reply,
+            end,
+            "load big",
+            "reply big",
+            "end big",
+            load,
+            reply,
+            end
+        ]
+    );
+}
+
+#[tokio::test]
+async fn background_work_does_not_unload_the_model_of_a_reply_that_is_on_its_way() {
+    // Given a router with one place, and a reply that loads its model there.
+    let g = router_with(&["a", "b"], 100, BIG).await;
+    g.fake.set_max(1);
+    g.fake.set_takes(Duration::from_millis(600));
+    let small = g.add_model("op-conn-r007", "Small", SMALL).await;
+    let id = g.new_reply("op-gen-r012").await;
+    g.loading(id).await;
+    // When background work needs another model meanwhile.
+    let background = g.text(small, true).await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    assert_eq!(g.finished(background).await["status"], "done");
+    // Then it loads that after the reply.
+    let log = g.fake.log();
+    assert_eq!(log[..3], ["load big", "reply big", "end big"], "{log:?}");
+    assert_eq!(g.fake.loads(), [BIG, SMALL]);
+}
+
+#[tokio::test]
+async fn one_place_takes_one_background_job() {
+    // Given a router with two places, and background work in both.
+    let all = ["a", "b", BIG].map(|id| FakeModel::new(id, 4096, 1));
+    let tokens = ["a", "b", "c", "d", "e", "f"];
+    let fake = FakeRouter::start(&tokens, Duration::from_millis(400), &all).await;
+    let url = fake.url();
+    let g = setup_at(fake, &url, json!({"name": "Main", "model": BIG})).await;
+    g.fake.set_max(2);
+    g.fake.set_takes(Duration::from_millis(600));
+    let mut jobs = Vec::new();
+    for (op, model) in [("op-conn-r008", "a"), ("op-conn-r009", "b")] {
+        // A chat without a pick uses the first by name.
+        let c = g.add_model(op, &format!("Other {model}"), model).await;
+        jobs.push(g.text(c, true).await);
+        g.until(&format!("reply {model}")).await;
+    }
+    // When a reply needs a third model.
+    let id = g.new_reply("op-gen-r013").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+    for job in jobs {
+        assert_eq!(g.finished(job).await["status"], "done");
+    }
+    // Then one of them makes room and the other one goes on.
+    let log = g.fake.log();
+    let begun = |m: &str| log.iter().filter(|l| **l == format!("reply {m}")).count();
+    assert_eq!(begun("a") + begun("b"), 3, "{log:?}");
+    assert_eq!(begun(BIG), 1);
+    let loads = g.fake.loads();
+    assert_eq!(loads.iter().filter(|l| *l == BIG).count(), 1, "{log:?}");
+}
+
+#[tokio::test]
+async fn waiting_for_another_reply_does_not_count_as_loading() {
+    // Given a reply that writes in the only place for longer than a load may
+    // take.
+    let g = router_with(&["a", "b", "c", "d"], 500, BIG).await;
+    g.fake.set_max(1);
+    (g.h.state.engine).set_load_limit(Duration::from_millis(1000));
+    let small = g.add_model("op-conn-r010", "Small", SMALL).await;
+    let first = g.text(small, false).await;
+    g.until(&format!("reply {SMALL}")).await;
+    // When another reply needs another model, then it waits for its turn.
+    let id = g.new_reply("op-gen-r014").await;
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(g.job(first).await["status"], "done");
+}
+
+#[tokio::test]
+async fn a_look_that_fails_while_the_model_loads_does_not_end_the_reply() {
+    let g = router_with(&["Hi."], 1, BIG).await;
+    g.fake.set_takes(Duration::from_millis(1200));
+    let id = g.new_reply("op-gen-r015").await;
+    g.until("load big").await;
+    g.fake.fail_lists(2);
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+}
+
+#[tokio::test]
+async fn a_check_finds_the_new_models_when_the_picked_one_is_gone() {
+    // Given a connection whose model is not there any more.
+    let g = router_with(&["Hi."], 1, BIG).await;
+    g.fake.remove(BIG);
+    // When it is checked again, or its address is saved again.
+    let c = g.named("Main").await;
+    let (s, j) = g.check_again("op-again-r004", &c).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    // Then it has the new list, and the pick stays until the user picks.
+    assert_eq!(j["caps"]["models"], json!([SMALL]), "{j}");
+    assert_eq!(j["caps"]["model"], BIG, "{j}");
+    let same = json!({"url": g.fake.url()});
+    let (s, j) = g.update("op-url-r001", &j, same).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(j["caps"]["model"], BIG, "{j}");
+    let error = g.error_of(g.new_reply("op-gen-r016").await).await;
+    assert!(error.contains("pick another model"), "{error}");
+    let (s, j) = g.update("op-pick-r005", &j, json!({"model": SMALL})).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let id = g.new_reply("op-gen-r017").await;
+    assert_eq!(g.finished(id).await["status"], "done");
+}
+
+#[tokio::test]
+async fn all_profiles_of_a_model_use_its_slots() {
+    // Given a model with two slots, and a profile that has not written yet.
+    let g = router_with(&["a", "b", "c", "d"], 300, SMALL).await;
+    let small = g.named("Main").await["id"].as_i64().unwrap();
+    let other = g.add_model("op-conn-r011", "Other", SMALL).await;
+    let job = g.text(small, false).await;
+    assert_eq!(g.finished(job).await["status"], "done");
+    let before = g.fake.log().len();
+    // When it writes beside background work.
+    let background = g.text(small, true).await;
+    while g.fake.log().len() == before {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let job = g.text(other, false).await;
+    assert_eq!(g.finished(job).await["status"], "done");
+    assert_eq!(g.finished(background).await["status"], "done");
+    // Then both go on at the same time.
+    let (reply, end) = (format!("reply {SMALL}"), format!("end {SMALL}"));
+    assert_eq!(g.fake.log()[before..], [&*reply, &*reply, &*end, &*end]);
+}
+
+#[tokio::test]
 async fn another_pick_while_a_model_loads_is_followed_and_stays() {
     let g = router_with(&["Hi."], 1, BIG).await;
     g.fake.set_takes(Duration::from_millis(600));
