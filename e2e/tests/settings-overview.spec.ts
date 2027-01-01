@@ -74,10 +74,10 @@ test('the connection, preset and persona are changed in place, and the next requ
     const top = (await inUse(page).boundingBox())!;
     expect(top.y + top.height).toBeLessThanOrEqual((await indexRow(page, 'Connections').boundingBox())!.y);
   }
-  await expect(pick(page, 'Connection')).toContainText('First');
+  await expect(pick(page, 'Profile')).toContainText('First');
   await expect(inUse(page).getByRole('button', { name: 'Add a persona' })).toBeVisible();
 
-  await choose(pick(page, 'Connection'), 'Second');
+  await choose(pick(page, 'Profile'), 'Second');
   await expect.poll(async () => (await entries()).connection?.value).toBe(second.id);
   await choose(pick(page, 'Preset'), 'Calm');
   await expect.poll(async () => (await entries()).preset?.value).toBe(calm.id);
@@ -93,7 +93,7 @@ test('the connection, preset and persona are changed in place, and the next requ
   expect((await sent()).prompt).toContain('Bo is a baker.');
 
   await env.api.setUserSetting('connection', first.id);
-  await expect(pick(page, 'Connection')).toContainText('First');
+  await expect(pick(page, 'Profile')).toContainText('First');
   await choose(pick(page, 'Preset'), 'None');
   await expect.poll(async () => 'preset' in (await entries())).toBe(false);
   expect((await sent()).temperature).not.toBe(0.35);
@@ -107,8 +107,8 @@ test('a preset of the connection is named, and so is a connection that was delet
   await env.api.post('/api/settings', { changes: [{ scope: `connection:${first.id}`, key: 'preset', value: calm.id, base_rev: 0 }] });
   await expect(inUse(page)).toContainText(`${first.name} uses Calm instead.`);
   await env.api.setUserSetting('connection', 999_999);
-  await expect(inUse(page)).toContainText('The connection you picked was deleted. Pick another one.');
-  await choose(pick(page, 'Connection'), first.name);
+  await expect(inUse(page)).toContainText('The profile you picked was deleted. Pick another one.');
+  await choose(pick(page, 'Profile'), first.name);
   await expect(inUse(page)).not.toContainText('was deleted');
 });
 

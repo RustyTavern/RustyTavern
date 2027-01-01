@@ -10,7 +10,7 @@ import type { PlainKey } from '../i18n/index.svelte';
  *  crates/rt-engine/src/prompt/options.rs, and `DEFAULT_BUDGET` in
  *  crates/rt-prompt/src/finish.rs and `DEFAULT_LIMIT` in
  *  crates/rt-core/src/grammar.rs. defaults.test.ts fails if they drift. */
-export const BUILT_IN = { maxTokens: 300, scanDepth: 2, finishBudget: 40, grammarLimit: 25 } as const;
+export const BUILT_IN = { maxTokens: 300, scanDepth: 2, finishBudget: 40, grammarLimit: 25, toolRounds: 5 } as const;
 
 /** Range of the finishing budget; the server clamps to the same
  *  (`MIN_BUDGET`, `MAX_BUDGET` in crates/rt-prompt/src/finish.rs). */
@@ -130,6 +130,19 @@ export const SYSTEM_PROMPT: Field = {
   help: 'settings.generation.help.systemPrompt',
   control: 'text',
   builtIn: 'settings.generation.systemPromptPlaceholder',
+};
+
+/** On Tools and skills for all chats, and on the page of a profile. The range
+ *  is that of `rt-engine/src/tools.rs`. */
+export const TOOL_ROUNDS_FIELD: Field = {
+  key: 'tool_rounds',
+  name: 'settings.tools.rounds',
+  help: 'settings.tools.roundsAbout',
+  control: 'number',
+  min: 1,
+  max: 20,
+  step: 1,
+  builtIn: BUILT_IN.toolRounds,
 };
 
 type Entries = Record<string, Entry>;

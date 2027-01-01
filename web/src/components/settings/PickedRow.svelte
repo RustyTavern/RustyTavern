@@ -32,7 +32,8 @@
   const note = $derived.by(() => {
     const { preset, connection } = picked.inUse ?? {};
     // The profile's own text takes the place of the main entry of the preset it picks.
-    if (f.control === 'text' && preset?.has_order && settings.entries['preset']?.value !== preset.id) return t('settings.generation.ownEntries', { name: preset.name });
+    const picks = picked.place.startsWith('connection:') && settings.entries['preset']?.value === preset?.id;
+    if (f.control === 'text' && preset?.has_order && !picks) return t('settings.generation.ownEntries', { name: preset.name });
     const closer = around?.closer;
     if (!closer) return undefined;
     const by = (closer.from.startsWith('preset:') ? preset?.name : connection?.name) ?? '';

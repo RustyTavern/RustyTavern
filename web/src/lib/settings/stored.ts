@@ -6,7 +6,7 @@
 import type { Connection, Entry } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import { isGeneric, SIZES, type Fonts, type Part } from '../theme/fonts';
-import { changedValue, UNITS, unsetting, type Field } from './generationFields';
+import { BUILT_IN, changedValue, UNITS, unsetting, type Field } from './generationFields';
 import { isChanged, levelName, longChats, recallLevel, ROWS, type LongChatKey } from './longChats';
 
 type Entries = Record<string, Entry>;
@@ -34,7 +34,7 @@ export interface Stored {
 }
 
 /** `DEFAULT_ROUNDS` in crates/rt-engine/src/tools.rs. */
-export const TOOL_ROUNDS = 5;
+export const TOOL_ROUNDS = BUILT_IN.toolRounds;
 /** Days between two looks for card updates. */
 export const CHECK_DAYS = 7;
 

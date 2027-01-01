@@ -162,7 +162,7 @@ describe('what was changed', () => {
       ['max_tokens', '400 tokens'], ['finish_sentences', 'On'], ['sampler.temperature', '0.9'], ['prompt_parts_order', 'Your own order'],
       ['instruct_format', 'chatml'], ['tool_rounds', '8'], ['lorebooks', '2 lorebooks'], ['summary_auto_every', '20 messages'],
       ['summary_connection', 'Kobold'], ['summary_position', 'Inside the history'], ['summary_depth', '6'], ['tracker_every', 'Off'],
-      ['tracker_connection', 'A deleted connection'], ['ui.theme', 'Light'], ['font.chat', 'Serif, 18 px'], ['notify.desktop', 'On'],
+      ['tracker_connection', 'A deleted profile'], ['ui.theme', 'Light'], ['font.chat', 'Serif, 18 px'], ['notify.desktop', 'On'],
       ['ui.tab_mode', 'Browser tabs'], ['ui.dialog_click_outside', 'Never'], ['library.check_interval_days', '14'],
       ['interop.sillytavern', 'Off'], ['card_folder', 'On'],
     ]);

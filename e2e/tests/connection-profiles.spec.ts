@@ -130,6 +130,35 @@ scenario('a profile shows what it follows and can go back to it', async ({ page 
   });
 });
 
+scenario('a profile wins over the preset it picks', async ({ page }) => {
+  await Given('a profile and its preset that both set the temperature and the order of the prompt', async () => {
+    const { id } = await byName('Slow');
+    const tales = (await env.api.get('/api/presets')).find((p: { name: string }) => p.name === 'Tales').id;
+    const order = (on: boolean) => [{ part: 'summary', on }];
+    await env.api.post('/api/settings', {
+      changes: [
+        { scope: `preset:${tales}`, key: 'sampler.temperature', value: 0.1, base_rev: 0 },
+        { scope: `preset:${tales}`, key: 'prompt_parts_order', value: order(false), base_rev: 0 },
+        { scope: `connection:${id}`, key: 'preset', value: tales, base_rev: 0 },
+        { scope: `connection:${id}`, key: 'sampler.temperature', value: 0.7, base_rev: 0 },
+        { scope: `connection:${id}`, key: 'prompt_parts_order', value: order(true), base_rev: 0 },
+      ],
+    });
+  });
+
+  const p = await When('its page is opened', () => profile(page, 'Slow'));
+
+  await Then('no row says that the preset is used instead', async () => {
+    await expect(p.getByTestId('reply-sampler.temperature')).toHaveValue('0.7');
+    await expect(p.getByTestId('prompt-order').getByRole('listitem').first()).toBeVisible();
+    await expect(p.getByText('Tales').filter({ visible: true })).toHaveCount(1);
+  });
+  await And('without its own temperature it shows the one of the preset', async () => {
+    await p.getByRole('button', { name: 'Reset Temperature' }).click();
+    await expect(p.getByTestId('reply-sampler.temperature')).toHaveAttribute('placeholder', '0.1');
+  });
+});
+
 scenario('a profile turns a tool off, and never on', async ({ page }) => {
   await Given('a tool that is on for all chats', () =>
     env.api.post('/api/settings', { changes: [{ scope: 'user', key: 'tool.roll_dice', value: 'always', base_rev: 0 }] }));
@@ -204,9 +233,9 @@ scenario('a style switch that joins two connections asks first', async ({ page }
   const chatty = page.locator('.cn .server').filter({ hasText: 'Chatty' });
   await When('it is switched to text', () => chatty.getByRole('checkbox', { name: 'Chat completions' }).click());
 
-  await Then('the page names what it becomes one with', () => expect(page.getByRole('dialog')).toContainText('Careful, Careful too, Quick'));
+  await Then('the page names what it becomes one with', () => expect(page.getByRole('alertdialog')).toContainText('Careful, Careful too, Quick'));
   await And('no leaves both as they are', async () => {
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
     await expect(chatty.getByRole('checkbox', { name: 'Chat completions' })).toBeChecked();
     expect((await byName('Chatty')).kind).toBe('openai_chat');
   });
@@ -217,7 +246,7 @@ scenario('removing a connection names its profiles, and the trash brings them ba
 
   await When('it is removed', async () => {
     await page.locator('.cn .server').filter({ hasText: 'Quick' }).getByRole('button', { name: 'Remove connection' }).click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('Careful, Careful too, Quick');
     await dialog.getByRole('button', { name: 'Remove' }).click();
   });

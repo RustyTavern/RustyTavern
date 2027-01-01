@@ -109,6 +109,7 @@ export const chat = {
       chat: 'set on this chat',
       group: 'set on the group',
       character: 'set on the character',
+      connection: 'set in the profile',
       user: 'your default',
       fallback: 'first in the list',
     },

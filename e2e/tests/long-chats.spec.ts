@@ -214,7 +214,7 @@ test('picks and texts are saved and reset too', { tag: '@phone' }, async ({ page
 
   await openFold(page, 'More tracker settings');
   const connection = (await env.api.get<any[]>('/api/connections'))[0];
-  await choose(page.getByRole('combobox', { name: 'Connection for trackers' }), connection.name);
+  await choose(page.getByRole('combobox', { name: 'Profile for trackers' }), connection.name);
   await expect.poll(async () => (await stored()).tracker_connection?.value).toBe(connection.id);
 
   await openFold(page, 'More memory settings');

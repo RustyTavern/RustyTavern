@@ -70,7 +70,7 @@ test('a chat uses it: its entries show in the inspector and reach the model', { 
   await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
   await page.getByTestId('chat-connection').click();
-  const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
+  const dialog = page.getByRole('dialog', { name: 'Profile and preset' });
   await choose(dialog.getByRole('combobox', { name: 'Preset for This chat' }), 'Haiku');
   await expect(dialog.getByTestId('chat-connection-now')).toContainText('Preset: Haiku (set on this chat).');
   await dialog.getByRole('button', { name: 'Close' }).click();
@@ -146,7 +146,7 @@ test('a preset that leaves no room still shows in the inspector', { tag: '@phone
   if (test.info().project.name === 'phone') await page.getByRole('button', { name: 'Chats', exact: true }).click();
   await page.locator('.list .row').filter({ hasText: 'Seed 000' }).click();
   await page.getByTestId('chat-connection').click();
-  const dialog = page.getByRole('dialog', { name: 'Connection and preset' });
+  const dialog = page.getByRole('dialog', { name: 'Profile and preset' });
   await choose(dialog.getByRole('combobox', { name: 'Preset for This chat' }), 'Huge');
   await expect(dialog.getByTestId('chat-connection-now')).toContainText('Preset: Huge (set on this chat).');
   await dialog.getByRole('button', { name: 'Close' }).click();
