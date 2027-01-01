@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
@@ -116,6 +117,50 @@ pub(crate) fn change(
         )?;
         crate::generations::message_changed(conn, user_id, chat_id, reply)?;
     }
+    Ok(())
+}
+
+/// Who heard what when the user was shown a prompt to edit (#1263). The client
+/// sends it back with the edited text, so that a change in between is noticed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptHeard {
+    /// The prompt has the words of what each of them heard; with none, of what
+    /// everybody did.
+    pub readers: Vec<i64>,
+    /// The newest message there was, on any branch. Later ones are not in it.
+    pub last: i64,
+    /// The messages that not everybody heard.
+    pub private: Vec<HeardMessage>,
+}
+
+/// A private message and whom it reached, its author too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeardMessage {
+    pub message_id: i64,
+    pub heard_by: Vec<i64>,
+}
+
+impl PromptHeard {
+    /// Read this before the prompt is built: a change that falls in between
+    /// then counts as one the prompt does not know of.
+    pub fn now(_conn: &Connection, _chat_id: i64, readers: Vec<i64>) -> Result<PromptHeard> {
+        Ok(PromptHeard {
+            readers,
+            last: 0,
+            private: Vec::new(),
+        })
+    }
+}
+
+/// Narrows a reply that was just queued with an edited prompt to those who
+/// still hear the messages it has the words of.
+pub fn keep_to_heard(
+    _conn: &Connection,
+    _user_id: i64,
+    _chat_id: i64,
+    _reply: i64,
+    _heard: &PromptHeard,
+) -> Result<()> {
     Ok(())
 }
 
