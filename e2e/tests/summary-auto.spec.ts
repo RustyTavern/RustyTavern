@@ -139,7 +139,7 @@ test('save without review: an update the length limit cut off waits and says so'
   await env.api.post(`/api/chats/${id}/messages`, { text: `more ${title}` });
   await reply(id);
   await expect(panel(page).getByRole('textbox', { name: 'Draft summary' })).toHaveValue('They crossed the river');
-  await expect(panel(page).getByTestId('summary-cut')).toContainText('its end is missing');
+  await expect(panel(page).getByTestId('summary-cut')).toContainText('reached the length limit');
   expect((await env.api.get<any>(`/api/chats/${id}/summary`)).summary).toBeNull();
 
   // A longer limit, and the whole text has no such notice.
