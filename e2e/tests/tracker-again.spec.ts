@@ -68,7 +68,7 @@ scenario('a first message read again starts from what the user added', { tag: '@
   await When('the user updates it again', () => updateAgain(page, 85));
 
   await Then('the request has Ash with 7 health', () => expect(notes()).toMatch(/"Ash": \{\s*"Health": 7\b/));
-  await And('nothing the model counted in the message before', () => expect(notes()).not.toContain(character.name));
+  await And('the character without the health the model counted before', () => expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": null`)));
   await And('the panel shows the new answer beside Ash', async () => {
     await expect(box(page, character.name)).toHaveValue('85');
     await expect(box(page, 'Ash')).toHaveValue('7');
@@ -85,5 +85,5 @@ scenario('a first message read again a second time starts from the same place', 
   await When('the user updates it again', () => updateAgain(page, 80));
 
   await Then('the request has Ash with 7 health', () => expect(notes()).toMatch(/"Ash": \{\s*"Health": 7\b/));
-  await And('nothing the model counted in the message before', () => expect(notes()).not.toContain(character.name));
+  await And('the character without the health the model counted before', () => expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": null`)));
 });

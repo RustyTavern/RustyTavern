@@ -1216,7 +1216,10 @@ fn a_first_message_read_again_starts_from_the_edit_alone_every_time() {
         w.update(health(90));
         w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
         for _ in 0..3 {
-            assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}, "You": {}}}));
+            assert_eq!(
+                again(w),
+                json!({"5": {"Ash": {"1": 7}, "Mira": {}, "You": {}}})
+            );
             w.end(&w.queue(w.plan(None, true).unwrap()), &health(90));
             let now = json!({"5": {"Ash": {"1": 7}, "Mira": {"1": 90}, "You": {}}});
             assert_eq!(w.values(t), now);
@@ -1231,7 +1234,7 @@ fn an_edit_before_the_first_update_is_all_that_reading_again_starts_from() {
         let t = w.on("stats");
         w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
         w.update(health(90));
-        assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}}}));
+        assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}, "Mira": {}}}));
         Ok(())
     });
 }
@@ -1254,7 +1257,7 @@ fn a_first_message_read_again_forgets_the_others_when_one_was_taken_out() {
         let t = w.on("stats");
         w.update(stats(json!({"Mira": {"Health": 90}, "Bo": {"Health": 1}})));
         w.edit(t, json!({"5": {"Bo": null}}))?;
-        assert_eq!(again(w), json!({"5": {"You": {}}}));
+        assert_eq!(again(w), json!({"5": {"Mira": {}, "You": {}}}));
         Ok(())
     });
 }
@@ -1294,7 +1297,36 @@ fn an_edit_while_a_first_message_is_read_again_leaves_the_new_answer() {
         w.end(&job, &health(85));
         assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 85}));
         assert_eq!(w.values(t)["5"]["Ash"], json!({"1": 7}));
-        assert_eq!(again(w), json!({"5": {"Ash": {"1": 7}, "You": {}}}));
+        assert_eq!(
+            again(w),
+            json!({"5": {"Ash": {"1": 7}, "Mira": {}, "You": {}}})
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn a_name_added_by_hand_stays_when_the_next_answer_leaves_it_out() {
+    with(|w| {
+        let t = w.on("stats");
+        w.edit(t, json!({"5": {"Ash": {}}}))?;
+        w.update(stats(json!({"Ash": {"Health": 50}})));
+        assert_eq!(again(w), json!({"5": {"Ash": {}}}));
+        w.end(&w.queue(w.plan(None, true).unwrap()), &health(9));
+        assert_eq!(w.values(t), json!({"5": {"Ash": {}, "Mira": {"1": 9}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn the_names_in_the_chat_stay_beside_an_edit_when_an_answer_changes_nothing() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(90));
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        w.end(&w.queue(w.plan(None, true).unwrap()), &json!({}));
+        let now = json!({"5": {"Ash": {"1": 7}, "Mira": {}, "You": {}}});
+        assert_eq!(w.values(t), now);
         Ok(())
     });
 }
