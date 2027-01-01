@@ -4,6 +4,7 @@
 // were. A copy of the chat that ends long before that does not get it.
 // Issue #1238: nor a combined memory made from it, also when that covers an
 // early message. What it was made from is used instead.
+// Issue #1255: also when the one of the deleted messages is gone for good.
 
 import { expect, test, type Page } from '@playwright/test';
 import { opId } from '../lib/api.ts';
@@ -33,25 +34,28 @@ test.afterAll(async () => {
 const row = (page: Page, text: string) => page.locator('article.msg').filter({ has: page.getByText(text, { exact: true }) }).filter({ visible: true });
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Memories' });
 
-/** A chat of five messages with a memory of the last `read`. The last two were deleted before it was saved. */
-async function chatWithMemory(read = 2, restore = false): Promise<number> {
+/** A chat of five messages with a memory of the last `read`. The last `gone` were deleted before it was saved. */
+async function chatWithMemory(read = 2, restore = false, gone = 2): Promise<number> {
   const character = (await env.api.get('/api/characters')).characters[0].id;
   const chat = (await env.api.post('/api/chats', { character_id: character })).chat_id as number;
   for (const text of ['alpha', 'bravo', 'charlie', 'delta', 'echo']) await env.api.post(`/api/chats/${chat}/messages`, { text });
   const { messages } = await env.api.get(`/api/chats/${chat}`);
-  const last = messages.slice(-2);
-  const job = await env.api.post(`/api/chats/${chat}/memory/drafts`, { range: { first: messages.at(-read).id, last: last[1].id }, book_id: null });
+  const last = messages.slice(-gone);
+  const job = await env.api.post(`/api/chats/${chat}/memory/drafts`, { range: { first: messages.at(-read).id, last: last.at(-1).id }, book_id: null });
   await expect.poll(async () => (await env.api.get(`/api/generations/${job.id}`)).status).toBe('done');
   await env.api.post(`/api/chats/${chat}/messages/delete`, { op_id: opId(), items: last.map((m: any) => ({ id: m.id, base_rev: m.rev })) });
   const saved = await env.api.post(`/api/memory/drafts/${job.id}/save`, { title: 'The gate', content: 'They opened the gate.', changed_ok: true });
-  expect(saved.memory.ranges).toHaveLength(read > 2 ? 1 : 0);
-  if (restore) await env.api.post(`/api/chats/${chat}/messages/restore`, { op_id: opId(), ids: last.map((m: any) => m.id) });
+  expect(saved.memory.ranges).toHaveLength(read > gone ? 1 : 0);
+  if (restore) {
+    await env.api.post(`/api/chats/${chat}/messages/restore`, { op_id: opId(), ids: last.map((m: any) => m.id) });
+    await env.api.post(`/api/chats/${chat}/head`, { op_id: opId(), message_id: last.at(-1).id });
+  }
   return chat;
 }
 
 /** The same chat, with that memory and one of `alpha` combined into one. */
-async function chatWithCombined(): Promise<number> {
-  const chat = await chatWithMemory();
+async function chatWithCombined(...of: Parameters<typeof chatWithMemory>): Promise<number> {
+  const chat = await chatWithMemory(...of);
   const [{ book, memories }] = await env.api.get<any[]>(`/api/chats/${chat}/memory`);
   const { messages } = await env.api.get(`/api/chats/${chat}`);
   const alpha = messages[1]; // After the greeting.
@@ -137,5 +141,33 @@ scenario('a copy up to the end of a memory gets it when messages it read after t
   await Then('the copy has the memory', async () => {
     await openMemories(page);
     await expect(panel(page).getByRole('button', { name: 'The gate', exact: true })).toBeVisible();
+  });
+});
+
+/**
+ * A memory of `alpha` combined with one of all messages, which were deleted
+ * before that one was saved and are back. Then it is deleted for good.
+ */
+async function chatWithPurgedSource(): Promise<number> {
+  const chat = await chatWithCombined(5, true, 5);
+  const now = (await env.api.get<any[]>(`/api/chats/${chat}/memory`)).flatMap((b) => b.memories);
+  const gate = now.find((m: any) => m.title === 'The gate');
+  await env.api.post('/api/trash/delete', { op_id: opId(), kind: 'memory', id: gate.id, base_rev: gate.rev });
+  await env.api.post('/api/trash/purge', { op_id: opId(), kind: 'memory', id: gate.id });
+  return chat;
+}
+
+scenario('a copy up to an early message gets nothing later when a source of a combined memory was deleted for good', async ({ page }) => {
+  await Given('a chat with a combined memory whose source that tells of every message was deleted for good', async () => open(page, await chatWithPurgedSource()));
+
+  const copy = await When('the chat is copied up to its first message', () => copyUpTo(page, 'alpha'));
+
+  await Then('the copy has the memory of the first message, turned on, and not the combined one', async () => {
+    const books = await env.api.get<any[]>(`/api/chats/${copy}/memory`);
+    expect(books.flatMap((b) => b.memories).map((m: any) => [m.title, m.enabled])).toEqual([['The road', true]]);
+  });
+  await And('it ends at that message', async () => {
+    await expect(row(page, 'alpha')).toBeVisible();
+    await expect(row(page, 'bravo')).toHaveCount(0);
   });
 });
