@@ -26,6 +26,7 @@ const MODEL_FACTS: &[&str] = &[
     "vision",
     "tools",
     UNCHECKED,
+    "missing",
 ];
 
 /// Set for a connection whose model could not be checked after the address
@@ -526,7 +527,7 @@ pub struct Probe<'a> {
     pub caps: &'a Value,
     /// The connection as it was when the probe started, when no revision
     /// guards the change: an answer from an old address must not bring that
-    /// address back.
+    /// address back, nor one about an old model that model.
     pub seen: Option<&'a ConnectionView>,
     /// For another address or kind: the other connections to the server, and
     /// what the probe found there for the model of each. One that is not
@@ -604,7 +605,9 @@ pub fn update(
         let kept = load.is_some() && load == current.load_model.as_deref();
         let before = kept.then(|| split(&current.caps).0);
         let model = facts_of_pick(conn, p.base_url, load, model, before)?;
-        save_model(conn, id, &model)?;
+        if p.seen.is_none_or(|seen| same_pick(seen, &current)) {
+            save_model(conn, id, &model)?;
+        }
         if moved {
             conn.execute(
                 "UPDATE api_servers SET kind = ?2, base_url = ?3 WHERE id = ?1",
@@ -679,6 +682,12 @@ fn mark_unchecked(conn: &Connection, server_id: i64, but: i64, new_address: bool
         )?;
     }
     Ok(())
+}
+
+/// Whether the user picked no other model between the two. KoboldCpp's
+/// `model` is what is loaded; the pick is a file, and has its own rules.
+fn same_pick(seen: &ConnectionView, now: &ConnectionView) -> bool {
+    seen.kind == "koboldcpp" || seen.caps.get("model") == now.caps.get("model")
 }
 
 fn save_model(conn: &Connection, id: i64, facts: &Value) -> Result<()> {

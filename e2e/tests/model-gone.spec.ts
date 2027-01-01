@@ -149,7 +149,7 @@ scenario('the service of a connection can be changed', async ({ page }) => {
     await connections(page);
     return f;
   });
-  await When('no service is picked for it', () => choose(card(page, fake).getByRole('combobox', { name: 'Service' }), 'Other OpenAI-compatible'));
+  await When('no service is picked for it', () => choose(card(page, fake).getByRole('combobox', { name: 'Service at' }), 'Other OpenAI-compatible'));
   await Then('its profile is not called vLLM', async () => {
     await expect(row(page, 'Quiet')).toContainText('OpenAI-compatible (text)');
     expect((await saved('Quiet')).caps.service).toBeUndefined();
@@ -163,7 +163,7 @@ scenario('a service that the server says it is not is refused', async ({ page })
     await connections(page);
     return f;
   });
-  const service = card(page, fake).getByRole('combobox', { name: 'Service' });
+  const service = card(page, fake).getByRole('combobox', { name: 'Service at' });
   await When('vLLM is picked for it', () => choose(service, 'vLLM'));
   await Then('an error says why', () => expect(page.getByText(/says it is KoboldCpp/)).toBeVisible());
   await And('nothing changes', () => expect(service).toContainText('Other OpenAI-compatible'));

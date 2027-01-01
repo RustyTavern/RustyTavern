@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The services the Connections page lists by name (GEN-10). Picking one
 // fills in its address and tells the server what to expect there.
-import type { BackendKind, BackendService } from '../api/types';
+import type { BackendKind, BackendService, Connection } from '../api/types';
 
 export interface ServicePreset {
   id: string;
@@ -33,6 +33,22 @@ export const SERVICES: readonly ServicePreset[] = [
 
 export function preset(id: string): ServicePreset | undefined {
   return SERVICES.find((s) => s.id === id);
+}
+
+/** The host of an address, or nothing for a broken one. */
+function hostOf(url: string): string | undefined {
+  try {
+    return new URL(url).host;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the user decides which service a connection is. Hosted ones are known by their address. */
+export function canPickService(c: Pick<Connection, 'kind' | 'base_url'>): boolean {
+  if (c.kind !== 'openai' && c.kind !== 'openai_chat') return false;
+  const host = hostOf(c.base_url);
+  return !SERVICES.some((s) => s.url && hostOf(s.url) === host);
 }
 
 /** The address box after picking `next`: its address, or what the user typed unless that came from `prev`. */

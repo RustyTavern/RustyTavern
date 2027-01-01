@@ -240,21 +240,28 @@ async fn a_new_address_marks_the_connections_it_could_not_check() {
         [(Some(33), false), (None, true), (None, true)]
     );
 
-    // When the address is one that answers again, and one is checked again
-    let body =
-        json!({"op_id": "op-conn-u003", "base_rev": list().await[0]["rev"], "url": lacks_one});
-    post(&update, body).await;
-    assert_eq!(caps().await[2], (None, true));
+    // When one is checked again there, where nothing answers now
     let again = format!("/api/connections/{}/refresh", ids[2]);
     let (s, _, _) = send(&h.app, post_local(&again, json!({"op_id": "op-conn-u004"}))).await;
     // Then a check that fails leaves the mark
     assert_eq!(s, StatusCode::BAD_GATEWAY);
     assert_eq!(caps().await[2], (None, true));
-    // And one that works takes it away
+
+    // When the address is one that answers again, and lacks its model
+    let body =
+        json!({"op_id": "op-conn-u003", "base_rev": list().await[0]["rev"], "url": lacks_one});
+    post(&update, body).await;
+    assert_eq!(caps().await[2], (None, true));
+    // Then a check says that the model is missing (#1235)
+    let now = post(&again, json!({"op_id": "op-conn-u006"})).await;
+    assert_eq!(now["caps"]["missing"], true);
+    assert_eq!(caps().await[2], (None, false));
+    // And picking one that is there takes that away
     let body = json!({"op_id": "op-conn-u005", "base_rev": list().await[2]["rev"], "model": "m-2"});
     let now = post(&format!("/api/connections/{}/update", ids[2]), body).await;
     assert_eq!(now["caps"]["context_length"], 22);
     assert!(now["caps"].get("unchecked").is_none(), "{now}");
+    assert!(now["caps"].get("missing").is_none(), "{now}");
 }
 
 /// #1215: the address field sends only the address, and both API styles look

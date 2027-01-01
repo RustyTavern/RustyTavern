@@ -53,7 +53,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         .collect();
     let chosen = match model {
         Some(m) if !ids.is_empty() && !ids.iter().any(|i| i == m) => {
-            return Err(BackendError::BadResponse(format!(
+            return Err(BackendError::NoModel(format!(
                 "Anthropic has no model named {m}"
             )));
         }
@@ -78,6 +78,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         admin: None,
         router: false,
         max_loaded: None,
+        missing: false,
     }))
 }
 

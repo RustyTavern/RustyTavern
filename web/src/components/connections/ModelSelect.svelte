@@ -6,10 +6,17 @@
   import type { Connection } from '../../lib/api/types';
   import { modelOptions, pickedModel } from '../../lib/connections/add';
 
-  let { profile, label, onpick }: { profile: Connection; label: string; onpick: (model: string) => void } = $props();
+  interface Props {
+    profile: Connection;
+    label: string;
+    /** Also show the only model of a server. */
+    single?: boolean;
+    onpick: (model: string) => void;
+  }
+  let { profile, label, single = false, onpick }: Props = $props();
 
   const value = $derived(pickedModel(profile));
-  const options = $derived(modelOptions(profile.caps, value));
+  const options = $derived(modelOptions(profile.caps, value, single));
 </script>
 
 {#if options.length > 12}

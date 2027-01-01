@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import type { Caps, Probed } from '../api/types';
-import { capsSummary, createBody, defaultModel, modelOptions } from './add';
+import { capsSummary, createBody, defaultModel, modelGone, modelOptions } from './add';
 
 const caps = (over: Partial<Caps> = {}): Caps => ({
   kind: 'koboldcpp',
@@ -58,6 +58,30 @@ describe('modelOptions', () => {
     const router = caps({ kind: 'llamacpp', router: true, models: ['a'] });
     expect(modelOptions(router, 'gone').map((o) => o.value)).toEqual(['gone', 'a']);
     expect(modelOptions(router, 'a')).toEqual([]);
+  });
+});
+
+describe('a model that is gone', () => {
+  const swapped = caps({ kind: 'openai', model: 'old', models: ['new'] });
+  it('is known by the mark of a check, or by a list that is whole', () => {
+    expect(modelGone(swapped)).toBe(true);
+    expect(modelGone(caps({ kind: 'openai', model: 'new', models: ['new'] }))).toBe(false);
+    const cut = Array.from({ length: 500 }, (_, i) => `m-${i}`);
+    expect(modelGone(caps({ kind: 'openai', model: 'old', models: cut }))).toBe(false);
+    expect(modelGone(caps({ kind: 'openai', model: 'old', models: cut, missing: true }))).toBe(true);
+  });
+  it('is not guessed where the list says less', () => {
+    expect(modelGone(caps({ kind: 'openai', model: 'old' }))).toBe(false);
+    expect(modelGone(caps({ kind: 'llamacpp', router: true, model: 'alias', models: ['a'] }))).toBe(false);
+    expect(modelGone(caps({ model: 'loaded', models: ['a.gguf'] }))).toBe(false);
+  });
+  it('stays in the choice next to the listed one', () => {
+    expect(modelOptions(swapped, 'old').map((o) => o.value)).toEqual(['old', 'new']);
+  });
+  it('a lone model is a choice only when asked for', () => {
+    const one = caps({ kind: 'openai', model: 'a', models: ['a'] });
+    expect(modelOptions(one, 'a')).toEqual([]);
+    expect(modelOptions(one, 'a', true).map((o) => o.value)).toEqual(['a']);
   });
 });
 

@@ -57,7 +57,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         .collect();
     let chosen = match model {
         Some(m) if !models.iter().any(|x| x == m) => {
-            return Err(BackendError::BadResponse(format!(
+            return Err(BackendError::NoModel(format!(
                 "NovelAI has no model named {m} for this account"
             )));
         }
@@ -81,6 +81,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         admin: None,
         router: false,
         max_loaded: None,
+        missing: false,
     }))
 }
 

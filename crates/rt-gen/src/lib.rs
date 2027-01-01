@@ -246,6 +246,10 @@ pub struct Caps {
     /// unloads one that does not write for the next one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_loaded: Option<u32>,
+    /// The backend does not list `model` any more, so the user has to pick
+    /// another one of `models`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 /// KoboldCpp's admin mode.
@@ -274,6 +278,9 @@ pub enum BackendError {
         "no supported backend answered at {0}; check the address (for OpenAI-compatible services, the API root such as https://host/v1), the API key, and that the backend is running"
     )]
     Unknown(String),
+    /// The backend answers, and does not list the model that was asked for.
+    #[error("{0}")]
+    NoModel(String),
     #[error(
         "KoboldCpp kept sending an earlier reply instead of a new one, so nothing was saved. Regenerate to try again, and restart KoboldCpp if this keeps happening."
     )]

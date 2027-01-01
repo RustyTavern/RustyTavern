@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, it } from 'vitest';
 import { backendName, canSwitchStyle } from '../api/backends';
-import { addressFor, preset, SERVICES } from './services';
+import { addressFor, canPickService, preset, SERVICES } from './services';
 
 describe('services', () => {
   it('lists every GEN-10 service, with an address or an example of one', () => {
@@ -23,5 +23,11 @@ describe('services', () => {
     expect(canSwitchStyle({ kind: 'openai_chat', service: 'groq' })).toBe(false);
     expect(canSwitchStyle({ kind: 'openai', service: 'vllm' })).toBe(true);
     expect(canSwitchStyle({ kind: 'openai' })).toBe(true);
+  });
+  it('lets the user pick one only where the address does not tell it', () => {
+    expect(canPickService({ kind: 'openai', base_url: 'http://127.0.0.1:5001/v1/' })).toBe(true);
+    expect(canPickService({ kind: 'openai_chat', base_url: 'https://openrouter.ai/api/v1/' })).toBe(false);
+    expect(canPickService({ kind: 'openai_chat', base_url: 'https://api.mistral.ai/v1/' })).toBe(false);
+    expect(canPickService({ kind: 'koboldcpp', base_url: 'http://127.0.0.1:5001/' })).toBe(false);
   });
 });

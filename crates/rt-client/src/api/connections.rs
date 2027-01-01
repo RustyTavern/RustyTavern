@@ -103,6 +103,11 @@ pub struct Caps {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub unchecked: bool,
+    /// The server does not list `model` any more. It stays until the user
+    /// picks another one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub missing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -306,6 +311,11 @@ pub struct UpdateConnection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<BackendKind>,
+    /// Another OpenAI-compatible service, for every connection with the same
+    /// `server_id`; an empty string for none with rules of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "BackendService | ''", optional)]
+    pub service: Option<String>,
 }
 
 /// Someone is writing in a chat. Derived on the client from generation
