@@ -169,6 +169,7 @@ pub fn tells_of(before: &[Told], memories: &[Memory]) -> Vec<Told> {
                 chat_id,
                 range,
                 source: false,
+                apart: false,
             })
         };
         let covered = m.chat_id.into_iter().flat_map(told);

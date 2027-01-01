@@ -48,7 +48,11 @@ struct Arc {
 /// What `m` tells of in the chat, in two parts. First what reaches into the
 /// messages it covers: a text saved after the last ones it read were deleted.
 /// That says where it belongs, also when those are back. Then the rest.
-fn near_and_far(conn: &Connection, chat_id: i64, m: &Memory) -> Result<(Vec<Range>, Vec<Range>)> {
+pub(super) fn near_and_far(
+    conn: &Connection,
+    chat_id: i64,
+    m: &Memory,
+) -> Result<(Vec<Range>, Vec<Range>)> {
     let (mut near, mut far) = (Vec::new(), Vec::new());
     for r in m.tells_of.iter().filter(|t| t.chat_id == chat_id) {
         let r = r.range;
@@ -68,6 +72,17 @@ fn near_and_far(conn: &Connection, chat_id: i64, m: &Memory) -> Result<(Vec<Rang
         }
     }
     Ok((near, far))
+}
+
+/// Whether a memory belongs after the end of a copy: some of what it tells of
+/// away from the messages it covers is there, or was for one that it was
+/// combined from.
+fn is_later(chat_id: i64, m: &Memory, far: &[Range], later: impl Fn(Range) -> bool) -> bool {
+    let apart = m
+        .tells_of
+        .iter()
+        .filter(|t| t.apart && t.chat_id == chat_id);
+    far.iter().copied().chain(apart.map(|t| t.range)).any(later)
 }
 
 /// What the texts tell of that a copy of `path` gets. An item is only used
@@ -105,7 +120,7 @@ pub(crate) fn told_in_copies(
                 told.everywhere.push(here(m.tells_of));
             } else if !stays(&m) && !m.kind.is_item() {
                 let (near, far) = near_and_far(conn, chat_id, &m)?;
-                if far.iter().any(|r| later(*r)) {
+                if is_later(chat_id, &m, &far, &later) {
                     told.behind.insert(m.id);
                 } else if m.kind == MemoryKind::Memory && !m.made_from.is_empty() {
                     let sources = m.made_from.iter().map(|f| f.id).collect();
@@ -127,7 +142,7 @@ pub(crate) fn told_in_copies(
     for &id in sources.difference(&in_books) {
         if let Some(m) = entries::anywhere(conn, user_id, id)?.filter(|m| !stays(m)) {
             let (_, far) = near_and_far(conn, chat_id, &m)?;
-            if far.iter().any(|r| later(*r)) {
+            if is_later(chat_id, &m, &far, &later) {
                 told.behind.insert(id);
             }
         }

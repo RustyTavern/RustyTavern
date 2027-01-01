@@ -1245,6 +1245,7 @@ async fn what_a_text_tells_of_deleted_messages_goes_along() {
                     last: gone,
                 },
                 source: false,
+                apart: false,
             };
             assert_eq!(s.tells_of, [told]);
             let book = memory_books::create(c, u, "Scenes", SettingScope::Chat(chat), 0)?.id;
@@ -1384,6 +1385,7 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
                 chat_id: chat,
                 range: Range { first, last },
                 source: false,
+                apart: false,
             };
             let new = NewMemory {
                 title: "The ferry".into(),
@@ -1435,6 +1437,48 @@ async fn a_topic_stays_one_and_knows_what_it_read() {
     assert_eq!(old.memory_books, books);
 }
 
+/// It says where a source that was deleted for good belonged (#1255).
+#[tokio::test]
+async fn what_a_memory_tells_of_apart_stays_so_in_the_copy() {
+    let a = world().await;
+    let b = Server::new().await;
+    let chat = a.chat;
+    a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let last = say(c, u, chat, "Off it goes.", None);
+            let new = NewMemory {
+                content: "The whole day.".into(),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range { first: last, last },
+                    source: false,
+                    apart: true,
+                }],
+                ..NewMemory::default()
+            };
+            memories::create(c, u, book, &new)?;
+            Ok(())
+        })
+        .await;
+    let sent = a.server.send(a.one_chat()).await;
+    let uid = sent.1.memory_books[0]
+        .memories
+        .iter()
+        .find(|m| m.now.content == "The whole day.")
+        .unwrap()
+        .meta
+        .uid
+        .clone();
+    b.receive(sent).await.unwrap();
+    let id = b.by_uid(uid).await;
+    b.w(move |c, u| {
+        assert!(memories::memory(c, u, id)?.tells_of[0].apart);
+        Ok(())
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn an_item_goes_along_with_its_character_and_messages() {
     let a = world().await;
@@ -1453,6 +1497,7 @@ async fn an_item_goes_along_with_its_character_and_messages() {
                     chat_id: chat,
                     range: Range { first: last, last },
                     source: true,
+                    apart: false,
                 }],
                 ..NewMemory::default()
             };
@@ -1789,6 +1834,7 @@ async fn copying_again_does_not_leave_the_old_fact_beside_the_new() {
                         last: at,
                     },
                     source: true,
+                    apart: false,
                 }],
                 ..NewMemory::default()
             };
@@ -1809,6 +1855,7 @@ async fn copying_again_does_not_leave_the_old_fact_beside_the_new() {
                         last: at,
                     },
                     source: true,
+                    apart: false,
                 }],
                 connection_id: None,
                 prompt: None,

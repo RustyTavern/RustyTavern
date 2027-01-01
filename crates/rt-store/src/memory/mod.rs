@@ -88,6 +88,11 @@ pub struct Told {
     /// where the text only may tell of these messages.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub source: bool,
+    /// A memory that this one was combined from, now gone for good, told of
+    /// these messages away from those it covered, which said where it belongs
+    /// (#1255). See [`combine::before_purge`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
 }
 
 /// The part of a range that `copy` has, by the ids it has there. `None` when
@@ -131,8 +136,10 @@ fn up_to(conn: &Connection, id: i64, first: i64) -> Result<Vec<i64>> {
 fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
     let mut all = before.to_vec();
     for t in more {
-        if !all.contains(&t) {
-            all.push(t);
+        let same = |a: &&mut Told| (a.chat_id, a.range, a.source) == (t.chat_id, t.range, t.source);
+        match all.iter_mut().find(same) {
+            Some(had) => had.apart |= t.apart,
+            None => all.push(t),
         }
     }
     all
