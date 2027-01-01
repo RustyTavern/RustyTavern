@@ -1293,6 +1293,86 @@ async fn copy_leaves_an_arc_behind_with_a_memory_it_was_made_from() {
     .await;
 }
 
+/// Moves a memory to the trash.
+fn bin(c: &Connection, u: i64, id: i64) {
+    let rev = entries::memory(c, u, id).unwrap().rev;
+    trash::delete(c, u, Kind::Memory, id, rev).unwrap();
+}
+
+/// The arc was written from it, so it still says where that belongs.
+#[tokio::test]
+async fn copy_leaves_an_arc_behind_with_a_source_that_is_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let all = with_told(c, u, chat, "all", &[(ids[0], ids[2])]);
+        let book = entries::memory(c, u, all)?.book_id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        combined(c, u, chat, "arc", &[first, all], covers(ids[0], ids[0]));
+        bin(c, u, all);
+        let (messages, memories) = held(c, u, chat, ids[0]);
+        assert_eq!(messages, pairs(&[("One", false)]));
+        assert_eq!(memories, pairs(&[("first", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// Ids of two branches can lie between each other.
+#[tokio::test]
+async fn copy_gets_few_messages_of_a_branch_written_between_those_an_arc_covers() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two"].map(|t| say(c, u, chat, t));
+        let mut side = vec![say_after(c, u, chat, "Side 0", Some(ids[0]))];
+        side.extend((1..30).map(|i| say(c, u, chat, &format!("Side {i}"))));
+        let late = with_told(c, u, chat, "late", &[(side[28], side[29])]);
+        delete(c, u, chat, &side[28..]);
+        let back = say_after(c, u, chat, "Back", Some(ids[1]));
+        let book = entries::memory(c, u, late)?.book_id;
+        let both = entries::create(c, u, book, &text("both", covers(ids[1], back)))?.id;
+        combined(c, u, chat, "arc", &[both, late], covers(ids[1], back));
+        let (messages, memories) = held(c, u, chat, back);
+        let gone: Vec<_> = messages.iter().filter(|m| m.1).map(|m| &*m.0).collect();
+        assert_eq!(gone, ["Side 0", "Side 29"]);
+        assert!(memories.contains(&("arc".into(), true)));
+        Ok(())
+    })
+    .await;
+}
+
+/// Nothing but the arc brings the messages it read right after what it covers.
+#[tokio::test]
+async fn copy_takes_an_arc_cut_short_with_its_source_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        let mut cut = text("cut", covers(ids[1], ids[1]));
+        cut.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[1],
+                last: ids[3],
+            },
+            source: false,
+        }];
+        let cut = entries::create(c, u, book, &cut)?.id;
+        delete(c, u, chat, &ids[2..]);
+        combined(c, u, chat, "arc", &[first, cut], covers(ids[0], ids[1]));
+        bin(c, u, cut);
+        let (messages, memories) = held(c, u, chat, ids[1]);
+        let all = [
+            ("One", false),
+            ("Two", false),
+            ("Three", true),
+            ("Four", true),
+        ];
+        assert_eq!(messages, pairs(&all));
+        assert_eq!(memories, pairs(&[("first", false), ("arc", true)]));
+        Ok(())
+    })
+    .await;
+}
+
 /// Nothing else in the book tells of those messages any more.
 #[tokio::test]
 async fn copy_with_an_arc_goes_by_what_it_tells_of_when_its_source_is_in_the_trash() {
@@ -1301,7 +1381,7 @@ async fn copy_with_an_arc_goes_by_what_it_tells_of_when_its_source_is_in_the_tra
         let late = entries::memory(c, u, arc)?.made_from;
         let mut late = late.iter().map(|f| entries::memory(c, u, f.id).unwrap());
         let late = late.find(|m| m.content == "late").unwrap();
-        trash::delete(c, u, Kind::Memory, late.id, late.rev)?;
+        bin(c, u, late.id);
         let other = say_after(c, u, chat, "Other", Some(ids[1]));
         let (messages, memories) = held(c, u, chat, other);
         let gone: Vec<_> = messages.iter().filter(|m| m.1).collect();
