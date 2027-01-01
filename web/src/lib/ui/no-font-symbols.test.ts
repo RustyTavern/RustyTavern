@@ -30,6 +30,6 @@ describe('symbols that need a font', () => {
   it('app.css hides the browser marker of every summary and draws its own', () => {
     const css = readFileSync(join(src, 'app.css'), 'utf8');
     expect(css).toMatch(/summary::-webkit-details-marker\s*\{\s*display:\s*none/);
-    expect(css).toMatch(/summary::before/);
+    expect(css).toMatch(/summary[^{]*::before/);
   });
 });

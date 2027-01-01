@@ -100,6 +100,13 @@ button.primary { background: var(--accent-2); border-color: var(--accent-2); col
 button.danger { color: var(--danger); }
 button.icon { background: transparent; border: 0; padding: 4px 8px; min-height: 0; color: var(--muted); }
 button.icon:hover { color: var(--text); }
+/* The browser's own disclosure marker is drawn from a font in some webviews
+   and shows as an empty box. Every summary gets a drawn triangle instead; a
+   summary that carries its own icon says so with class="drawn". */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary:not(.drawn)::before { content: ''; display: inline-block; width: 0; height: 0; margin-right: 8px; vertical-align: middle; border: 5px solid transparent; border-left: 8px solid currentColor; border-right: 0; transition: transform 0.1s; }
+details[open] > summary:not(.drawn)::before { transform: rotate(90deg); }
 input[type='text'], input[type='password'], input[type='search'], input[type='number'], input[type='url'], input:not([type]), textarea, select {
   background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; outline: none;
 }
