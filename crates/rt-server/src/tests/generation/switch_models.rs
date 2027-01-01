@@ -658,6 +658,28 @@ impl Gen {
         assert_eq!(done["status"], "done", "{done} {:?}", self.fake.log());
     }
 
+    /// `OTHER` loaded this model before somebody edited it.
+    async fn other_was(&self, model: &str, context: u32) {
+        let url = self.first().await["base_url"].as_str().unwrap().to_string();
+        let old = json!({"model": model, "context_length": context});
+        let write = move |tx: &rt_store::rusqlite::Transaction<'_>| {
+            rt_store::model_loads::done(tx, &url, OTHER, &old)?;
+            rt_store::model_loads::forget(tx, &url)
+        };
+        self.h.store.write(Durability::Full, write).await.unwrap();
+    }
+
+    /// Waits until KoboldCpp was asked for this many loads.
+    async fn asked_for(&self, loads: usize) {
+        for _ in 0..1000 {
+            if self.fake.loads().len() == loads {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("not {loads} loads: {:?}", self.fake.log());
+    }
+
     /// The last load was asked for an hour ago.
     async fn an_hour_later(&self) {
         let write = |tx: &rt_store::rusqlite::Transaction<'_>| {
@@ -720,13 +742,7 @@ async fn a_start_model_over_the_limit_is_not_loaded_again_for_a_config() {
 async fn a_changed_config_over_the_limit_is_used_in_the_end() {
     let (g, _) = configs().await;
     g.pick("op-pick-slow3", OTHER).await;
-    // What it loaded before it was changed.
-    let url = g.first().await["base_url"].as_str().unwrap().to_string();
-    let old = json!({"model": "Old-3B", "context_length": 2048});
-    let write = move |tx: &rt_store::rusqlite::Transaction<'_>| {
-        rt_store::model_loads::done(tx, &url, OTHER, &old)
-    };
-    g.h.store.write(Durability::Full, write).await.unwrap();
+    g.other_was("Old-3B", 2048).await;
     (g.h.state.engine).set_load_limit(Duration::from_millis(300));
     g.fake.set_load(FakeLoad::Hangs, Duration::ZERO);
     for op in ["op-gen-slow07", "op-gen-slow08", "op-gen-slow09"] {
@@ -811,4 +827,77 @@ async fn a_start_model_from_before_a_restart_is_loaded_again_for_a_config() {
     g.pick("op-pick-slow11", OTHER).await;
     g.answered("op-gen-slow21").await;
     assert_eq!(g.fake.loads(), [BIG, FIRST, FIRST, OTHER]);
+}
+
+/// Somebody starts KoboldCpp with another model while a reply still waits.
+#[tokio::test]
+async fn a_model_started_by_hand_during_a_load_is_not_taken_for_the_config() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-hand1", OTHER).await;
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(100));
+    g.fake.next_loads(&[FakeLoad::Works, FakeLoad::Hangs]);
+    let id = g.new_reply("op-gen-hand01").await;
+    g.asked_for(2).await;
+    g.an_hour_later().await;
+    g.fake.load_outside(&all[3]);
+    let error = g.error_of(id).await;
+    assert!(
+        error.contains("started again") && error.contains("\"Third-3B\""),
+        "{error}"
+    );
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+
+    // Nor is it what the config loads from now on.
+    g.answered("op-gen-hand02").await;
+    assert_eq!(g.fake.loads(), [FIRST, OTHER, FIRST, OTHER]);
+    assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
+}
+
+#[tokio::test]
+async fn an_edited_config_that_fails_is_not_the_start_model_it_used_to_load() {
+    let (g, _) = configs().await;
+    g.pick("op-pick-edit1", OTHER).await;
+    g.other_was("Small-7B", 4096).await;
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(100));
+    g.fake.next_loads(&[FakeLoad::Works, FakeLoad::Works]);
+    for op in ["op-gen-edit01", "op-gen-edit02"] {
+        let id = g.new_reply(op).await;
+        let error = g.error_of(id).await;
+        assert!(error.contains("came back with \"Small-7B\""), "{error}");
+    }
+    assert_eq!(g.fake.loads()[..3], [OTHER, FIRST, OTHER]);
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+}
+
+#[tokio::test]
+async fn an_edited_config_that_fails_after_the_limit_is_not_the_start_model() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-edit2", OTHER).await;
+    g.other_was("Small-7B", 4096).await;
+    (g.h.state.engine).set_load_limit(Duration::from_millis(600));
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(100));
+    let loads = [FakeLoad::Works, FakeLoad::Works, FakeLoad::Hangs];
+    g.fake.next_loads(&loads);
+    g.late("op-gen-edit03").await;
+    g.fake.load_outside(&all[0]);
+    let id = g.new_reply("op-gen-edit04").await;
+    let error = g.error_of(id).await;
+    assert!(error.contains("came back with \"Small-7B\""), "{error}");
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+}
+
+/// Then nothing tells who started the program, and the start model decides.
+#[tokio::test]
+async fn a_config_loads_on_a_kobold_that_gives_no_uptime() {
+    let (g, _) = configs().await;
+    g.fake.fail_uptime(usize::MAX);
+    g.pick("op-pick-noup1", OTHER).await;
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(100));
+    g.fake.next_loads(&[FakeLoad::Works, FakeLoad::Fails]);
+    let id = g.new_reply("op-gen-noup1").await;
+    let error = g.error_of(id).await;
+    assert!(error.contains("came back with \"Small-7B\""), "{error}");
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+    g.answered("op-gen-noup2").await;
+    assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
 }

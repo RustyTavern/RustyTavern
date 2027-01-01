@@ -6,6 +6,7 @@
 //! like the real one. Records each generate request so tests can check
 //! what was sent.
 
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -80,6 +81,8 @@ struct Admin {
     loading: Option<(Option<tokio::time::Instant>, FakeFile)>,
     takes: Duration,
     load: FakeLoad,
+    /// How the next loads go, before `load` counts again.
+    next: VecDeque<FakeLoad>,
     /// When the program that runs now was started.
     since: tokio::time::Instant,
     /// The next requests for the uptime that fail.
@@ -159,6 +162,7 @@ impl FakeKobold {
             load: FakeLoad::Works,
             since: tokio::time::Instant::now(),
             no_uptime: 0,
+            next: VecDeque::new(),
             no_start: false,
         });
         fake
@@ -300,6 +304,11 @@ impl FakeKobold {
         self.admin(|a| (a.load, a.takes) = (load, takes));
     }
 
+    /// How each of the next loads goes; after those it is as it was set.
+    pub fn next_loads(&self, loads: &[FakeLoad]) {
+        self.admin(|a| a.next = loads.iter().copied().collect());
+    }
+
     /// Somebody else loads another model.
     pub fn load_outside(&self, file: &FakeFile) {
         self.admin(|a| {
@@ -406,18 +415,19 @@ async fn reload_config(
         "initial_model" => (!a.no_start).then(|| a.started.clone()),
         _ => a.files.iter().find(|x| x.file == name).cloned(),
     };
-    let Some(wanted) = wanted.filter(|_| a.load != FakeLoad::Refused) else {
+    let load = a.next.pop_front().unwrap_or(a.load);
+    let Some(wanted) = wanted.filter(|_| load != FakeLoad::Refused) else {
         return Json(json!({"success": false}));
     };
     let now = tokio::time::Instant::now();
     let at = now + a.takes;
-    match a.load {
+    match load {
         // The start model gets a program of its own once the other one gave up.
         FakeLoad::Fails => a.since = at,
         FakeLoad::Ignored => {}
         _ => a.since = now,
     }
-    a.loading = match a.load {
+    a.loading = match load {
         FakeLoad::Fails => Some((Some(at), a.started.clone())),
         FakeLoad::Hangs => Some((None, wanted)),
         FakeLoad::Ignored => None,
