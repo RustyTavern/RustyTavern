@@ -47,6 +47,8 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {boolean} [vision] Says the model can see images (a KoboldCpp
  *   vision projector, or `image` in the OpenAI model's input modalities).
  * @property {string[]} [models] OpenAI: the models it lists.
+ * @property {string} [owner] OpenAI: what the list says owns the models, which
+ *   is how vLLM, TabbyAPI and KoboldCpp name themselves.
  * @property {FakeAdmin} [admin] KoboldCpp: started with `--admin --admindir`.
  * @property {FakeRouter} [router] llama.cpp: the models it can load.
  *
@@ -75,6 +77,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {(ms: number) => void} setDelay
  * @property {(polls: number) => void} setPolls
  * @property {(models: string[]) => void} setModels
+ * @property {(owner: string) => void} setOwner
  * @property {string[]} loads KoboldCpp files or llama.cpp models that were loaded.
  * @property {() => Promise<void>} close
  */
@@ -119,6 +122,7 @@ export async function startFakeModel(options = {}) {
   let delayMs = options.delayMs ?? 5;
   let polls = options.polls ?? 3;
   let models = options.models ?? ['fake-chat'];
+  let owner = options.owner;
   const thinking = tokens(options.thinking ?? '').map((t) => ({ reasoning_content: t }));
   const requests = [];
   const aborted = [];
@@ -206,6 +210,7 @@ export async function startFakeModel(options = {}) {
         data: models.map((id) => ({
           id,
           object: 'model',
+          ...(owner ? { owned_by: owner } : {}),
           context_length: 8192,
           architecture: { input_modalities: vision ? ['text', 'image'] : ['text'] },
         })),
@@ -354,6 +359,7 @@ export async function startFakeModel(options = {}) {
     setDelay: (ms) => (delayMs = ms),
     setPolls: (n) => (polls = n),
     setModels: (list) => (models = list),
+    setOwner: (o) => (owner = o),
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();
