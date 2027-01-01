@@ -41,11 +41,15 @@ async function newChat(title: string): Promise<number> {
   return chat_id;
 }
 
-async function openSummary(page: Page, title: string) {
+async function openChat(page: Page, title: string) {
   await page.goto(env.server.url);
   const chats = page.getByRole('button', { name: /^Chats/ });
   if (await chats.isVisible()) await chats.click();
   await page.locator('.list .row').first().click();
+  await openSummary(page, title);
+}
+
+async function openSummary(page: Page, title: string) {
   await expect(page.getByText(title, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Chat menu' }).click();
   await page.getByRole('menuitem', { name: 'Summary…' }).click();
@@ -61,7 +65,7 @@ scenario('a cut off draft that was finished by hand is not said to miss its end'
   const title = 'finished by hand';
   await Given('a draft the length limit cut off, finished and stored', async () => {
     const id = await newChat(title);
-    await openSummary(page, title);
+    await openChat(page, title);
     await summarize(page);
     await draftBox(page).fill(FINISHED);
     await draftBox(page).blur();
@@ -70,7 +74,11 @@ scenario('a cut off draft that was finished by hand is not said to miss its end'
       .toBe(FINISHED);
   });
 
-  await When('the app is loaded again and the summary opened', () => openSummary(page, title));
+  await When('the app is loaded again and the summary opened', async () => {
+    // The app opens the chat again by itself.
+    await page.reload();
+    await openSummary(page, title);
+  });
 
   await Then('the draft has the finished text', () => expect(draftBox(page)).toHaveValue(FINISHED));
   await And('the notice asks to check the end and does not say it is missing', async () => {
@@ -83,7 +91,7 @@ scenario('a cut off draft nobody edited says what happened and how to get a long
   const title = 'not edited';
   await Given('a chat with a very short longest summary', async () => {
     await newChat(title);
-    await openSummary(page, title);
+    await openChat(page, title);
   });
 
   await When('the model is cut off by it', () => summarize(page));
