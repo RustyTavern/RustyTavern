@@ -25,15 +25,24 @@ fn own_books(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
 /// What the texts that a copy gets tell of besides the messages they cover.
 #[derive(Default)]
 pub(crate) struct ToldInCopies {
-    /// By the summary and the memories that cover messages.
+    /// By the summary, and by memories right after the messages they cover.
     pub(crate) ranges: Vec<Range>,
-    /// By each text that is used on every branch: an entry about a topic, and
-    /// a memory with no messages left. The rest of the chat can be between
-    /// those and the copy.
+    /// By each text that can tell of any part of the chat: an entry about a
+    /// topic, a memory with no messages left, and one combined from such a
+    /// memory. The rest of the chat can be between those and the copy.
     pub(crate) everywhere: Vec<Vec<Range>>,
     /// Memories that the copy does not get, as what they tell of comes after
-    /// its end (#1165). They have no messages left that would say so.
+    /// its end (#1165, #1238). The messages they cover, if any, do not say so.
     pub(crate) behind: HashSet<i64>,
+}
+
+/// A combined memory that goes along unless one of its sources stays behind.
+struct Arc {
+    id: i64,
+    sources: Vec<i64>,
+    /// What it tells of right after the messages it covers, and the rest.
+    near: Vec<Range>,
+    far: Vec<Range>,
 }
 
 /// What the texts tell of that a copy of `path` gets. An item is only used
@@ -57,23 +66,49 @@ pub(crate) fn told_in_copies(
     {
         told.ranges.extend(here(s.tells_of));
     }
+    let mut arcs: Vec<Arc> = Vec::new();
     for book in own_books(conn, chat_id)? {
         for m in entries::of_book(conn, book)? {
             let stays = m.chat_id == Some(chat_id)
                 && m.ranges.last().is_some_and(|r| !path.contains(&r.last));
             if m.kind == MemoryKind::Topic {
                 told.everywhere.push(here(m.tells_of));
-            } else if m.kind == MemoryKind::Memory && m.ranges.is_empty() {
-                let ranges = here(m.tells_of);
-                if ranges.iter().any(|r| later(*r)) {
-                    told.behind.insert(m.id);
-                } else {
-                    told.everywhere.push(ranges);
-                }
             } else if !stays && !m.kind.is_item() {
-                told.ranges.extend(here(m.tells_of));
+                // A text saved after the last messages it read were deleted
+                // tells of a range that reaches into what it still covers.
+                // That says where it belongs, also when those are back.
+                let covers = |r: &Range| {
+                    let mut own = m.ranges.iter();
+                    own.any(|c| c.first <= r.last && r.first <= c.last)
+                };
+                let (near, far): (Vec<_>, Vec<_>) = here(m.tells_of).into_iter().partition(covers);
+                if far.iter().any(|r| later(*r)) {
+                    told.behind.insert(m.id);
+                } else if m.kind == MemoryKind::Memory && !m.made_from.is_empty() {
+                    let sources = m.made_from.iter().map(|f| f.id).collect();
+                    arcs.push(Arc {
+                        id: m.id,
+                        sources,
+                        near,
+                        far,
+                    });
+                } else {
+                    told.ranges.extend(near);
+                    told.everywhere.push(far);
+                }
             }
         }
+    }
+    // A combined memory tells of what its sources do, so one that stays behind
+    // keeps it there too, through every tier.
+    let of_one_behind =
+        |a: &Arc, behind: &HashSet<i64>| a.sources.iter().any(|s| behind.contains(s));
+    while let Some(at) = arcs.iter().position(|a| of_one_behind(a, &told.behind)) {
+        told.behind.insert(arcs.swap_remove(at).id);
+    }
+    for arc in arcs {
+        told.ranges.extend(arc.near);
+        told.everywhere.push(arc.far);
     }
     Ok(told)
 }
