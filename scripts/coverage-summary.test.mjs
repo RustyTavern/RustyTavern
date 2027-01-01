@@ -38,3 +38,12 @@ test("input that is not an llvm-cov export fails with a message", () => {
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /not an llvm-cov/);
 });
+
+test("a known crate missing from the export is listed as no lines", () => {
+  const rows = summarize(exp(file(`${root}/crates/rt-core/src/a.rs`, 2, 1)), root, ["rt-core", "rt-store"]);
+  assert.deepEqual(rows.crates, [
+    { name: "rt-core", count: 2, covered: 1 },
+    { name: "rt-store", count: 0, covered: 0 },
+  ]);
+  assert.match(table(rows), /rt-store \| 0 \| 0 \| no lines/);
+});
