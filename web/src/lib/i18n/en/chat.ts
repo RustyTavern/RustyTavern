@@ -91,6 +91,7 @@ export const chat = {
     unnamed: 'Profile {id}',
     deleted: 'deleted',
     deletedOption: 'Deleted connection',
+    deletedPreset: 'Deleted preset',
     connection: 'Profile',
     preset: 'Preset',
     connectionFor: 'Profile for {scope}',
