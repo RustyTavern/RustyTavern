@@ -425,7 +425,13 @@ fn failed(name: &str, variant: &'static str, details: Value) -> ApiError {
         ),
         _ => format!("{name} stopped working on this request. Settings, Extensions says why."),
     };
-    ApiError::new(StatusCode::BAD_GATEWAY, ErrorCode::ExtensionFailed, message)
+    // The extension's own refusal is a request it would not take, not an upstream failure.
+    let status = if variant == "said" {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    ApiError::new(status, ErrorCode::ExtensionFailed, message)
         .with_details(details)
         .with_details(json!({ "extension": name }))
         .with_variant(variant)
