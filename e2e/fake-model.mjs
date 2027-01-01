@@ -12,7 +12,8 @@
 //   --kind horde    AI Horde: models, workers, submit, status and cancel;
 //                   the reply is done after three status requests
 //   --kind llamacpp llama.cpp's server without a model (a router): /props,
-//                   /models, /tokenize and /completion (SSE) for two models
+//                   /models, /tokenize and /completion (SSE) for two models;
+//                   with the `single` option, a server started with one model
 //   --kind novelai  NovelAI: /oa/v1/models and /oa/v1/chat/completions
 //
 // Run it by hand:
@@ -51,6 +52,8 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   is how vLLM, TabbyAPI and KoboldCpp name themselves.
  * @property {FakeAdmin} [admin] KoboldCpp: started with `--admin --admindir`.
  * @property {FakeRouter} [router] llama.cpp: the models it can load.
+ * @property {{ id: string, context: number, slots: number }} [single]
+ *   llama.cpp: started with this model instead. `context` is what one slot has.
  *
  * @typedef {object} FakeAdmin
  * @property {{ file: string, model: string, context: number }[]} files The
@@ -276,6 +279,7 @@ export async function startFakeModel(options = {}) {
   const refuse = (res, code, message) => json(res, { error: { code, message, type: code === 400 ? 'invalid_request_error' : 'server_error' } }, code);
   /** The model a request names, loaded first like the real router does. Null when it was refused. */
   async function routed(req, res, id) {
+    if (options.single) return options.single;
     if (!id) return refuse(res, 400, 'model name is missing from the request'), null;
     const model = router.models.find((m) => m.id === id);
     if (!model) return refuse(res, 400, `model '${id}' not found`), null;
@@ -300,14 +304,14 @@ export async function startFakeModel(options = {}) {
   const llamacpp = {
     'GET /props': async (req, res) => {
       const id = new URL(req.url, 'http://x').searchParams.get('model');
-      if (!id) {
+      if (!id && !options.single) {
         return json(res, {
           role: 'router', max_instances: router.most ?? 4, models_autoload: true, model_alias: 'llama-server', model_path: 'none',
           default_generation_settings: { params: null, n_ctx: 0 }, build_info: 'b9999-fake',
         });
       }
       const model = await routed(req, res, id);
-      if (model) json(res, { default_generation_settings: { params: {}, n_ctx: model.context }, total_slots: 1, model_alias: id, modalities: { vision }, media_marker: '<__media__>', build_info: 'b9999-fake' });
+      if (model) json(res, { default_generation_settings: { params: {}, n_ctx: model.context }, total_slots: model.slots ?? 1, model_alias: model.id, modalities: { vision }, media_marker: '<__media__>', build_info: 'b9999-fake' });
     },
     'GET /models': (_req, res) => json(res, {
         object: 'list',

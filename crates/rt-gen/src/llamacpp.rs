@@ -351,11 +351,6 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         .or_else(|| props.get("n_ctx"))
         .and_then(Value::as_u64)
         .map(|n| n as u32);
-    let slots = props
-        .get("total_slots")
-        .and_then(Value::as_u64)
-        .unwrap_or(1)
-        .max(1);
     let model = props
         .get("model_alias")
         .or_else(|| props.get("model_path"))
@@ -371,13 +366,13 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
             .get("build_info")
             .and_then(Value::as_str)
             .map(str::to_string),
-        // Each slot gets an equal share of the context.
-        context_length: n_ctx.map(|n| (n as u64 / slots) as u32),
+        // This is the size of one slot already.
+        context_length: n_ctx,
         max_context_length: None,
         can_stream: true,
         can_abort: true,
         can_count_tokens: true,
-        parallel: slots as u32,
+        parallel: number(props.get("total_slots")).unwrap_or(1),
         models: Vec::new(),
         vision: props
             .pointer("/modalities/vision")
@@ -699,7 +694,8 @@ mod live_tests {
             .route(
                 "/props",
                 get(|| async {
-                    Json(json!({"default_generation_settings": {"n_ctx": 16384},
+                    // As `-c 16384 -np 2` says it: what one slot has.
+                    Json(json!({"default_generation_settings": {"n_ctx": 8192},
                                 "total_slots": 2, "model_path": "/models/Cydonia-24B.Q4_K_M.gguf",
                                 "build_info": "b6000"}))
                 }),
@@ -735,7 +731,7 @@ mod live_tests {
         assert_eq!(
             caps.context_length,
             Some(8192),
-            "two slots share the context"
+            "what the server says one slot has"
         );
         assert_eq!(caps.parallel, 2);
         assert_eq!(
