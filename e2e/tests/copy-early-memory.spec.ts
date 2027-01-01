@@ -5,6 +5,7 @@
 // Issue #1238: nor a combined memory made from it, also when that covers an
 // early message. What it was made from is used instead.
 // Issue #1255: also when the one of the deleted messages is gone for good.
+// Issue #1260: or in the trash, two tiers down or before a copy was copied.
 
 import { expect, test, type Page } from '@playwright/test';
 import { opId } from '../lib/api.ts';
@@ -144,16 +145,43 @@ scenario('a copy up to the end of a memory gets it when messages it read after t
   });
 });
 
+const memoriesOf = async (chat: number) => (await env.api.get<any[]>(`/api/chats/${chat}/memory`)).flatMap((b) => b.memories);
+
+async function trash(chat: number, title: string): Promise<number> {
+  const m = (await memoriesOf(chat)).find((m: any) => m.title === title);
+  await env.api.post('/api/trash/delete', { op_id: opId(), kind: 'memory', id: m.id, base_rev: m.rev });
+  return m.id;
+}
+
 /**
  * A memory of `alpha` combined with one of all messages, which were deleted
- * before that one was saved and are back. Then it is deleted for good.
+ * before that one was saved and are back. Then it is in the trash.
  */
-async function chatWithPurgedSource(): Promise<number> {
+async function chatWithTrashedSource(): Promise<{ chat: number; gate: number }> {
   const chat = await chatWithCombined(5, true, 5);
-  const now = (await env.api.get<any[]>(`/api/chats/${chat}/memory`)).flatMap((b) => b.memories);
-  const gate = now.find((m: any) => m.title === 'The gate');
-  await env.api.post('/api/trash/delete', { op_id: opId(), kind: 'memory', id: gate.id, base_rev: gate.rev });
-  await env.api.post('/api/trash/purge', { op_id: opId(), kind: 'memory', id: gate.id });
+  return { chat, gate: await trash(chat, 'The gate') };
+}
+
+/** And then it is deleted for good. */
+async function chatWithPurgedSource(): Promise<number> {
+  const { chat, gate } = await chatWithTrashedSource();
+  await env.api.post('/api/trash/purge', { op_id: opId(), kind: 'memory', id: gate });
+  return chat;
+}
+
+/** The combined memory is part of another one, and in the trash with its source. */
+async function chatWithTwoTiersInTheTrash(): Promise<number> {
+  const chat = await chatWithCombined(5, true, 5);
+  const [{ book, memories }] = await env.api.get<any[]>(`/api/chats/${chat}/memory`);
+  const inn = await env.api.post(`/api/memory/books/${book.id}/memories`, { title: 'The inn', content: 'They slept.' });
+  const way = memories.find((m: any) => m.title === 'The way in');
+  const job = await env.api.post(`/api/chats/${chat}/memory/combine`, { op_id: opId(), book_id: book.id, memories: [way.id, inn.id] });
+  await expect.poll(async () => (await env.api.get(`/api/generations/${job.id}`)).status).toBe('done');
+  await env.api.post(`/api/memory/drafts/${job.id}/save`, { title: 'The journey', content: 'They walked, slept and opened the gate.' });
+  const top = await trash(chat, 'The journey');
+  await trash(chat, 'The way in');
+  await trash(chat, 'The gate');
+  await env.api.post('/api/trash/restore', { op_id: opId(), kind: 'memory', id: top });
   return chat;
 }
 
@@ -165,6 +193,37 @@ scenario('a copy up to an early message gets nothing later when a source of a co
   await Then('the copy has the memory of the first message, turned on, and not the combined one', async () => {
     const books = await env.api.get<any[]>(`/api/chats/${copy}/memory`);
     expect(books.flatMap((b) => b.memories).map((m: any) => [m.title, m.enabled])).toEqual([['The road', true]]);
+  });
+  await And('it ends at that message', async () => {
+    await expect(row(page, 'alpha')).toBeVisible();
+    await expect(row(page, 'bravo')).toHaveCount(0);
+  });
+});
+
+scenario('a copy up to an early message gets nothing later when sources two tiers down are in the trash', async ({ page }) => {
+  await Given('a chat with a memory combined twice, whose sources that tell of every message are in the trash', async () => open(page, await chatWithTwoTiersInTheTrash()));
+
+  const copy = await When('the chat is copied up to its first message', () => copyUpTo(page, 'alpha'));
+
+  await Then('the copy has the memories that belong there, and not the combined one', async () => {
+    expect((await memoriesOf(copy)).map((m: any) => [m.title, m.enabled]).sort()).toEqual([['The inn', true], ['The road', true]]);
+  });
+  await And('it ends at that message', async () => {
+    await expect(row(page, 'alpha')).toBeVisible();
+    await expect(row(page, 'bravo')).toHaveCount(0);
+  });
+});
+
+scenario('an early copy of a copy gets nothing later when a source was in the trash', async ({ page }) => {
+  await Given('a copy of a chat with a combined memory whose source that tells of every message is in the trash', async () => {
+    const { chat } = await chatWithTrashedSource();
+    await open(page, (await env.api.post(`/api/chats/${chat}/duplicate`, {})).chat_id);
+  });
+
+  const copy = await When('the copy is copied up to its first message', () => copyUpTo(page, 'alpha'));
+
+  await Then('the new copy has the memory of the first message, turned on, and not the combined one', async () => {
+    expect((await memoriesOf(copy)).map((m: any) => [m.title, m.enabled])).toEqual([['The road', true]]);
   });
   await And('it ends at that message', async () => {
     await expect(row(page, 'alpha')).toBeVisible();

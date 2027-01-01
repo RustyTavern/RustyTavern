@@ -1479,6 +1479,85 @@ async fn what_a_memory_tells_of_apart_stays_so_in_the_copy() {
     .await;
 }
 
+/// The other server has no way to a source in the trash (#1260).
+#[tokio::test]
+async fn an_early_copy_there_leaves_an_arc_behind_whose_source_was_in_the_trash_here() {
+    let a = world().await;
+    let b = Server::new().await;
+    let chat = a.chat;
+    a.server
+        .w(move |c, u| {
+            let book = memory_books::in_scope(c, u, SettingScope::Chat(chat))?[0].id;
+            let [one, _, last] = ["Early.", "Later.", "Last."].map(|t| say(c, u, chat, t, None));
+            let early = Range {
+                first: one,
+                last: one,
+            };
+            let first = memory(c, u, book, "Scene early.", &[early]);
+            let all = NewMemory {
+                content: "Scene all.".into(),
+                tells_of: vec![memory::Told {
+                    chat_id: chat,
+                    range: Range { first: one, last },
+                    source: false,
+                    apart: false,
+                }],
+                ..NewMemory::default()
+            };
+            let all = memories::create(c, u, book, &all)?.id;
+            let source = |id| MadeFrom {
+                id,
+                rev: 1,
+                turned_off: false,
+            };
+            let read = memory::combine::Read {
+                sources: &[source(first), source(all)],
+                covers: Some((chat, vec![early])),
+                at: i64::MAX,
+                changed: false,
+            };
+            let new = NewMemory {
+                content: "Arc.".into(),
+                ..NewMemory::default()
+            };
+            memory::combine::create(c, u, book, &read, new)?;
+            edit(c, u, "Arc.", "Arc, edited.");
+            delete(c, u, "Scene all.");
+            Ok(())
+        })
+        .await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    b.w(move |c, u| {
+        let (there, one): (i64, i64) = c.query_row(
+            "SELECT m.chat_id, m.id FROM messages m JOIN message_parts p ON p.message_id = m.id
+             WHERE p.content = 'Early.'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let arc = with_text(c, u, "Arc, edited.");
+        for restored in [false, true] {
+            if restored {
+                let old = memories::versions(c, u, arc.id)?.last().unwrap().rev;
+                memories::restore(c, u, arc.id, old, arc.rev)?;
+            }
+            let copy = conv::duplicate(c, u, there, Some(one))?.chat_id;
+            let count = |sql: &str| c.query_row(sql, [copy], |r| r.get::<_, i64>(0));
+            let after = count(
+                "SELECT count(*) FROM messages m JOIN message_parts p ON p.message_id = m.id
+                 WHERE m.chat_id = ?1 AND p.content IN ('Later.', 'Last.')",
+            )?;
+            assert_eq!(after, 0, "restored: {restored}");
+            let arcs = count(
+                "SELECT count(*) FROM memory_entries e JOIN memory_books b ON b.id = e.book_id
+                 WHERE b.scope_kind = 'chat' AND b.scope_id = ?1 AND e.content LIKE 'Arc%'",
+            )?;
+            assert_eq!(arcs, 0, "restored: {restored}");
+        }
+        Ok(())
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn an_item_goes_along_with_its_character_and_messages() {
     let a = world().await;
