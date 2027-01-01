@@ -1330,3 +1330,150 @@ fn the_names_in_the_chat_stay_beside_an_edit_when_an_answer_changes_nothing() {
         Ok(())
     });
 }
+
+/// Mira had 100 health and was calm, and the newest message was read.
+/// Returns the tracker and that message.
+fn read_to_mira_leaving(w: &W<'_>) -> (i64, i64) {
+    let t = w.on("stats");
+    w.update(stats(json!({"Mira": {"Health": 100, "Mood": "calm"}})));
+    let m = w.say("Mira leaves.");
+    w.update(json!({}));
+    (t, m)
+}
+
+/// Reads the newest message again with this answer.
+fn read_again(w: &W<'_>, characters: Value) {
+    w.end(&w.queue(w.plan(None, true).unwrap()), &stats(characters));
+}
+
+#[test]
+fn a_character_the_model_dropped_is_not_taken_out_by_hand() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        for _ in 0..3 {
+            read_again(w, json!({"Mira": null}));
+            assert_eq!(w.values(t), json!({"5": {"You": {}}}), "not listed");
+            let from = json!({"5": {"Mira": {"1": 100}, "You": {}}});
+            assert_eq!(again(w), from);
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_dropped_character_keeps_the_value_a_person_changed() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"1": 50}}}))?;
+        read_again(w, json!({"Mira": null, "You": null}));
+        assert_eq!(w.values(t), json!({}));
+        let from = json!({"5": {"Mira": {"1": 50, "3": "calm"}, "You": {}}});
+        assert_eq!(again(w), from);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_added_by_hand_that_the_model_dropped_is_still_added() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        for _ in 0..2 {
+            read_again(w, json!({"Ash": null}));
+            assert_eq!(w.values(t)["5"]["Ash"], Value::Null);
+            assert_eq!(again(w)["5"]["Ash"], json!({"1": 7}));
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_dropped_before_any_update_read_the_edit_is_still_there() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(stats(json!({"Mira": {"Health": 100, "Mood": "calm"}})));
+        w.say("Mira leaves.");
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        w.update(stats(json!({"Mira": null})));
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 100}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_dropped_character_that_the_next_answer_names_is_listed_again() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        read_again(w, json!({"Mira": null}));
+        read_again(w, json!({"Mira": {"Health": 90}}));
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 90}));
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 100}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_taken_out_by_hand_stays_out_when_the_model_drops_it_too() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        let job = w.queue(w.plan(None, true).unwrap());
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        w.end(&job, &stats(json!({"Mira": null})));
+        assert_eq!(again(w), json!({"5": {"You": {}}}), "while it ran");
+        read_again(w, json!({}));
+        assert_eq!(again(w), json!({"5": {"You": {}}}), "before it ran");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_dropped_character_added_again_by_hand_has_the_new_values() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"1": 50, "3": null}}}))?;
+        read_again(w, json!({"Mira": null}));
+        w.edit(t, json!({"5": {"mira": {"1": 7}}}))?;
+        assert_eq!(again(w)["5"]["mira"], json!({"1": 7}));
+        w.edit(t, json!({"5": {"mira": null}}))?;
+        assert_eq!(again(w), json!({"5": {"You": {}}}), "and taken out again");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_name_only_the_model_found_goes_when_an_answer_drops_it() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        read_again(w, json!({"Kay": {"Health": 3}}));
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        assert_eq!(again(w)["5"]["Kay"], json!({}));
+        read_again(w, json!({"Kay": null}));
+        assert_eq!(again(w)["5"]["Kay"], Value::Null);
+        assert_eq!(again(w)["5"]["Ash"], json!({"1": 7}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_dropped_character_comes_along_with_a_removed_reply_and_a_copy() {
+    with(|w| {
+        let (t, m) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        read_again(w, json!({"Mira": null}));
+        let from = json!({"5": {"Mira": {"1": 100}, "You": {}}});
+
+        let copy = conv::duplicate(w.c, w.user, w.chat, None)?.chat_id;
+        let plan = trackers::plan(w.c, w.user, copy, None, true, None)?.unwrap();
+        assert_eq!(json!(plan.trackers[0].values), from, "in a copy");
+
+        w.other_reply(m, "Mira stays.");
+        let gone = conv::delete_swipe(w.c, w.user, m, 0, w.rev(m))?.removed;
+        w.queue_free_restore(m, &gone)?;
+        w.show(m, 0);
+        assert_eq!(again(w), from, "put back");
+        Ok(())
+    });
+}
