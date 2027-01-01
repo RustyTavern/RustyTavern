@@ -75,6 +75,14 @@ fn remember(conn: &Connection, base_url: &str, file: &str, facts: &Value) -> Res
     Ok(())
 }
 
+fn forget_facts(conn: &Connection, base_url: &str, file: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM loaded_models WHERE address = ?1 AND file = ?2",
+        params![address(base_url), file],
+    )?;
+    Ok(())
+}
+
 struct Load {
     file: String,
     asked_at: i64,
@@ -177,10 +185,7 @@ pub fn notice(
     // be told too.
     let config = |l: &Load| !is_model_file(&l.file) && l.file != INITIAL;
     if let Some(load) = asked.filter(|l| config(l) && l.made(started) && l.start.is_none()) {
-        conn.execute(
-            "DELETE FROM loaded_models WHERE address = ?1 AND file = ?2",
-            params![address(base_url), load.file],
-        )?;
+        forget_facts(conn, base_url, &load.file)?;
     }
     forget(conn, base_url)?;
     Ok(None)
@@ -255,6 +260,9 @@ pub enum Settled {
     Loaded,
     /// Another model is there.
     Failed,
+    /// Somebody started KoboldCpp again during the load, so there is no
+    /// telling what it has.
+    Replaced,
     /// Only the model KoboldCpp starts with can tell.
     NeedsStart,
 }
@@ -263,13 +271,16 @@ pub enum Settled {
 /// a failed load it comes back with the model it was started with and says
 /// nothing about it. A config does not name its model either, so the first
 /// time it takes `start`: what a check found with the start model loaded,
-/// moments ago. One from earlier may be out of date.
+/// moments ago. One from earlier may be out of date. `started` is when the
+/// program that answers was started, as in [`notice`]; without it, whoever
+/// started it counts as this load.
 pub fn settle(
     conn: &Connection,
     base_url: &str,
     file: &str,
     facts: &Value,
     start: Option<&Value>,
+    started: Option<i64>,
 ) -> Result<Settled> {
     let right = if file == INITIAL {
         true
@@ -279,8 +290,21 @@ pub fn settle(
         true
     } else {
         match start {
-            Some(start) => !same(start, facts),
-            None => return Ok(Settled::NeedsStart),
+            Some(start) if same(start, facts) => false,
+            Some(_) => {
+                let load = last(conn, base_url)?;
+                if started.is_some() && !load.is_some_and(|l| l.made(started)) {
+                    forget(conn, base_url)?;
+                    return Ok(Settled::Replaced);
+                }
+                true
+            }
+            None => {
+                // What it loaded before can be the start model itself. It goes
+                // now, because the job can end before the next load.
+                forget_facts(conn, base_url, file)?;
+                return Ok(Settled::NeedsStart);
+            }
         }
     };
     if right {

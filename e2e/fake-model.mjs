@@ -83,6 +83,11 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {(models: string[]) => void} setModels
  * @property {(owner: string) => void} setOwner
  * @property {string[]} loads KoboldCpp files or llama.cpp models that were loaded.
+ * @property {(files: FakeAdmin['files'], now?: string) => void} restart KoboldCpp
+ *   is started by hand with the first of these, which are in its admin folder
+ *   now. Then somebody loads `now` on its own page.
+ * @property {(n: number) => void} failLoad The nth load from now fails, and
+ *   the start model comes back.
  * @property {() => Promise<void>} close
  */
 
@@ -137,6 +142,7 @@ export async function startFakeModel(options = {}) {
   /** @type {string[]} */
   const loads = [];
   let startedAt = Date.now();
+  let failAt = 0;
   const mayAdmin = (req) => !admin?.password || req.headers.authorization === `Bearer ${admin.password}`;
 
   /** Streams the reply as server-sent events; `frame` shapes one token.
@@ -182,7 +188,7 @@ export async function startFakeModel(options = {}) {
       if (!next || !mayAdmin(req)) return json(res, { success: false });
       loads.push(filename);
       json(res, { success: true });
-      loaded = next;
+      loaded = loads.length === failAt ? admin.files[0] : next;
       startedAt = Date.now();
       loadedAt = Date.now() + (admin?.loadMs ?? 300);
     },
@@ -367,6 +373,12 @@ export async function startFakeModel(options = {}) {
     setDelay: (ms) => (delayMs = ms),
     setPolls: (n) => (polls = n),
     setModels: (list) => (models = list),
+    restart: (files, now) => {
+      admin.files = files;
+      loaded = files.find((f) => f.file === now) ?? files[0];
+      startedAt = Date.now();
+    },
+    failLoad: (n) => (failAt = loads.length + n),
     setOwner: (o) => (owner = o),
     close: () =>
       new Promise((resolve) => {
