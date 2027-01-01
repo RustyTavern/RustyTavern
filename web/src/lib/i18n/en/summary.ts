@@ -27,7 +27,8 @@ export const summary = {
   draftLabel: 'Draft summary',
   draftHint: 'Edit the draft if you like, then accept it to save it as the summary.',
   stopped: 'Stopped. The text so far is kept below.',
-  cut: 'The summary reached its length limit, so its end is missing. Finish it yourself, or discard it, raise the longest summary in the settings below and Summarize again.',
+  // Still shown after the draft was edited (#1005), so it says what the model did, not what the text lacks now.
+  cut: 'The model reached the length limit while writing this summary. Check that its end is complete and finish it if needed, or discard it, raise the longest summary in the settings below and Summarize again.',
   accept: 'Accept',
   discard: 'Discard',
   left: { one: '{count} message did not fit and is not covered yet. Accept, then Summarize again.', other: '{count} messages did not fit and are not covered yet. Accept, then Summarize again.' },
