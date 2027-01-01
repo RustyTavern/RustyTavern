@@ -719,3 +719,34 @@ async fn a_continue_in_a_solo_chat_has_what_its_character_heard() {
         assert_eq!(sent.contains("CRYPT-NOTE"), has, "{sent}");
     }
 }
+
+/// #1263: the prompt is open to be edited while the message is made private.
+#[tokio::test]
+async fn an_edited_prompt_says_what_it_was_made_from_once() {
+    let t = Told::new().await;
+    let secret = t.whisper("op-ed-say01", SECRET, &[]).await;
+    let opened = preview_for(&t.g, t.g.chat, t.ann).await;
+    assert!(opened["prompt"].as_str().unwrap().contains(SECRET));
+    t.hears("op-ed-hear1", secret, &[t.sera]).await;
+
+    let send = async |op: &str, keys: &[&str]| {
+        let mut body = json!({"kind": "new", "target": t.ann});
+        for key in keys {
+            body[*key] = opened[*key].clone();
+        }
+        let (s, j) = t.g.generate(op, body).await;
+        assert_eq!(s, StatusCode::OK, "{j}");
+        let job = t.g.finished(j["id"].as_i64().unwrap()).await;
+        t.g.message(job["message_id"].as_i64().unwrap()).await
+    };
+    // An older tab does not say it, and a prompt built here does not need it.
+    for (op, key) in [("op-ed-send1", "prompt"), ("op-ed-send2", "heard")] {
+        let reply = send(op, &[key]).await;
+        assert!(reply["heard_by"].is_null(), "{reply}");
+    }
+    let reply = send("op-ed-send3", &["prompt", "heard"]).await;
+    assert_eq!(reply["heard_by"], json!([t.sera, t.ann]));
+    // The answer was lost, and the client asks again.
+    let again = send("op-ed-send3", &["prompt", "heard"]).await;
+    assert_eq!(again, reply);
+}

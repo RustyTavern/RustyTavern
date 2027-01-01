@@ -1,0 +1,84 @@
+# Line coverage of the Rust workspace, as a report (#1270). It has no threshold
+# and is not a required check: it never holds up a pull request. It runs on every
+# push to main, by hand, and on a pull request only when that pull request
+# changes this file or its script, so the change is seen working.
+name: Coverage
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/coverage.yml
+      - scripts/coverage-summary.mjs
+      - scripts/coverage-summary.test.mjs
+
+concurrency:
+  group: coverage-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # actions/checkout cannot fetch SHA-256 repositories yet
+      # (actions/checkout#1843), and this repository uses SHA-256.
+      - name: Checkout
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${REPO}" "${REF}"
+          git checkout -q FETCH_HEAD
+      - name: Rust, from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools-preview
+      - name: Desktop window libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # The version is in the key so that raising it installs the new one.
+          key: coverage-0.9.4
+      # Built from source at a fixed version, so no third-party action has to
+      # be trusted with this job. The cache above keeps the binary.
+      - name: cargo-llvm-cov
+        run: command -v cargo-llvm-cov >/dev/null || cargo install cargo-llvm-cov --locked --version 0.9.4
+      # A failing test fails the job: a report made from a partial run would
+      # look complete.
+      - name: Run the tests with coverage
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: cargo llvm-cov --no-report --workspace --locked
+      - name: Reports
+        run: |
+          cargo llvm-cov report --json --output-path coverage.json
+          cargo llvm-cov report --lcov --output-path lcov.info
+      - name: Summary of the run
+        run: |
+          {
+            echo "## Rust line coverage"
+            echo
+            node scripts/coverage-summary.mjs "$PWD" < coverage.json
+            echo
+            echo "Report only: no threshold. Test code inside src files counts as lines, and rt-servo-host is not measured (it is not in the workspace). The per-file report is in the lcov.info artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-linux
+          retention-days: 30
+          path: |
+            coverage.json
+            lcov.info

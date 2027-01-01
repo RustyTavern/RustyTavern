@@ -6,7 +6,7 @@
 
 import { http, newOpId } from '../api/http';
 import { modelName } from '../connections/add';
-import type { GenerateRequest, Generation, GenerationEvent, ServiceProgress } from '../api/types';
+import type { GenerateRequest, Generation, GenerationEvent, PromptHeard, ServiceProgress } from '../api/types';
 import { t } from '../i18n/index.svelte';
 import { registry } from '../ext/registry.svelte';
 import { tabOverrides } from '../settings/tabOverrides.svelte';
@@ -16,6 +16,12 @@ import { tabOverrides } from '../settings/tabOverrides.svelte';
 export type ReplyKind = 'new' | 'swipe' | 'continue' | 'impersonate';
 /** A job that writes a reply, so it always has a chat. */
 export type ReplyJob = Generation & { kind: ReplyKind; chat_id: number };
+
+/** A prompt edited in the inspector, with who heard what it was made from. */
+export interface EditedPrompt {
+  text: string;
+  heard?: PromptHeard;
+}
 
 export function isReply(g: Generation): g is ReplyJob {
   return g.chat_id !== null && (g.kind === 'new' || g.kind === 'swipe' || g.kind === 'continue' || g.kind === 'impersonate');
@@ -92,11 +98,14 @@ export class GenQueue {
    *  `connectionId` uses that connection for this reply only.
    *  `instruction` says what this one reply should do (AST-01).
    *  `reviseRev` makes it a revision of the swipe shown at that message revision (AST-07). */
-  async generate(chatId: number, kind: ReplyKind, target?: number, prompt?: string, connectionId?: number, instruction?: string, reviseRev?: number): Promise<Generation> {
+  async generate(chatId: number, kind: ReplyKind, target?: number, prompt?: EditedPrompt, connectionId?: number, instruction?: string, reviseRev?: number): Promise<Generation> {
     await registry.beforeReply?.({ chatId, kind, target });
     const body: GenerateRequest = { op_id: newOpId(), kind };
     if (target !== undefined) body.target = target;
-    if (prompt !== undefined) body.prompt = prompt;
+    if (prompt !== undefined) {
+      body.prompt = prompt.text;
+      if (prompt.heard) body.heard = prompt.heard;
+    }
     if (connectionId !== undefined) body.connection_id = connectionId;
     if (instruction) body.instruction = instruction;
     if (reviseRev !== undefined) {
