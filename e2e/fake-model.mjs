@@ -57,6 +57,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   admin folder. The first one is the model it was started with.
  * @property {string} [password]
  * @property {number} [loadMs] How long a load takes. Nothing answers then.
+ * @property {boolean} [noStart] `initial_model` is not in its list.
  *
  * @typedef {object} FakeRouter
  * @property {{ id: string, context: number, broken?: boolean }[]} models None
@@ -132,6 +133,7 @@ export async function startFakeModel(options = {}) {
   let loadedAt = 0;
   /** @type {string[]} */
   const loads = [];
+  let startedAt = Date.now();
   const mayAdmin = (req) => !admin?.password || req.headers.authorization === `Bearer ${admin.password}`;
 
   /** Streams the reply as server-sent events; `frame` shapes one token.
@@ -169,14 +171,16 @@ export async function startFakeModel(options = {}) {
     'GET /api/extra/version': (_req, res) => json(res, { result: 'KoboldCpp', version: '1.99.0', parallelrequests: 1, vision, admin: !admin ? 0 : admin.password ? 2 : 1 }),
     'GET /api/v1/model': (_req, res) => json(res, { result: `koboldcpp/${loaded.model}` }),
     'GET /api/extra/true_max_context_length': (_req, res) => json(res, { value: loaded.context }),
-    'GET /api/admin/list_options': (req, res) => json(res, admin && mayAdmin(req) ? [...admin.files.map((f) => f.file), 'initial_model', 'unload_model'] : []),
+    'GET /api/admin/list_options': (req, res) => json(res, admin && mayAdmin(req) ? [...admin.files.map((f) => f.file), ...(admin.noStart ? [] : ['initial_model']), 'unload_model'] : []),
+    'GET /api/extra/perf': (_req, res) => json(res, { uptime: (Date.now() - startedAt) / 1000 }),
     'POST /api/admin/reload_config': async (req, res) => {
       const { filename } = await readJson(req);
-      const next = filename === 'initial_model' ? admin?.files[0] : admin?.files.find((f) => f.file === filename);
+      const next = filename === 'initial_model' && !admin?.noStart ? admin?.files[0] : admin?.files.find((f) => f.file === filename);
       if (!next || !mayAdmin(req)) return json(res, { success: false });
       loads.push(filename);
       json(res, { success: true });
       loaded = next;
+      startedAt = Date.now();
       loadedAt = Date.now() + (admin?.loadMs ?? 300);
     },
     'POST /api/extra/tokencount': async (req, res) => {
