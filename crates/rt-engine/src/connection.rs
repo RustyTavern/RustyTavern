@@ -347,7 +347,10 @@ pub(crate) fn of_job(c: &Connection, g: &GenView) -> rt_store::Result<Connection
         return Ok(connection);
     };
     let moved = found["kind"] != *connection.kind || found["base_url"] != *connection.base_url;
-    if moved && (connection.kind == "koboldcpp" || found["kind"] == "koboldcpp") {
+    let loads = |kind: &Value, caps: &Value| *kind == "koboldcpp" || caps["router"] == true;
+    let loads = loads(&found["kind"], &found["caps"])
+        || loads(&connection.kind.as_str().into(), &connection.caps);
+    if moved && loads {
         return Err(StoreError::Invalid(format!(
             "the address of {} changed while this waited. Ask for it again",
             connection.name

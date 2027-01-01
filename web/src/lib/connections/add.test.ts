@@ -54,6 +54,11 @@ describe('modelOptions', () => {
     expect(modelOptions(caps({ kind: 'ollama', models: ['a', 'b'] }), 'a').map((o) => o.value)).toEqual(['a', 'b']);
     expect(modelOptions(caps({ kind: 'ollama', models: ['a'] }))).toEqual([]);
   });
+  it('keeps a picked model that a llama.cpp router does not list any more', () => {
+    const router = caps({ kind: 'llamacpp', router: true, models: ['a'] });
+    expect(modelOptions(router, 'gone').map((o) => o.value)).toEqual(['gone', 'a']);
+    expect(modelOptions(router, 'a')).toEqual([]);
+  });
 });
 
 describe('createBody', () => {

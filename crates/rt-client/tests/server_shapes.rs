@@ -436,6 +436,7 @@ fn connection_view_parses() {
         tools: true,
         service: Some(rt_gen::Service::Vllm),
         admin: Some(rt_gen::Admin::On),
+        router: false,
     };
     let v = rt_store::connections::ConnectionView {
         id: 1,

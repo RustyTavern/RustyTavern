@@ -4,7 +4,8 @@
 //! table, so the queue survives restarts. It wakes when a job is queued or
 //! finishes, starts queued jobs while each connection is under its limit,
 //! and runs each one in its own task. A KoboldCpp has one model at a time, so
-//! everything on its address shares one line (#1197).
+//! everything on its address shares one line (#1197). A llama.cpp router has a
+//! line for each model (#1198).
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
@@ -40,14 +41,26 @@ enum Line {
     Connection(i64),
     /// A KoboldCpp, whichever users and connections use it.
     Address(String),
+    /// A model of a llama.cpp router, whichever users and connections use it:
+    /// the address and the model's name.
+    Model(String, String),
 }
 
 impl Line {
     fn of(id: i64, c: Option<&ConnectionView>) -> Line {
         match c {
             Some(c) if c.kind == "koboldcpp" => Line::Address(model_loads::address(&c.base_url)),
-            _ => Line::Connection(id),
+            Some(c) => match c.router_model() {
+                Some(m) => Line::Model(model_loads::address(&c.base_url), m.to_string()),
+                None => Line::Connection(id),
+            },
+            None => Line::Connection(id),
         }
+    }
+
+    /// Whether it is a model of the router at `address`.
+    fn is_on(&self, address: &str) -> bool {
+        matches!(self, Line::Model(at, _) if at == address)
     }
 }
 
@@ -306,12 +319,20 @@ impl Queue {
     /// Asks one running job on the line with a lower priority than
     /// `priority` to make room. True if one was asked.
     fn make_room(&self, line: &Line, priority: i64) -> bool {
+        self.ask_to_yield(|r| r.line == *line, priority)
+    }
+
+    /// The same for a job that writes with any model of the router at
+    /// `address`. One that waits for its model holds no place there.
+    pub(crate) fn make_room_on(&self, address: &str, priority: i64) -> bool {
+        self.ask_to_yield(|r| r.ready && r.line.is_on(address), priority)
+    }
+
+    fn ask_to_yield(&self, on: impl Fn(&Running) -> bool, priority: i64) -> bool {
         let running = self.running.lock().unwrap();
         let lowest = running
             .values()
-            .filter(|r| {
-                r.yields && r.line == *line && r.priority < priority && *r.stop.borrow() == Stop::No
-            })
+            .filter(|r| r.yields && on(r) && r.priority < priority && *r.stop.borrow() == Stop::No)
             .min_by_key(|r| r.priority);
         match lowest {
             Some(r) => {

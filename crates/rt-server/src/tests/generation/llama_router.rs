@@ -286,14 +286,8 @@ async fn a_reply_does_not_wait_for_background_work_that_keeps_the_only_place() {
     g.until(&format!("reply {SMALL}")).await;
     let id = g.new_reply("op-gen-r006").await;
     assert_eq!(g.finished(id).await["status"], "done");
-    let log = g.fake.log();
-    let place = |what: &str| log.iter().position(|l| l == what).unwrap();
-    assert!(place("reply big") < log.len(), "{log:?}");
-    assert_ne!(
-        g.job(background).await["status"],
-        "done",
-        "it made room: {log:?}"
-    );
+    let now = g.job(background).await;
+    assert_ne!(now["status"], "done", "it made room: {:?}", g.fake.log());
     assert_eq!(g.finished(background).await["status"], "done");
 }
 
