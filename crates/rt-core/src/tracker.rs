@@ -597,35 +597,65 @@ impl Dropped {
 
     /// The state before the message with the person's changes to them.
     pub fn put_on(&self, before: &Values) -> Result<Values, String> {
-        merge(&self.was, &self.mine, before)
+        put_on(before, &self.was, &self.mine)
+    }
+
+    /// Without the characters that `now` lists: a person added them again,
+    /// and then only what they wrote counts.
+    pub fn without(mut self, now: &Values) -> Option<Self> {
+        for values in [&mut self.was, &mut self.mine] {
+            for (key, v) in values.iter_mut() {
+                if let (Value::Object(own), Some(now)) = (v, set(now, key)) {
+                    own.retain(|who, _| !has(now, who));
+                }
+            }
+            values.retain(|_, v| v.as_object().is_some_and(|set| !set.is_empty()));
+        }
+        (!self.mine.is_empty()).then_some(self)
     }
 }
 
-/// What a model wrote, with the characters that a person took out of `was`
-/// to get `now` and that it does not have: added by hand, or dropped before.
-/// As a name alone, so that they count as taken out.
-pub fn with_taken_out(fields: &[Field], mut value: Values, was: &Values, now: &Values) -> Values {
+/// What a model wrote, after a person changed the state from `was` to `now`.
+/// It says what of a character is the person's, also of one it did not have:
+///
+/// - One they took out is there as a name alone, so it counts as taken out.
+/// - One they added is there as in `before`, the state before the message, so
+///   a value they left blank counts as emptied.
+///
+/// It stays as it is when it would get too long to be stored.
+pub fn listed_by_hand(
+    fields: &[Field],
+    value: Values,
+    before: &Values,
+    was: &Values,
+    now: &Values,
+) -> Values {
+    let none = Values::new();
+    let mut out = value.clone();
     for f in fields.iter().filter(|f| f.kind == FieldKind::Characters) {
         let key = f.key();
-        let gone = |who: &&String| {
-            let in_it = |values| set(values, &key).is_some_and(|set| has(set, who));
-            !in_it(now) && !in_it(&value)
-        };
-        let gone: Vec<String> = set(was, &key)
-            .into_iter()
-            .flat_map(Map::keys)
-            .filter(gone)
-            .cloned()
-            .collect();
-        if gone.is_empty() {
-            continue;
+        let of = |values| set(values, &key).unwrap_or(&none);
+        let (before, was, now) = (of(before), of(was), of(now));
+        let mut own = of(&value).clone();
+        for who in was.keys().filter(|who| !has(now, who)) {
+            if !has(&own, who) {
+                own.insert(who.clone(), Values::new().into());
+            }
         }
-        let set = value.entry(key).or_insert_with(|| Values::new().into());
-        if let Value::Object(set) = set {
-            set.extend(gone.into_iter().map(|who| (who, Values::new().into())));
+        for who in now.keys().filter(|who| !has(was, who)) {
+            let b = entry(before, who).cloned();
+            // Somebody new: all of them is the person's already.
+            if b.is_none() && !has(&own, who) {
+                continue;
+            }
+            own.retain(|k, _| !same(k, who));
+            own.insert(who.clone(), b.unwrap_or_else(|| Values::new().into()));
+        }
+        if !own.is_empty() {
+            out.insert(key, own.into());
         }
     }
-    value
+    sized(out).unwrap_or(value)
 }
 
 /// The characters in the field with this key.

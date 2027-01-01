@@ -355,19 +355,23 @@ pub fn edit(
     let id = match now {
         Some(r) if r.message_id >= last => {
             // What it follows may have changed since the last edit.
+            let before = r.start(conn)?.before;
             let value = if r.by_hand() {
-                r.start(conn)?.before
+                before
             } else {
-                rules::with_taken_out(&tracker.fields, r.value, &base, &edited)
+                rules::listed_by_hand(&tracker.fields, r.value, &before, &base, &edited)
             };
+            let dropped = r.dropped.and_then(|d| d.without(&edited));
             conn.execute(
-                "UPDATE tracker_states SET value = ?2, edited = ?3, rev = rev + 1, updated_at = ?4
+                "UPDATE tracker_states SET value = ?2, edited = ?3, rev = rev + 1, updated_at = ?4,
+                    dropped = ?5
                  WHERE id = ?1",
                 params![
                     r.id,
                     json!(value).to_string(),
                     json!(edited).to_string(),
-                    now_secs()
+                    now_secs(),
+                    dropped.map(|d| json!(d).to_string())
                 ],
             )?;
             r.id
