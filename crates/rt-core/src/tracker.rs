@@ -504,7 +504,32 @@ pub fn fit(fields: &[Field], values: &Values) -> Values {
 /// value, the person's counts. Both fit, but the two together can be too
 /// long.
 pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, String> {
-    sized(join(base, mine, theirs))
+    sized(join(base, mine, theirs, None))
+}
+
+/// Where a model that reads a message again starts: `before` is the state
+/// before the message, `was` what the message made of it, and `mine` what a
+/// person made of that. Only what the person changed is put on top.
+///
+/// A character that `before` does not have came with the message, so the
+/// name stays, but no value that the person left alone.
+pub fn put_on(before: &Values, was: &Values, mine: &Values) -> Result<Values, String> {
+    sized(join(was, mine, before, Some(New::Mine)))
+}
+
+/// The other way around, once the model answered: `all` without what the
+/// person had put on top of `before` to get `start`.
+pub fn take_off(before: &Values, start: &Values, all: &Values) -> Result<Values, String> {
+    sized(join(start, before, all, Some(New::Theirs)))
+}
+
+/// The side of a [`join`] that can have characters, or a whole set of them,
+/// that the other side does not have because they came later. Otherwise the
+/// other side removed them.
+#[derive(Clone, Copy)]
+enum New {
+    Mine,
+    Theirs,
 }
 
 /// The value of a key, which can be a character's name in another case.
@@ -513,19 +538,26 @@ fn entry<'a>(values: &'a Values, key: &str) -> Option<&'a Value> {
     values.get(key).or_else(other)
 }
 
-fn join(base: &Values, mine: &Values, theirs: &Values) -> Values {
+fn join(base: &Values, mine: &Values, theirs: &Values, new: Option<New>) -> Values {
+    let none = Values::new();
     let mut out = Values::new();
     let keys = mine.keys().chain(theirs.keys().filter(|k| !has(mine, k)));
     for key in keys {
         let (b, m, t) = (entry(base, key), entry(mine, key), entry(theirs, key));
-        let value = match (m, t) {
+        let within = |m: &Values, t: &Values| {
+            let b = b.and_then(Value::as_object).unwrap_or(&none);
+            join(b, m, t, new)
+        };
+        let value = match (m, t, new) {
+            // Also where nobody changed it: the names stay, only the values
+            // in it came with the message.
+            (Some(Value::Object(m)), None, Some(New::Mine)) => Some(within(m, &none).into()),
             _ if m == b => t.cloned(),
             _ if t == b => m.cloned(),
-            (Some(Value::Object(m)), Some(Value::Object(t))) => {
-                let none = Values::new();
-                let b = b.and_then(Value::as_object).unwrap_or(&none);
-                Some(join(b, m, t).into())
-            }
+            (Some(Value::Object(m)), Some(Value::Object(t)), _) => Some(within(m, t).into()),
+            (None, Some(Value::Object(t)), Some(New::Theirs)) => Some(within(&none, t))
+                .filter(|v| !v.is_empty())
+                .map(Value::from),
             _ => m.cloned(),
         };
         if let Some(value) = value {
