@@ -1580,3 +1580,389 @@ fn a_name_that_went_in_and_out_never_makes_a_state_too_long_to_copy() {
         Ok(())
     });
 }
+
+/// Mira had 100 health and was calm before the newest message, which was read
+/// as 90, and then a person wrote 50. Returns the tracker.
+fn read_and_set_to_50(w: &W<'_>) -> i64 {
+    let t = w.on("stats");
+    w.update(stats(json!({"Mira": {"Health": 100, "Mood": "calm"}})));
+    w.say("Mira loses 10.");
+    w.update(health(90));
+    w.edit(t, json!({"5": {"Mira": {"1": 50}}})).unwrap();
+    t
+}
+
+#[test]
+fn a_number_changed_by_hand_is_where_every_reading_again_starts() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        for answer in [40, 30, 20] {
+            assert_eq!(again(w)["5"]["Mira"], json!({"1": 50, "3": "calm"}));
+            read_again(w, json!({"Mira": {"Health": answer}}));
+            assert_eq!(w.values(t)["5"]["Mira"]["1"], answer, "the answer shows");
+        }
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 50, "3": "calm"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn an_answer_with_the_number_from_before_the_message_leaves_the_start_alone() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 100}}));
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 100);
+        assert_eq!(again(w)["5"]["Mira"]["1"], 50);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_value_emptied_by_hand_is_empty_again_when_the_model_filled_it_in() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        read_again(w, json!({"Mira": {"Mood": "sad"}}));
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 100, "3": "sad"}));
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 100}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_added_by_hand_starts_with_the_number_it_was_given() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        for answer in [6, 5] {
+            read_again(w, json!({"Ash": {"Health": answer, "Mood": "sad"}}));
+            let now = json!({"1": answer, "3": "sad"});
+            assert_eq!(w.values(t)["5"]["Ash"], now);
+            assert_eq!(again(w)["5"]["Ash"], json!({"1": 7}));
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_taken_out_by_hand_is_out_again_when_the_model_listed_it() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        for answer in [40, 30] {
+            read_again(w, json!({"Mira": {"Health": answer}}));
+            assert_eq!(w.values(t)["5"]["Mira"], json!({"1": answer}));
+            assert_eq!(again(w), json!({"5": {"You": {}}}));
+        }
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        let others = json!({"5": {"Ash": {"1": 7}, "You": {}}});
+        assert_eq!(again(w), others, "beside another change");
+        // What a person then changes of it is theirs, and no more than that.
+        w.edit(t, json!({"5": {"Mira": {"3": "sad"}}}))?;
+        assert_eq!(again(w)["5"]["Mira"], json!({"3": "sad"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_written_before_any_update_read_the_message_is_kept_as_the_start() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        w.say("Mira loses 10.");
+        w.edit(t, json!({"5": {"Mira": {"1": 50}}}))?;
+        w.update(health(40));
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 40);
+        assert_eq!(again(w)["5"]["Mira"]["1"], 50);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_changed_by_hand_after_the_answer_is_the_new_start() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        w.edit(t, json!({"5": {"Mira": {"3": "sad"}}}))?;
+        let other = json!({"1": 50, "3": "sad"});
+        assert_eq!(again(w)["5"]["Mira"], other, "another value");
+        w.edit(t, json!({"5": {"Mira": {"1": 45}}}))?;
+        assert_eq!(again(w)["5"]["Mira"]["1"], 45);
+        read_again(w, json!({"Mira": {"Health": 35}}));
+        assert_eq!(again(w)["5"]["Mira"]["1"], 45, "and stays it");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_changed_by_hand_while_the_message_is_read_again_is_the_new_start() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let job = w.queue(w.plan(None, true).unwrap());
+        w.edit(t, json!({"5": {"Mira": {"1": 45}}}))?;
+        w.end(&job, &health(30));
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 45, "the edit wins");
+        assert_eq!(again(w)["5"]["Mira"]["1"], 45);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_change_further_up_shows_beside_the_number_changed_by_hand() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let before = json!({"5": {"Mira": {"1": 80, "3": "glad"}, "You": {}}}).to_string();
+        w.c.execute(
+            "UPDATE tracker_states SET value = ?1
+             WHERE message_id = (SELECT min(message_id) FROM tracker_states)",
+            [before],
+        )?;
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 50, "3": "glad"}));
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 40);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_taken_out_and_added_again_after_an_answer_has_only_the_new_values() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        assert_eq!(again(w), json!({"5": {"You": {}}}));
+        w.edit(t, json!({"5": {"Mira": {"1": 7}}}))?;
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 7}));
+        // Without a health, neither the 100 nor the 50 is back.
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        w.edit(t, json!({"5": {"Mira": {"3": "sad"}}}))?;
+        assert_eq!(again(w)["5"]["Mira"], json!({"3": "sad"}));
+        // The same for one that the state before does not have.
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        read_again(w, json!({"Ash": {"Health": 6}}));
+        w.edit(t, json!({"5": {"Ash": null}}))?;
+        w.edit(t, json!({"5": {"Ash": {"3": "sad"}}}))?;
+        assert_eq!(again(w)["5"]["Ash"], json!({"3": "sad"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_changed_by_hand_comes_along_with_a_removed_reply_and_a_copy() {
+    with(|w| {
+        read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+
+        let copy = conv::duplicate(w.c, w.user, w.chat, None)?.chat_id;
+        let plan = trackers::plan(w.c, w.user, copy, None, true, None)?.unwrap();
+        let there = json!(plan.trackers[0].values);
+        assert_eq!(there["5"]["Mira"]["1"], 50, "in a copy");
+
+        let m = plan_message(w);
+        w.other_reply(m, "Mira loses nothing.");
+        let gone = conv::delete_swipe(w.c, w.user, m, 0, w.rev(m))?.removed;
+        w.queue_free_restore(m, &gone)?;
+        w.show(m, 0);
+        assert_eq!(again(w)["5"]["Mira"]["1"], 50, "put back");
+        Ok(())
+    });
+}
+
+fn plan_message(w: &W<'_>) -> i64 {
+    w.plan(None, true).unwrap().message_id
+}
+
+#[test]
+fn a_file_still_tells_what_a_person_changed_after_the_answer_changed_it_too() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        w.edit(t, json!({"5": {"Ash": {"1": 7}}}))?;
+        read_again(
+            w,
+            json!({"Mira": {"Health": 40}, "Ash": {"Health": 6, "Mood": "sad"}}),
+        );
+        let file = trackers::export(w.c, w.user, w.chat)?;
+        let last = file.states.last().unwrap();
+        let now = &last.values["stats"]["Characters"];
+        assert_eq!(now["Mira"]["Health"], 40);
+        let read = &last.changed["stats"]["Characters"];
+        assert_eq!(read["Mira"]["Health"], 100);
+        assert_eq!(read["Mira"]["Mood"], "calm");
+        assert_eq!(read["Ash"]["Health"], Value::Null);
+        assert_eq!(read["Ash"]["Mood"], "sad");
+        // One that is not listed any more is not named as taken out by hand.
+        read_again(w, json!({"Mira": null}));
+        let file = trackers::export(w.c, w.user, w.chat)?;
+        let last = file.states.last().unwrap();
+        let read = &last.changed["stats"]["Characters"];
+        assert_eq!(read.get("Mira"), None);
+        Ok(())
+    });
+}
+
+#[test]
+fn everybody_taken_out_by_hand_stays_out_when_the_model_lists_somebody_new() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null, "You": null}}))?;
+        for answer in [3, 2] {
+            read_again(w, json!({"Bo": {"Health": answer}}));
+            assert_eq!(w.values(t), json!({"5": {"Bo": {"1": answer}}}));
+            let set = again(w)["5"].clone();
+            assert_eq!(set.get("Mira"), None);
+            assert_eq!(set.get("You"), None);
+        }
+        Ok(())
+    });
+}
+
+/// Reads the newest message again, and a person makes this change before the
+/// answer comes.
+fn edit_while_read_again(w: &W<'_>, tracker: i64, change: Value, answer: Value) {
+    let job = w.queue(w.plan(None, true).unwrap());
+    w.edit(tracker, json!({ "5": change })).unwrap();
+    w.end(&job, &stats(answer));
+}
+
+#[test]
+fn a_number_typed_back_while_the_message_is_read_again_stays() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30}, "Bo": {"Health": 5}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 50}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 50);
+        assert_eq!(w.values(t)["5"]["Bo"]["1"], 5, "the rest of the answer");
+        assert_eq!(again(w)["5"]["Mira"]["1"], 50);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_typed_back_stays_when_the_answer_drops_the_character() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40, "Mood": "sad"}}));
+        let change = json!({"Mira": {"1": 50}});
+        edit_while_read_again(w, t, change, json!({"Mira": null}));
+        // The mood was of the last answer.
+        let now = json!({"1": 50, "3": "calm"});
+        assert_eq!(w.values(t)["5"]["Mira"], now);
+        assert_eq!(again(w)["5"]["Mira"], now);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_taken_out_once_more_while_the_message_is_read_again_stays_out() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Mira": null}), answer);
+        assert_eq!(w.values(t), json!({"5": {"You": {}}}));
+        assert_eq!(again(w), json!({"5": {"You": {}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_value_emptied_once_more_while_the_message_is_read_again_stays_empty() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        read_again(w, json!({"Mira": {"Mood": "sad"}}));
+        let answer = json!({"Mira": {"Mood": "angry"}});
+        edit_while_read_again(w, t, json!({"Mira": {"3": null}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 100}));
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 100}));
+        Ok(())
+    });
+}
+
+#[test]
+fn the_number_from_before_the_message_typed_while_it_is_read_again_stays() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        w.say("Mira loses 10.");
+        w.update(health(90));
+        let answer = json!({"Mira": {"Health": 80}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 100}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 100);
+        assert_eq!(again(w)["5"]["Mira"]["1"], 100);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_dropped_character_added_again_as_it_was_while_an_update_runs_stays() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": null}));
+        let mira = json!({"1": 50, "3": "calm"});
+        let change = json!({ "Mira": mira });
+        edit_while_read_again(w, t, change, json!({"Mira": null}));
+        assert_eq!(w.values(t)["5"]["Mira"], mira);
+        assert_eq!(again(w)["5"]["Mira"], mira);
+        Ok(())
+    });
+}
+
+#[test]
+fn the_number_of_the_last_answer_typed_while_the_message_is_read_again_stays() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        w.edit(t, json!({"5": {"Mira": {"1": 45}}}))?;
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 40}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 40);
+        assert_eq!(again(w)["5"]["Mira"]["1"], 40);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_dropped_character_added_again_with_only_a_number_while_an_update_runs_keeps_it() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": null}));
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 50}}), answer);
+        // The mood was left blank.
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 50}));
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 50}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_emptied_in_a_character_the_model_listed_again_stays_empty() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30, "Mood": "sad"}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": null}}), answer);
+        // The mood is of the answer: nobody changed it.
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"3": "sad"}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_the_model_listed_again_follows_the_answer_beside_another_edit() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Ash": {"1": 7}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 30}));
+        assert_eq!(w.values(t)["5"]["Ash"], json!({"1": 7}));
+        Ok(())
+    });
+}

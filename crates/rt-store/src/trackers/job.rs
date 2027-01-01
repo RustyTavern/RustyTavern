@@ -35,6 +35,11 @@ pub struct Ask {
     pub base: Option<Base>,
     /// The state the model starts from.
     pub values: Values,
+    /// The state on screen, when the message has one already: reading it again
+    /// does not start from that. A job that an older version queued does not
+    /// have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Values>,
 }
 
 /// What a job was asked, kept in its `detail`.
@@ -198,6 +203,10 @@ pub fn plan(
         if !again && here.as_ref().is_some_and(|r| r.text_hash == read) {
             continue;
         }
+        let shown = match &here {
+            Some(r) => Some(rules::fit(&t.fields, &r.stands(conn)?.values)),
+            None => None,
+        };
         let before = states::find(conn, chat_id, target, t.id, true)?;
         let after = match &before {
             Some(r) => r.stands(conn)?.read,
@@ -217,11 +226,13 @@ pub fn plan(
             }),
             None => None,
         };
+        let values = rules::fit(&t.fields, &values);
         let ask = Ask {
             id: t.id,
             name: t.name,
             base,
-            values: rules::fit(&t.fields, &values),
+            shown,
+            values,
             fields: t.fields,
         };
         behind.push((after, ask));
@@ -369,13 +380,22 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 let mine = rules::fit(&tracker.fields, &now.values);
                 let before = rules::fit(&tracker.fields, &now.before);
                 let from = rules::fit(&tracker.fields, &ask.values);
+                let (from, mine) = match &ask.shown {
+                    Some(shown) => {
+                        let shown = rules::fit(&tracker.fields, shown);
+                        let now = rules::fit(&tracker.fields, &row.stands(conn)?.values);
+                        rules::meanwhile(&shown, &now, &from, &mine)
+                    }
+                    None => (from, mine),
+                };
                 let edited = row.edited.as_ref().unwrap_or(&row.value);
                 let theirs = rules::without_taken_out(&tracker.fields, theirs, &row.value, edited);
                 rules::merge(&from, &mine, &theirs).map(|all| {
-                    // Without the person's changes, so they are still known
-                    // as theirs when the message is read once more.
-                    let mut value = rules::take_off(&before, &mine, &all).unwrap_or(theirs);
-                    let dropped = Dropped::take(&tracker.fields, &before, &mine, &all, &mut value);
+                    // The person's changes are still known as theirs when the
+                    // message is read once more: by the difference to `value`,
+                    // or in `dropped` where the answer changed the same.
+                    let value = rules::written(&before, &mine, &all).unwrap_or(theirs);
+                    let dropped = Dropped::take(&tracker.fields, &before, &mine, &all);
                     (value, Some(all), dropped)
                 })
             }

@@ -44,7 +44,7 @@ pub(super) struct Row {
     /// What the model wrote.
     pub value: Values,
     pub edited: Option<Values>,
-    /// Characters that the model dropped after a person changed them.
+    /// What a person had changed before the model made something else of it.
     pub dropped: Option<Dropped>,
     pub text_hash: String,
     pub rev: i64,
@@ -98,9 +98,10 @@ impl Row {
             // As in `stands`: no message is counted in it yet.
             rules::merge(&self.value, mine, &before)
         } else {
-            let all = self.dropped.as_ref().map(|d| d.put_on(&before));
-            all.unwrap_or_else(|| Ok(before.clone()))
-                .and_then(|before| rules::put_on(&before, &self.value, mine))
+            match &self.dropped {
+                Some(d) => d.start(&before, &self.value, mine),
+                None => rules::put_on(&before, &self.value, mine),
+            }
         };
         let values = values.unwrap_or_else(|_| mine.clone());
         Ok(Start { before, values })
@@ -361,7 +362,7 @@ pub fn edit(
             } else {
                 rules::listed_by_hand(&tracker.fields, r.value, &before, &base, &edited)
             };
-            let dropped = r.dropped.and_then(|d| d.without(&edited));
+            let dropped = r.dropped.and_then(|d| d.without_added(&base, &edited));
             conn.execute(
                 "UPDATE tracker_states SET value = ?2, edited = ?3, rev = rev + 1, updated_at = ?4,
                     dropped = ?5

@@ -101,7 +101,11 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
         let by_hand = row.by_hand().then(|| name.clone());
         let (mut outdated, mut changed) = (None, None);
         if by_hand.is_none() {
-            let read = rules::by_name(fields, &row.value);
+            // A file has no place for what a person had before the model
+            // changed it too, only for the values being theirs.
+            let own = row.dropped.as_ref().map(|d| d.take_off(&row.value));
+            let own = own.and_then(|v| v.ok());
+            let read = rules::by_name(fields, own.as_ref().unwrap_or(&row.value));
             if !row.is_current(conn)? {
                 outdated = Some((name.clone(), read.into()));
             } else if read != value {

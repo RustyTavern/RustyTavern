@@ -2153,6 +2153,19 @@ async fn trackers_go_along_with_the_states_of_the_messages() {
 
 #[tokio::test]
 async fn a_character_dropped_from_a_tracker_is_known_in_the_copy_too() {
+    read_again_in_a_copy(json!({"Ash": null}), json!({})).await;
+}
+
+#[tokio::test]
+async fn a_number_changed_by_hand_is_known_in_the_copy_after_an_answer_changed_it() {
+    let now = json!({"5": {"Ash": {"1": 6}}});
+    read_again_in_a_copy(json!({"Ash": {"Health": 6}}), now).await;
+}
+
+/// Ash was added by hand with Health 7, and the message is read with this
+/// answer, which leaves `now`. Reading it again starts from the 7 here and in
+/// a copy on another server.
+async fn read_again_in_a_copy(answer: Value, now: Value) {
     use rt_core::tracker::{Values, templates};
     use rt_store::trackers::{self, Seen, TrackerJob};
     /// What the model gets when it reads the newest message again.
@@ -2220,10 +2233,10 @@ async fn a_character_dropped_from_a_tracker_is_known_in_the_copy_too() {
                 },
             )?;
             gens::start(c, g.id, None, None)?;
-            let answer = r#"{"stats": {"Characters": {"Ash": null}}}"#;
-            gens::finish(c, g.id, gens::End::Done, answer, None)?;
-            let now = trackers::of_chat(c, u, chat)?.remove(0).state.unwrap();
-            assert_eq!(json!(now.values), json!({}));
+            let answer = json!({"stats": {"Characters": answer}}).to_string();
+            gens::finish(c, g.id, gens::End::Done, &answer, None)?;
+            let state = trackers::of_chat(c, u, chat)?.remove(0).state.unwrap();
+            assert_eq!(json!(state.values), now);
             Ok(again(c, u, chat)?.trackers.remove(0).values)
         })
         .await;
