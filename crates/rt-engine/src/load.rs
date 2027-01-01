@@ -4,6 +4,7 @@
 //! load the one the job was queued with when it is another. The job stays
 //! `queued` in the store meanwhile, so a restart runs it again. The queue
 //! starts nothing else on that address until the job is ready.
+//! [`crate::router`] does this for llama.cpp.
 
 use std::time::{Duration, Instant};
 
@@ -20,7 +21,7 @@ use crate::queue::Stop;
 use crate::{Engine, JobError, Result};
 
 /// How often KoboldCpp is asked whether it is back.
-const ASK_EVERY: Duration = Duration::from_millis(250);
+pub(crate) const ASK_EVERY: Duration = Duration::from_millis(250);
 /// The first question after a load was asked for; each next one comes later,
 /// up to [`ASK_EVERY`]. A small model can be back quickly, and it has to be
 /// seen going down when it is the same one again.
@@ -86,9 +87,21 @@ async fn check(
     if !engine.queue.in_line(g.id, &connection) {
         return Ok(None);
     }
+    if connection.router_model().is_some() {
+        let target = engine.host.target(&user, &connection).await?;
+        let model = crate::router::ready(engine, g, stop, &connection, &target).await?;
+        return Ok(model.map(|m| Found {
+            at: connection,
+            caps: Some(m.caps),
+            loads: m.loads,
+        }));
+    }
     if crate::connection::kind_of(&connection)? != Kind::Koboldcpp {
-        let at = connection;
-        return Ok(Some(Found { at, caps: None }));
+        return Ok(Some(Found {
+            at: connection,
+            caps: None,
+            loads: false,
+        }));
     }
     let target = engine.host.target(&user, &connection).await?;
     let kobold = Kobold {
@@ -99,13 +112,20 @@ async fn check(
         target,
     };
     let caps = kobold.ready().await?;
-    let at = kobold.connection;
-    Ok(Some(Found { at, caps }))
+    Ok(Some(Found {
+        at: kobold.connection,
+        caps,
+        loads: false,
+    }))
 }
 
 /// Whether the job is not to run now: it was stopped, a reply needs its
 /// place, or its connection moved to another line.
-async fn unwanted(engine: &Engine, g: &GenView, stop: &watch::Receiver<Stop>) -> Result<bool> {
+pub(crate) async fn unwanted(
+    engine: &Engine,
+    g: &GenView,
+    stop: &watch::Receiver<Stop>,
+) -> Result<bool> {
     if *stop.borrow() != Stop::No {
         return Ok(true);
     }
@@ -404,6 +424,6 @@ fn no_model(caps: &Caps) -> bool {
     matches!(caps.model.as_deref(), None | Some("" | "inactive"))
 }
 
-fn value(caps: &Caps) -> Result<Value> {
+pub(crate) fn value(caps: &Caps) -> Result<Value> {
     serde_json::to_value(caps).map_err(JobError::internal)
 }

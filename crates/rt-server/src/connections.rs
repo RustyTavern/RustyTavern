@@ -49,6 +49,7 @@ impl From<BackendError> for ApiError {
                 (ErrorCode::BackendBadResponse, json!({ "reason": reason }))
             }
             BackendError::Stale => (ErrorCode::BackendBadResponse, json!({})),
+            BackendError::Model(what) => return ApiError::bad_request(what.clone()),
             BackendError::Unknown(url) => (ErrorCode::BackendUnknown, json!({ "url": url })),
         };
         ApiError::new(StatusCode::BAD_GATEWAY, code, e.user_message()).with_details(details)
@@ -138,7 +139,17 @@ pub async fn target_for(state: &AppState, user: &User, c: &ConnectionView) -> Ap
     };
     Ok(target_with(state, user, &c.base_url, secrets)
         .await?
-        .with_service(service_of(c)))
+        .with_service(service_of(c))
+        .with_router_model(c.router_model().map(str::to_string)))
+}
+
+/// The model to check a connection with. A llama.cpp that had one model when it
+/// was checked last gives a name that a router does not know.
+fn model_of(c: &ConnectionView) -> Option<String> {
+    if c.kind == kind_str(Kind::Llamacpp) && c.router_model().is_none() {
+        return None;
+    }
+    c.caps.get("model")?.as_str().map(str::to_string)
 }
 
 /// The service an earlier probe found, for one whose address does not say.
@@ -166,7 +177,8 @@ pub async fn list(
 #[derive(Debug, Deserialize)]
 pub struct ProbeBody {
     pub url: String,
-    /// For backends with several models (Ollama, OpenAI-compatible).
+    /// For backends with several models (Ollama, a llama.cpp router,
+    /// OpenAI-compatible).
     pub model: Option<String>,
     /// For services that need one (OpenRouter, hosted APIs).
     pub api_key: Option<String>,
@@ -185,6 +197,7 @@ pub struct Probed {
     pub caps: Caps,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn probe_url(
     state: &AppState,
     user: &User,
@@ -193,10 +206,13 @@ async fn probe_url(
     secrets: Secrets,
     kind: Option<Kind>,
     service: Option<Service>,
+    // The model it has on a llama.cpp router, which may be gone there.
+    had: Option<&str>,
 ) -> ApiResult<Probed> {
     let t = target_with(state, user, url, secrets)
         .await?
-        .with_service(service);
+        .with_service(service)
+        .with_router_model(had.map(str::to_string));
     let caps = match kind {
         Some(k) => rt_gen::detect_as(&t, k, model).await?,
         None => rt_gen::detect(&t, model).await?,
@@ -270,6 +286,7 @@ pub async fn probe(
             },
             b.kind,
             b.service,
+            None,
         )
         .await?,
     ))
@@ -308,6 +325,7 @@ pub async fn create(
         },
         b.kind,
         b.service,
+        None,
     )
     .await?;
     check_password_opens(&p.caps, b.admin_password.as_deref())?;
@@ -422,7 +440,8 @@ pub struct UpdateBody {
     pub name: Option<String>,
     /// A new address; it is probed before saving.
     pub url: Option<String>,
-    /// Switch to another of the backend's models (Ollama). For KoboldCpp, the
+    /// Switch to another of the backend's models (Ollama, a llama.cpp
+    /// router). For KoboldCpp, the
     /// file to load before a reply; empty for whatever is loaded.
     pub model: Option<String>,
     /// A new API key; an empty string removes it. Probed before saving.
@@ -452,9 +471,19 @@ async fn probe_others(
         .map(|c| {
             let secrets = secrets.clone();
             async move {
-                let model = c.caps.get("model").and_then(Value::as_str);
+                let model = model_of(&c);
                 let (kind, service) = (Some(new.caps.kind), new.caps.service);
-                let p = probe_url(state, user, &new.base_url, model, secrets, kind, service).await;
+                let p = probe_url(
+                    state,
+                    user,
+                    &new.base_url,
+                    model.as_deref(),
+                    secrets,
+                    kind,
+                    service,
+                    c.router_model(),
+                )
+                .await;
                 let caps = serde_json::to_value(p.ok()?.caps).ok()?;
                 Some((c, caps))
             }
@@ -495,13 +524,7 @@ pub async fn update(
                 .take_if(|_| to.base.as_str() != current.base_url);
         }
         let url = b.url.clone().unwrap_or_else(|| current.base_url.clone());
-        let model = b.model.clone().or_else(|| {
-            current
-                .caps
-                .get("model")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
+        let model = b.model.clone().or_else(|| model_of(&current));
         // Keep the kind unless the address changes: OpenAI-compatible
         // services answer as text and chat alike.
         let kind = b.kind.or_else(|| match &b.url {
@@ -520,6 +543,7 @@ pub async fn update(
             secrets.clone(),
             kind,
             service,
+            current.router_model().filter(|_| b.model.is_none()),
         )
         .await?;
         // A check cannot tell the two styles apart and says text, so a new
@@ -575,12 +599,9 @@ pub async fn refresh(
 ) -> ApiResult<Json<Value>> {
     let uid = user.id;
     let current = state.store.read(move |c| store::get(c, uid, id)).await?;
-    let model = current
-        .caps
-        .get("model")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let model = model_of(&current);
     let t = target_for(&state, &user, &current).await?;
+    state.engine.forget_models(&current.base_url);
     let kind = rt_engine::connection::kind_of(&current).ok();
     let probed = probe_url(
         &state,
@@ -593,6 +614,7 @@ pub async fn refresh(
         },
         kind,
         service_of(&current),
+        current.router_model(),
     )
     .await?;
     save(

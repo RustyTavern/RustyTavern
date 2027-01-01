@@ -331,7 +331,7 @@ export type BackendAdmin = "off" | "locked" | "on";
 
 export type Caps = { kind: BackendKind, model: string | null, version: string | null, context_length: number | null, max_context_length?: number, can_stream: boolean, can_abort: boolean, can_count_tokens: boolean, parallel: number, 
 /**
- * Models the backend can switch between (Ollama), or the files that
+ * Models the backend can switch between (Ollama, llama.cpp), or the files that
  * KoboldCpp can load.
  * Left out by the server when empty.
  */
@@ -353,6 +353,15 @@ service?: BackendService,
  * Only for KoboldCpp.
  */
 admin?: BackendAdmin, 
+/**
+ * A llama.cpp server that loads `model`, one of `models`, when a reply
+ * needs it.
+ */
+router?: boolean, 
+/**
+ * How many models the router holds at once, when it has a limit.
+ */
+max_loaded?: number, 
 /**
  * The model could not be checked after the address or API style of its
  * server changed. Refreshing the connection checks it again.

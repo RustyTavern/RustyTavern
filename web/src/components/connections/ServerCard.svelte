@@ -8,7 +8,7 @@
   import type { ApproveEndpoint, Connection, DuplicateConnection, RemoveConnection, TrashTarget, UpdateConnection } from '../../lib/api/types';
   import { app, errText } from '../../lib/app.svelte';
   import { ADMIN_FLAGS, capsSummary as summary } from '../../lib/connections/add';
-  import { joinsWith, namesOf } from '../../lib/connections/servers';
+  import { joinsWith, namesOf, switching } from '../../lib/connections/servers';
   import { slots, t } from '../../lib/i18n/index.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
   import ModelSelect from './ModelSelect.svelte';
@@ -27,6 +27,7 @@
   const id = $props.id();
   const first = $derived(profiles[0]);
   const names = $derived(namesOf(profiles));
+  const switches = $derived(switching(profiles));
   const flags = $derived(slots('settings.connections.startForModels', ['flags'], { flags: '' }));
 
   /** What is being typed for the server. */
@@ -246,6 +247,7 @@
       </li>
     {/each}
   </ul>
+  {#if switches}<p class="small" role="note">{t('settings.connections.switching', switches)}</p>{/if}
   <div class="row">
     <button onclick={addProfile}>{t('settings.connections.addProfile')}</button>
     {#if profiles.length > 1}<button class="danger" onclick={removeAll}>{t('settings.connections.removeServer')}</button>{/if}

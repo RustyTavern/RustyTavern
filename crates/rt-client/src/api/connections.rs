@@ -66,7 +66,7 @@ pub struct Caps {
     pub can_abort: bool,
     pub can_count_tokens: bool,
     pub parallel: u32,
-    /// Models the backend can switch between (Ollama), or the files that
+    /// Models the backend can switch between (Ollama, llama.cpp), or the files that
     /// KoboldCpp can load.
     /// Left out by the server when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -89,6 +89,15 @@ pub struct Caps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub admin: Option<BackendAdmin>,
+    /// A llama.cpp server that loads `model`, one of `models`, when a reply
+    /// needs it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub router: bool,
+    /// How many models the router holds at once, when it has a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_loaded: Option<u32>,
     /// The model could not be checked after the address or API style of its
     /// server changed. Refreshing the connection checks it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

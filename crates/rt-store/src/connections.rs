@@ -59,6 +59,23 @@ pub struct ConnectionView {
     pub load_model: Option<String>,
 }
 
+impl ConnectionView {
+    /// The model that a llama.cpp router answers with (#1198); `None` for
+    /// everything else.
+    pub fn router_model(&self) -> Option<&str> {
+        self.caps
+            .get("model")?
+            .as_str()
+            .filter(|_| is_router(&self.caps))
+    }
+}
+
+/// A router loads a model for each connection that names one, so a fact that
+/// belongs to the server elsewhere belongs to the model here.
+fn is_router(caps: &Value) -> bool {
+    caps.get("router") == Some(&Value::Bool(true))
+}
+
 const SELECT: &str = "SELECT c.id, c.server_id, c.name, s.kind, s.base_url, c.caps, s.facts,
         c.probed_at, c.rev, c.created_at, c.updated_at,
         EXISTS (SELECT 1 FROM api_server_keys k WHERE k.server_id = s.id),
@@ -92,12 +109,13 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionView> {
 
 /// What a probe found, as the model's part and the server's part.
 fn split(caps: &Value) -> (Value, Value) {
+    let slots = is_router(caps).then_some("parallel");
     let (model, server): (Map<_, _>, Map<_, _>) = caps
         .as_object()
         .cloned()
         .unwrap_or_default()
         .into_iter()
-        .partition(|(k, _)| MODEL_FACTS.contains(&k.as_str()));
+        .partition(|(k, _)| MODEL_FACTS.contains(&k.as_str()) || slots == Some(k.as_str()));
     (model.into(), server.into())
 }
 
@@ -682,9 +700,13 @@ pub fn admin_password(conn: &Connection, user_id: i64, id: i64) -> Result<Option
 }
 
 /// Keeps what a check before a reply found. Does nothing when it is what the
-/// connection had. `seen` is the connection the check was sent to.
+/// connection had, or when another model of a router was picked since. `seen`
+/// is the connection the check was sent to.
 pub fn found(conn: &Connection, user_id: i64, seen: &ConnectionView, caps: &Value) -> Result<()> {
     let now = get(conn, user_id, seen.id)?;
+    if is_router(caps) && caps.get("model") != now.caps.get("model") {
+        return Ok(());
+    }
     let (model, server) = split(caps);
     let load = now.load_model.as_deref();
     let (had, had_server) = split(&now.caps);

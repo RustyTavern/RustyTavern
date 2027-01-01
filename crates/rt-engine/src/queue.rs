@@ -4,7 +4,8 @@
 //! table, so the queue survives restarts. It wakes when a job is queued or
 //! finishes, starts queued jobs while each connection is under its limit,
 //! and runs each one in its own task. A KoboldCpp has one model at a time, so
-//! everything on its address shares one line (#1197).
+//! everything on its address shares one line (#1197). A llama.cpp router has a
+//! line for each model (#1198).
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
@@ -13,6 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
+use rt_gen::Caps;
 use rt_store::connections::{self, ConnectionView};
 use rt_store::generations::{self as gens, GenKind, Progress};
 use rt_store::rusqlite::Transaction;
@@ -36,17 +38,32 @@ const LOAD_LIMIT: Duration = Duration::from_secs(600);
 
 /// What jobs take turns for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Line {
+pub(crate) enum Line {
     Connection(i64),
     /// A KoboldCpp, whichever users and connections use it.
     Address(String),
+    /// A model of a llama.cpp router, whichever users and connections use it:
+    /// the address and the model's name.
+    Model(String, String),
 }
 
 impl Line {
     fn of(id: i64, c: Option<&ConnectionView>) -> Line {
         match c {
             Some(c) if c.kind == "koboldcpp" => Line::Address(model_loads::address(&c.base_url)),
-            _ => Line::Connection(id),
+            Some(c) => match c.router_model() {
+                Some(m) => Line::Model(model_loads::address(&c.base_url), m.to_string()),
+                None => Line::Connection(id),
+            },
+            None => Line::Connection(id),
+        }
+    }
+
+    /// Whether both are models of one router, and not the same one.
+    fn beside(&self, other: &Line) -> bool {
+        match (self, other) {
+            (Line::Model(a, m), Line::Model(b, n)) => a == b && m != n,
+            _ => false,
         }
     }
 }
@@ -65,6 +82,9 @@ pub struct Queue {
     /// Queued jobs that the store refused to start. They keep their place
     /// and are tried again, with a longer wait after each try.
     unstarted: Mutex<HashMap<i64, Unstarted>>,
+    /// What the models of routers can do, as the last job found it. Only a
+    /// loaded model tells, and a connection that has not used it does not know.
+    known: Mutex<HashMap<Line, Caps>>,
     /// Instead of [`LOAD_LIMIT`].
     load_limit: Mutex<Option<Duration>>,
 }
@@ -267,8 +287,13 @@ impl Queue {
 
     /// Keeps where a job stands. True if that changed.
     pub(crate) fn set_progress(&self, id: i64, p: Progress) -> bool {
+        self.keep_progress(id, Some(p))
+    }
+
+    /// The same, `None` when it waits for nothing any more.
+    pub(crate) fn keep_progress(&self, id: i64, p: Option<Progress>) -> bool {
         match self.running.lock().unwrap().get_mut(&id) {
-            Some(r) => r.progress.replace(p.clone()) != Some(p),
+            Some(r) => std::mem::replace(&mut r.progress, p.clone()) != p,
             None => false,
         }
     }
@@ -320,6 +345,63 @@ impl Queue {
             }
             None => false,
         }
+    }
+
+    /// The line of a running job.
+    pub(crate) fn line(&self, id: i64) -> Option<Line> {
+        (self.running.lock().unwrap().get(&id)).map(|r| r.line.clone())
+    }
+
+    /// Keeps what a model of a router can do; `None` when that is not known.
+    pub(crate) fn learn(&self, model: Line, caps: Option<Caps>) {
+        let mut known = self.known.lock().unwrap();
+        match caps {
+            Some(caps) => known.insert(model, caps),
+            None => known.remove(&model),
+        };
+    }
+
+    /// What the last job found out about the model that this one needs.
+    pub(crate) fn known(&self, id: i64) -> Option<Caps> {
+        let line = self.line(id)?;
+        self.known.lock().unwrap().get(&line).cloned()
+    }
+
+    /// Forgets what the models of the router at `base_url` can do, so that the
+    /// next job for each asks. For a check by the user.
+    pub fn forget_models(&self, base_url: &str) {
+        let address = model_loads::address(base_url);
+        let there = |l: &Line| matches!(l, Line::Model(at, _) if *at == address);
+        self.known.lock().unwrap().retain(|l, _| !there(l));
+    }
+
+    /// Asks jobs with a lower priority that use other models of the same
+    /// router to step aside. One that writes may go on when the model of this
+    /// job is `loaded`. One that still waits for its model may not: the router
+    /// could unload this one for it.
+    pub(crate) fn go_before(&self, id: i64, loaded: bool) {
+        let running = self.running.lock().unwrap();
+        let Some(me) = running.get(&id) else {
+            return;
+        };
+        for r in running.values() {
+            let waits = !r.ready || r.progress.as_ref().is_some_and(|p| p.loading.is_some());
+            if r.yields
+                && r.priority < me.priority
+                && r.line.beside(&me.line)
+                && (waits || !loaded)
+                && *r.stop.borrow() == Stop::No
+            {
+                let _ = r.stop.send(Stop::Yield);
+            }
+        }
+    }
+
+    /// Whether a job with a higher priority uses another model of the same
+    /// router.
+    fn goes_first(&self, line: &Line, priority: i64) -> bool {
+        let running = self.running.lock().unwrap();
+        (running.values()).any(|r| r.priority > priority && r.line.beside(line))
     }
 
     /// Whether a job that needs `load` can start now: there is room for one
@@ -462,6 +544,18 @@ async fn dispatch(engine: &Engine) -> Result<()> {
         if (engine.queue.unstarted.lock().unwrap().get(&g.id)).is_some_and(waits) {
             continue;
         }
+        let known = engine.queue.known.lock().unwrap();
+        let limit = (known.get(&line)).map_or(limit, |c| c.parallel.max(1) as usize);
+        drop(known);
+        let yields = match g.kind {
+            GenKind::Summary => true,
+            // Someone waits for the others.
+            GenKind::Text => g.priority <= gens::BACKGROUND_PRIORITY,
+            _ => false,
+        };
+        if yields && engine.queue.goes_first(&line, g.priority) {
+            continue;
+        }
         let load = g.load_model().map(str::to_string);
         if full.contains(&line) || !engine.queue.has_room(&line, load.as_deref(), limit) {
             // A reply never waits behind background work (core rule 11):
@@ -478,12 +572,7 @@ async fn dispatch(engine: &Engine) -> Result<()> {
                 line,
                 load,
                 priority: g.priority,
-                yields: match g.kind {
-                    GenKind::Summary => true,
-                    // Someone waits for the others.
-                    GenKind::Text => g.priority <= gens::BACKGROUND_PRIORITY,
-                    _ => false,
-                },
+                yields,
                 stop: tx,
                 progress: None,
             },

@@ -11,6 +11,8 @@
 //                   /v1/chat/completions (SSE)
 //   --kind horde    AI Horde: models, workers, submit, status and cancel;
 //                   the reply is done after three status requests
+//   --kind llamacpp llama.cpp's server without a model (a router): /props,
+//                   /models, /tokenize and /completion (SSE) for two models
 //   --kind novelai  NovelAI: /oa/v1/models and /oa/v1/chat/completions
 //
 // Run it by hand:
@@ -35,7 +37,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
 
 /**
  * @typedef {object} FakeModelOptions
- * @property {'kobold' | 'openai' | 'horde' | 'novelai'} [kind]
+ * @property {'kobold' | 'openai' | 'horde' | 'llamacpp' | 'novelai'} [kind]
  * @property {number} [port] 0 picks a free port.
  * @property {string} [reply] Text streamed back, one word at a time.
  * @property {number} [delayMs] Wait before each token.
@@ -46,12 +48,19 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  *   vision projector, or `image` in the OpenAI model's input modalities).
  * @property {string[]} [models] OpenAI: the models it lists.
  * @property {FakeAdmin} [admin] KoboldCpp: started with `--admin --admindir`.
+ * @property {FakeRouter} [router] llama.cpp: the models it can load.
  *
  * @typedef {object} FakeAdmin
  * @property {{ file: string, model: string, context: number }[]} files The
  *   admin folder. The first one is the model it was started with.
  * @property {string} [password]
  * @property {number} [loadMs] How long a load takes. Nothing answers then.
+ *
+ * @typedef {object} FakeRouter
+ * @property {{ id: string, context: number, broken?: boolean }[]} models None
+ *   is loaded at first. A broken one fails to load.
+ * @property {number} [loadMs] How long a load takes.
+ * @property {number} [most] How many models it says it holds at once; 4 when left out.
  *
  * @typedef {object} FakeModel
  * @property {string} url
@@ -66,7 +75,7 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {(ms: number) => void} setDelay
  * @property {(polls: number) => void} setPolls
  * @property {(models: string[]) => void} setModels
- * @property {string[]} loads KoboldCpp files that were loaded.
+ * @property {string[]} loads KoboldCpp files or llama.cpp models that were loaded.
  * @property {() => Promise<void>} close
  */
 
@@ -251,7 +260,70 @@ export async function startFakeModel(options = {}) {
     'POST /oa/v1/chat/completions': openai['POST /v1/chat/completions'],
   };
 
-  const routes = { kobold, openai, horde, novelai }[kind];
+  const router = options.router ?? { models: [{ id: 'small', context: 4096 }, { id: 'big', context: 16384 }] };
+  /** The status of each llama.cpp model that is not unloaded. */
+  const states = new Map();
+  const failed = new Set();
+  const refuse = (res, code, message) => json(res, { error: { code, message, type: code === 400 ? 'invalid_request_error' : 'server_error' } }, code);
+  /** The model a request names, loaded first like the real router does. Null when it was refused. */
+  async function routed(req, res, id) {
+    if (!id) return refuse(res, 400, 'model name is missing from the request'), null;
+    const model = router.models.find((m) => m.id === id);
+    if (!model) return refuse(res, 400, `model '${id}' not found`), null;
+    if (states.get(id) !== 'loaded') {
+      if (new URL(req.url, 'http://x').searchParams.get('autoload') === 'false') return refuse(res, 400, 'model is not loaded'), null;
+      if (!states.has(id)) {
+        loads.push(id);
+        failed.delete(id);
+        states.set(id, 'loading');
+        setTimeout(() => {
+          if (model.broken) failed.add(id);
+          if (model.broken) states.delete(id);
+          else states.set(id, 'loaded');
+        }, router.loadMs ?? 300);
+      }
+      while (states.get(id) === 'loading') await sleep(10);
+      if (!states.has(id)) return refuse(res, 500, `model name=${id} failed to load`), null;
+    }
+    return model;
+  }
+
+  const llamacpp = {
+    'GET /props': async (req, res) => {
+      const id = new URL(req.url, 'http://x').searchParams.get('model');
+      if (!id) {
+        return json(res, {
+          role: 'router', max_instances: router.most ?? 4, models_autoload: true, model_alias: 'llama-server', model_path: 'none',
+          default_generation_settings: { params: null, n_ctx: 0 }, build_info: 'b9999-fake',
+        });
+      }
+      const model = await routed(req, res, id);
+      if (model) json(res, { default_generation_settings: { params: {}, n_ctx: model.context }, total_slots: 1, model_alias: id, modalities: { vision }, media_marker: '<__media__>', build_info: 'b9999-fake' });
+    },
+    'GET /models': (_req, res) => json(res, {
+        object: 'list',
+        data: router.models.map(({ id }) => ({
+          id,
+          object: 'model',
+          // What it was trained with, as the real one says.
+          context_length: 131072,
+          status: { value: states.get(id) ?? 'unloaded', args: [], ...(failed.has(id) ? { failed: true, exit_code: 1 } : {}) },
+          architecture: { input_modalities: vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
+        })),
+      }),
+    'POST /tokenize': async (req, res) => {
+      const b = await readJson(req);
+      if (await routed(req, res, b.model)) json(res, { tokens: String(b.content ?? '').split(/\s+/).filter(Boolean).map(() => 1) });
+    },
+    'POST /completion': async (req, res) => {
+      const b = await readJson(req);
+      if (!(await routed(req, res, b.model))) return;
+      requests.push(b);
+      await stream(req, res, (t) => `data: ${JSON.stringify({ content: t, stop: false })}\n\n`, `data: ${JSON.stringify({ content: '', stop: true, stop_type: 'eos' })}\n\n`);
+    },
+  };
+
+  const routes = { kobold, openai, horde, llamacpp, novelai }[kind];
 
   const server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
@@ -297,8 +369,8 @@ function arg(name, fallback) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const kind = arg('kind', 'kobold');
-  if (kind !== 'kobold' && kind !== 'openai' && kind !== 'horde' && kind !== 'novelai') {
-    console.error(`Unknown --kind ${kind}. Use kobold, openai, horde or novelai.`);
+  if (kind !== 'kobold' && kind !== 'openai' && kind !== 'horde' && kind !== 'llamacpp' && kind !== 'novelai') {
+    console.error(`Unknown --kind ${kind}. Use kobold, openai, horde, llamacpp or novelai.`);
     process.exit(2);
   }
   const fake = await startFakeModel({

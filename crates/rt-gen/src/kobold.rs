@@ -129,6 +129,8 @@ pub async fn probe(target: &Target) -> Result<Option<Caps>, BackendError> {
         tools: true,
         service: None,
         admin: Some(admin),
+        router: false,
+        max_loaded: None,
     }))
 }
 

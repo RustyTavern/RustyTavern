@@ -27,11 +27,12 @@ export function modelName(file: string): string {
 }
 
 /** The models to pick from for a connection, `''` for whatever KoboldCpp has loaded. Empty when there is no choice.
- *  `picked` stays in the list when its file is gone, so it is not shown as another one. */
+ *  `picked` stays in the list when its file is gone, for a llama.cpp router too, so it is not shown as another one. */
 export function modelOptions(c: Caps, picked = ''): { value: string; label: string }[] {
   const models = c.models ?? [];
-  if (c.kind !== 'koboldcpp') return models.length > 1 ? models.map((m) => ({ value: m, label: m })) : [];
-  const files = picked && !models.includes(picked) ? [picked, ...models] : models;
+  const keeps = c.kind === 'koboldcpp' || c.router;
+  const files = keeps && picked && !models.includes(picked) ? [picked, ...models] : models;
+  if (c.kind !== 'koboldcpp') return files.length > 1 ? files.map((m) => ({ value: m, label: m })) : [];
   if (files.length === 0) return [];
   return [{ value: '', label: t('settings.connections.loadedModel') }, ...files.map((m) => ({ value: m, label: modelName(m) }))];
 }

@@ -53,7 +53,7 @@ A first `cargo test --workspace` takes about 8 minutes of CPU on a cold cache. A
 
 CI runs `cargo test` on Linux and Windows for every pull request that changes something Rust code reads and for every push to `main` or a `release/X.Y` branch. On a pull request it leaves out the slower crates that the change cannot reach (`scripts/rust-tests.mjs`); a push tests every crate. macOS runs once as a warning when a release branch is cut, and in the release build, because GitHub often has no macOS runner to give (#490). A macOS break in ordinary work shows up only then. Keep paths, line endings and process handling portable even when the PR's own checks are green.
 
-Tests never call a real model or a real card site. Generation tests use the stand-in KoboldCpp in `crates/rt-gen/src/fake.rs` (`rt_gen::fake::FakeKobold`), and source tests serve cards from a local listener (`crates/rt-server/src/tests/sources.rs`). Use the same helpers in new tests.
+Tests never call a real model or a real card site. Generation tests use the stand-in KoboldCpp in `crates/rt-gen/src/fake.rs` (`rt_gen::fake::FakeKobold`) or the llama.cpp router beside it (`fake_router.rs`), and source tests serve cards from a local listener (`crates/rt-server/src/tests/sources.rs`). Use the same helpers in new tests.
 
 ## Run the server on scratch data
 
@@ -146,7 +146,7 @@ node e2e/fake-model.mjs --kind kobold --port 5001      # KoboldCpp at http://127
 node e2e/fake-model.mjs --kind openai --port 5002      # OpenAI-compatible at http://127.0.0.1:5002/v1
 ```
 
-It streams a fixed reply a word at a time (`--reply`, `--delay-ms`). With `--admin` the KoboldCpp one has models to switch between. Only reply quality on a real model is left to the owner.
+With `--kind llamacpp` it is a llama.cpp router with two models. It streams a fixed reply a word at a time (`--reply`, `--delay-ms`). With `--admin` the KoboldCpp one has models to switch between. Only reply quality on a real model is left to the owner.
 
 **Search by meaning without the download.** `RUSTYTAVERN_TEST_EMBEDDER=hash` makes the server use a stand-in embedder (hashed character trigrams) instead of fetching the 130 MB model. It knows word stems, not meaning: use it to test the wiring, never to judge results.
 

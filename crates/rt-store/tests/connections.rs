@@ -526,3 +526,54 @@ async fn a_load_that_was_cut_short_is_told_by_the_name_of_the_file() {
     })
     .await;
 }
+
+fn router(model: &str, slots: u32) -> Value {
+    json!({"kind": "llamacpp", "model": model, "context_length": 4096,
+           "models": ["a", "b"], "parallel": slots, "router": true})
+}
+
+fn add_routed(c: &Connection, user: i64, model: &str, slots: u32) -> ConnectionView {
+    let new = NewConnection {
+        name: model,
+        kind: "llamacpp",
+        base_url: "http://127.0.0.1:8080/",
+        caps: &router(model, slots),
+    };
+    conns::create(c, user, &new).unwrap()
+}
+
+#[tokio::test]
+async fn each_model_of_a_router_keeps_its_own_slots() {
+    with(|c, me| {
+        let a = add_routed(c, me, "a", 1);
+        let b = add_routed(c, me, "b", 4);
+        assert_eq!(a.server_id, b.server_id);
+        conns::found(c, me, &a, &router("a", 2)).unwrap();
+        let slots = |id| conns::get(c, me, id).unwrap().caps["parallel"].clone();
+        assert_eq!((slots(a.id), slots(b.id)), (json!(2), json!(4)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_a_job_found_does_not_undo_a_newer_pick_on_a_router() {
+    with(|c, me| {
+        let old = add_routed(c, me, "a", 1);
+        let caps = router("b", 1);
+        let probe = Probe {
+            kind: "llamacpp",
+            base_url: &old.base_url,
+            caps: &caps,
+            seen: None,
+            others: &[],
+        };
+        let change = Change {
+            probe: Some(probe),
+            ..Change::default()
+        };
+        let picked = conns::update(c, me, old.id, &change).unwrap();
+        conns::found(c, me, &old, &router("a", 2)).unwrap();
+        assert_eq!(conns::get(c, me, old.id).unwrap(), picked);
+    })
+    .await;
+}

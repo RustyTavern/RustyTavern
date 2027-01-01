@@ -315,6 +315,10 @@ export const settings = {
     modelFor: 'Model for {name}',
     useForReplies: 'Use for replies',
     checkAgain: 'Check again',
+    switching: {
+      one: 'llama.cpp keeps {count} model loaded at a time, and these profiles use {used}. Replies can wait while it switches.',
+      other: 'llama.cpp keeps {count} models loaded at a time, and these profiles use {used}. Replies can wait while it switches.',
+    },
     unchecked: 'Could not be checked after its server changed. Press Check again, or pick another model.',
     loadedModel: 'Whatever is loaded',
     startModel: 'The model KoboldCpp started with',

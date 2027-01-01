@@ -324,6 +324,8 @@ pub(crate) struct Found {
     pub at: ConnectionView,
     /// `None` for the capabilities the connection has.
     pub caps: Option<Value>,
+    /// The request for the text loads the model first.
+    pub loads: bool,
 }
 
 const FOUND: &str = "found";
@@ -332,7 +334,7 @@ const FOUND: &str = "found";
 /// picked, or be checked again meanwhile.
 pub(crate) fn keep_found(g: &mut GenView, found: Found) {
     if let Some(request) = g.request.as_object_mut() {
-        let Found { at, caps } = found;
+        let Found { at, caps, .. } = found;
         let found = json!({ "kind": at.kind, "base_url": at.base_url, "caps": caps });
         request.insert(FOUND.into(), found);
     }
@@ -347,7 +349,10 @@ pub(crate) fn of_job(c: &Connection, g: &GenView) -> rt_store::Result<Connection
         return Ok(connection);
     };
     let moved = found["kind"] != *connection.kind || found["base_url"] != *connection.base_url;
-    if moved && (connection.kind == "koboldcpp" || found["kind"] == "koboldcpp") {
+    let loads = |kind: &Value, caps: &Value| *kind == "koboldcpp" || caps["router"] == true;
+    let loads = loads(&found["kind"], &found["caps"])
+        || loads(&connection.kind.as_str().into(), &connection.caps);
+    if moved && loads {
         return Err(StoreError::Invalid(format!(
             "the address of {} changed while this waited. Ask for it again",
             connection.name

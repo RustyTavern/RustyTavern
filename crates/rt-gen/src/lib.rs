@@ -13,6 +13,8 @@ mod cut;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 #[cfg(any(test, feature = "fake"))]
+pub mod fake_router;
+#[cfg(any(test, feature = "fake"))]
 pub mod fake_services;
 pub mod gemini;
 pub mod horde;
@@ -56,6 +58,9 @@ pub struct Target {
     pub service: Option<Service>,
     /// For KoboldCpp's admin calls, and sent with nothing else.
     pub admin_password: Option<String>,
+    /// The model that answers, for a llama.cpp router. Every request names
+    /// it. `None` for everything else, also a llama.cpp with one model.
+    pub router_model: Option<String>,
 }
 
 impl std::fmt::Debug for Target {
@@ -69,6 +74,7 @@ impl std::fmt::Debug for Target {
                 "admin_password",
                 &self.admin_password.as_ref().map(|_| "<set>"),
             )
+            .field("router_model", &self.router_model)
             .finish()
     }
 }
@@ -90,7 +96,13 @@ impl Target {
             key: key.filter(|k| !k.trim().is_empty()),
             service: Service::from_host(url.host_str()),
             admin_password: None,
+            router_model: None,
         }
+    }
+
+    pub fn with_router_model(mut self, model: Option<String>) -> Target {
+        self.router_model = model;
+        self
     }
 
     pub fn with_admin_password(mut self, password: Option<String>) -> Target {
@@ -226,6 +238,14 @@ pub struct Caps {
     /// Whether KoboldCpp can load another model; `None` for the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin: Option<Admin>,
+    /// This is a llama.cpp router (#1198): it loads `model`, one of `models`,
+    /// when a request names it. `parallel` is then what that model has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub router: bool,
+    /// How many models the router holds at once, when it has a limit. It
+    /// unloads one that does not write for the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_loaded: Option<u32>,
 }
 
 /// KoboldCpp's admin mode.
@@ -258,6 +278,9 @@ pub enum BackendError {
         "KoboldCpp kept sending an earlier reply instead of a new one, so nothing was saved. Regenerate to try again, and restart KoboldCpp if this keeps happening."
     )]
     Stale,
+    /// A model that cannot answer, as a whole sentence for the user.
+    #[error("{0}")]
+    Model(String),
 }
 
 impl BackendError {
@@ -579,7 +602,7 @@ pub async fn detect_as(
     let caps = match kind {
         Kind::Koboldcpp => kobold::probe(target).await?,
         Kind::Ollama => ollama::probe(target, model).await?,
-        Kind::Llamacpp => llamacpp::probe(target).await?,
+        Kind::Llamacpp => llamacpp::probe(target, model).await?,
         // Most hosted services have no text completions.
         Kind::Openai if !target.service.is_some_and(Service::chat_only) => {
             openai::probe(target, model).await?
@@ -622,7 +645,7 @@ pub async fn detect(target: &Target, model: Option<&str>) -> Result<Caps, Backen
     if let Some(caps) = ollama::probe(target, model).await? {
         return Ok(caps);
     }
-    if let Some(caps) = llamacpp::probe(target).await? {
+    if let Some(caps) = llamacpp::probe(target, model).await? {
         return Ok(caps);
     }
     if let Some(caps) = openai::probe(target, model).await? {
@@ -667,7 +690,7 @@ pub fn request_body(target: &Target, kind: Kind, req: &TextRequest) -> Value {
     match kind {
         Kind::Koboldcpp => kobold::request_body(req),
         Kind::Ollama => ollama::request_body(req),
-        Kind::Llamacpp => llamacpp::request_body(req, llamacpp::DEFAULT_MEDIA_MARKER),
+        Kind::Llamacpp => llamacpp::request_body(target, req, llamacpp::DEFAULT_MEDIA_MARKER),
         Kind::Openai => openai::request_body(target, req),
         Kind::OpenaiChat => openai::chat_body(target, req),
         Kind::Anthropic => anthropic::request_body(req),
@@ -688,7 +711,8 @@ pub async fn abort(target: &Target, kind: Kind, key: &str) -> Result<(), Backend
     }
 }
 
-/// Exact token count from the backend's own tokenizer, when it has one.
+/// Exact token count from the backend's own tokenizer, when it has one. Also
+/// `None` when that would load a model.
 pub async fn count_tokens(
     target: &Target,
     kind: Kind,
@@ -696,7 +720,7 @@ pub async fn count_tokens(
 ) -> Result<Option<u32>, BackendError> {
     match kind {
         Kind::Koboldcpp => kobold::count_tokens(target, text).await.map(Some),
-        Kind::Llamacpp => llamacpp::count_tokens(target, text).await.map(Some),
+        Kind::Llamacpp => llamacpp::count_tokens(target, text).await,
         _ => Ok(None),
     }
 }

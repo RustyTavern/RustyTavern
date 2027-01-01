@@ -14,6 +14,7 @@ mod load;
 pub mod prompt;
 pub mod queue;
 pub mod request;
+mod router;
 mod run;
 pub mod scene;
 pub mod scripts;

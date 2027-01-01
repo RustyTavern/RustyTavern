@@ -25,3 +25,11 @@ export function joinsWith(list: Connection[], c: Connection, kind: BackendKind):
     (o) => o.server_id !== c.server_id && o.base_url === c.base_url && o.kind === kind && o.has_key === c.has_key && (o.caps.service ?? null) === (c.caps.service ?? null),
   );
 }
+
+/** How many models a llama.cpp router holds at once and how many its profiles
+ *  use, when that is more: it then has to switch between them. */
+export function switching(profiles: Connection[]): { count: number; used: number } | null {
+  const count = profiles[0]?.caps.max_loaded;
+  const used = new Set(profiles.map((c) => c.caps.model)).size;
+  return count && used > count ? { count, used } : null;
+}
