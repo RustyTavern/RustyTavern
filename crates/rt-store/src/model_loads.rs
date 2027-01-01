@@ -75,6 +75,14 @@ fn remember(conn: &Connection, base_url: &str, file: &str, facts: &Value) -> Res
     Ok(())
 }
 
+fn forget_facts(conn: &Connection, base_url: &str, file: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM loaded_models WHERE address = ?1 AND file = ?2",
+        params![address(base_url), file],
+    )?;
+    Ok(())
+}
+
 struct Load {
     file: String,
     asked_at: i64,
@@ -177,10 +185,7 @@ pub fn notice(
     // be told too.
     let config = |l: &Load| !is_model_file(&l.file) && l.file != INITIAL;
     if let Some(load) = asked.filter(|l| config(l) && l.made(started) && l.start.is_none()) {
-        conn.execute(
-            "DELETE FROM loaded_models WHERE address = ?1 AND file = ?2",
-            params![address(base_url), load.file],
-        )?;
+        forget_facts(conn, base_url, &load.file)?;
     }
     forget(conn, base_url)?;
     Ok(None)
@@ -214,8 +219,12 @@ fn came_up(
 
 /// Call it before the load is asked for, so a crash in between is known.
 /// `start` is what a check found with the start model loaded, moments ago,
-/// when the load needs it ([`settle`]).
+/// when the load needs it ([`settle`]). Then what `file` loaded before is no
+/// help any more, and can be the start model itself.
 pub fn begin(conn: &Connection, base_url: &str, file: &str, start: Option<&Value>) -> Result<()> {
+    if start.is_some() {
+        forget_facts(conn, base_url, file)?;
+    }
     conn.execute(
         "INSERT OR REPLACE INTO model_loads (address, file, asked_at, done, start)
          VALUES (?1, ?2, ?3, 0, ?4)",
@@ -255,6 +264,9 @@ pub enum Settled {
     Loaded,
     /// Another model is there.
     Failed,
+    /// Somebody started KoboldCpp again during the load, so there is no
+    /// telling what it has.
+    Replaced,
     /// Only the model KoboldCpp starts with can tell.
     NeedsStart,
 }
@@ -263,13 +275,16 @@ pub enum Settled {
 /// a failed load it comes back with the model it was started with and says
 /// nothing about it. A config does not name its model either, so the first
 /// time it takes `start`: what a check found with the start model loaded,
-/// moments ago. One from earlier may be out of date.
+/// moments ago. One from earlier may be out of date. `started` is when the
+/// program that answers was started, as in [`notice`]; without it, whoever
+/// started it counts as this load.
 pub fn settle(
     conn: &Connection,
     base_url: &str,
     file: &str,
     facts: &Value,
     start: Option<&Value>,
+    started: Option<i64>,
 ) -> Result<Settled> {
     let right = if file == INITIAL {
         true
@@ -279,7 +294,15 @@ pub fn settle(
         true
     } else {
         match start {
-            Some(start) => !same(start, facts),
+            Some(start) if same(start, facts) => false,
+            Some(_) => {
+                let load = last(conn, base_url)?;
+                if started.is_some() && !load.is_some_and(|l| l.made(started)) {
+                    forget(conn, base_url)?;
+                    return Ok(Settled::Replaced);
+                }
+                true
+            }
             None => return Ok(Settled::NeedsStart),
         }
     };

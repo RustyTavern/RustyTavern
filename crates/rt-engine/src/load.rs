@@ -336,16 +336,27 @@ impl Kobold<'_> {
             }
             let (url, asked) = (self.connection.base_url.clone(), file.to_string());
             let (facts, first) = (value(&now)?, start.clone());
+            // Only a config that is compared with the start model needs it.
+            let started = match &start {
+                Some(_) => self.started().await,
+                None => None,
+            };
             let settled = self
                 .engine
                 .store
                 .write(Durability::Full, move |tx| {
-                    model_loads::settle(tx, &url, &asked, &facts, first.as_ref())
+                    model_loads::settle(tx, &url, &asked, &facts, first.as_ref(), started)
                 })
                 .await?;
             match settled {
                 Settled::Loaded => return Ok(Some(now)),
                 Settled::Failed => break,
+                Settled::Replaced => {
+                    let model = now.model.as_deref().unwrap_or("no model");
+                    return Err(self.error(file, &format!(
+                        "KoboldCpp was started again during the load and has \"{model}\" now, so nothing was written. Try again to load the file, or pick \"Whatever is loaded\" under Settings, Connections."
+                    )));
+                }
                 // The config or KoboldCpp changed since it was loaded last.
                 Settled::NeedsStart => {}
             }

@@ -83,8 +83,9 @@ const DEFAULT_REPLY = 'The lantern flickers twice. Then the door opens.';
  * @property {(models: string[]) => void} setModels
  * @property {(owner: string) => void} setOwner
  * @property {string[]} loads KoboldCpp files or llama.cpp models that were loaded.
- * @property {(files: FakeAdmin['files']) => void} restart KoboldCpp is started by
- *   hand with the first of these, which are in its admin folder now.
+ * @property {(files: FakeAdmin['files'], now?: string) => void} restart KoboldCpp
+ *   is started by hand with the first of these, which are in its admin folder
+ *   now. Then somebody loads `now` on its own page.
  * @property {(n: number) => void} failLoad The nth load from now fails, and
  *   the start model comes back.
  * @property {() => Promise<void>} close
@@ -372,9 +373,9 @@ export async function startFakeModel(options = {}) {
     setDelay: (ms) => (delayMs = ms),
     setPolls: (n) => (polls = n),
     setModels: (list) => (models = list),
-    restart: (files) => {
+    restart: (files, now) => {
       admin.files = files;
-      loaded = files[0];
+      loaded = files.find((f) => f.file === now) ?? files[0];
       startedAt = Date.now();
     },
     failLoad: (n) => (failAt = loads.length + n),

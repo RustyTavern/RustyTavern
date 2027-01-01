@@ -482,7 +482,7 @@ async fn what_is_loaded_is_known_by_address() {
         let start = loaded("Start", 1);
         let settle = |file, model, first: Option<&Value>| {
             loads::begin(c, KOBOLD, file, None).unwrap();
-            loads::settle(c, KOBOLD, file, &loaded(model, 1), first).unwrap()
+            loads::settle(c, KOBOLD, file, &loaded(model, 1), first, None).unwrap()
         };
         // A failed load brings the start model back.
         assert_eq!(settle("a.gguf", "Start", None), Settled::Failed);
@@ -523,6 +523,33 @@ async fn a_load_that_was_cut_short_is_told_by_the_name_of_the_file() {
         let file = loads::notice(c, KOBOLD, &loaded("B 7", 1), Some("b.kcpps"), None);
         assert_eq!(file.unwrap(), None, "it can be the start model");
         assert_eq!(loads::pending(c, KOBOLD).unwrap(), None);
+    })
+    .await;
+}
+
+/// RustyTavern still waits for a config that it compares with the start model.
+#[tokio::test]
+async fn a_program_that_was_started_later_does_not_settle_a_config() {
+    with(|c, _| {
+        let now = rt_store::now_secs();
+        let start = loaded("Start", 1);
+        let settle = |model, started| {
+            loads::begin(c, KOBOLD, "b.kcpps", Some(&start)).unwrap();
+            let facts = loaded(model, 1);
+            loads::settle(c, KOBOLD, "b.kcpps", &facts, Some(&start), started).unwrap()
+        };
+        let known = || loads::known(c, KOBOLD, "b.kcpps").unwrap();
+        assert_eq!(settle("C", Some(now + 300)), Settled::Replaced);
+        assert_eq!(known(), None);
+        assert_eq!(loads::pending(c, KOBOLD).unwrap(), None);
+        // A failed load starts the start model later.
+        assert_eq!(settle("Start", Some(now + 300)), Settled::Failed);
+        assert_eq!(settle("B 7", Some(now + 5)), Settled::Loaded);
+        assert_eq!(settle("B 7", None), Settled::Loaded, "it does not say");
+        // What it loaded before does not count next to the start model.
+        loads::done(c, KOBOLD, "b.kcpps", &start).unwrap();
+        assert_eq!(settle("Start", Some(now + 5)), Settled::Failed);
+        assert_eq!(known(), None);
     })
     .await;
 }

@@ -78,8 +78,9 @@ scenario('an edited config that fails to load is not answered by the start model
     await send(page);
     await expect(page.getByText('The other model answers.', { exact: true })).toBeVisible({ timeout: 20_000 });
   });
-  await And('KoboldCpp was started with that model, and the config names another one now', () => {
-    model.restart([{ file: 'small.kcpps', ...small }, { file: 'other.kcpps', model: 'Other-13B', context: 8192 }]);
+  await And('KoboldCpp was started with that model and has a third one loaded, and the config names another one now', () => {
+    const tiny = { file: 'tiny.kcpps', model: 'Tiny-1B', context: 2048 };
+    model.restart([{ file: 'small.kcpps', ...small }, files[1], tiny], 'tiny.kcpps');
     model.loads.length = 0;
   });
 
