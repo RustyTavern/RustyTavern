@@ -165,7 +165,7 @@
     </section>
 
     <details>
-      <summary><Icon name="settings" size={16} />{t('trackers.settings')}</summary>
+      <summary class="drawn"><Icon name="settings" size={16} />{t('trackers.settings')}</summary>
       <p class="muted small">{t('trackers.settingsHint')}</p>
       <div class="rows">
         {#each CHAT_TRACKER_KEYS as key (key)}<LongChatRow setting={key} {now} {chat} {connections} />{/each}
