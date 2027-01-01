@@ -77,6 +77,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         service: None,
         admin: None,
         router: false,
+        max_loaded: None,
     }))
 }
 

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Before a job for a KoboldCpp (#1197; [`crate::router`] is for llama.cpp): look at which model is loaded, and
+//! Before a job for a KoboldCpp (#1197): look at which model is loaded, and
 //! load the one the job was queued with when it is another. The job stays
 //! `queued` in the store meanwhile, so a restart runs it again. The queue
 //! starts nothing else on that address until the job is ready.
+//! [`crate::router`] does this for llama.cpp.
 
 use std::time::{Duration, Instant};
 
@@ -88,16 +89,19 @@ async fn check(
     }
     if connection.router_model().is_some() {
         let target = engine.host.target(&user, &connection).await?;
-        let caps = crate::router::ready(engine, g, stop, &connection, &target).await?;
-        let at = connection;
-        return Ok(caps.map(|caps| Found {
-            at,
-            caps: Some(caps),
+        let model = crate::router::ready(engine, g, stop, &connection, &target).await?;
+        return Ok(model.map(|m| Found {
+            at: connection,
+            caps: Some(m.caps),
+            loads: m.loads,
         }));
     }
     if crate::connection::kind_of(&connection)? != Kind::Koboldcpp {
-        let at = connection;
-        return Ok(Some(Found { at, caps: None }));
+        return Ok(Some(Found {
+            at: connection,
+            caps: None,
+            loads: false,
+        }));
     }
     let target = engine.host.target(&user, &connection).await?;
     let kobold = Kobold {
@@ -108,8 +112,11 @@ async fn check(
         target,
     };
     let caps = kobold.ready().await?;
-    let at = kobold.connection;
-    Ok(Some(Found { at, caps }))
+    Ok(Some(Found {
+        at: kobold.connection,
+        caps,
+        loads: false,
+    }))
 }
 
 /// Whether the job is not to run now: it was stopped, a reply needs its

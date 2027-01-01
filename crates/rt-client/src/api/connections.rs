@@ -94,6 +94,10 @@ pub struct Caps {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub router: bool,
+    /// How many models the router holds at once, when it has a limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_loaded: Option<u32>,
     /// The model could not be checked after the address or API style of its
     /// server changed. Refreshing the connection checks it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

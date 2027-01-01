@@ -359,6 +359,10 @@ admin?: BackendAdmin,
  */
 router?: boolean, 
 /**
+ * How many models the router holds at once, when it has a limit.
+ */
+max_loaded?: number, 
+/**
  * The model could not be checked after the address or API style of its
  * server changed. Refreshing the connection checks it again.
  */

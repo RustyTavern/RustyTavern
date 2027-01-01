@@ -324,6 +324,8 @@ pub(crate) struct Found {
     pub at: ConnectionView,
     /// `None` for the capabilities the connection has.
     pub caps: Option<Value>,
+    /// The request for the text loads the model first.
+    pub loads: bool,
 }
 
 const FOUND: &str = "found";
@@ -332,7 +334,7 @@ const FOUND: &str = "found";
 /// picked, or be checked again meanwhile.
 pub(crate) fn keep_found(g: &mut GenView, found: Found) {
     if let Some(request) = g.request.as_object_mut() {
-        let Found { at, caps } = found;
+        let Found { at, caps, .. } = found;
         let found = json!({ "kind": at.kind, "base_url": at.base_url, "caps": caps });
         request.insert(FOUND.into(), found);
     }

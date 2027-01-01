@@ -47,24 +47,10 @@ pub enum State {
     Ready,
 }
 
-impl Listed {
-    /// Whether `model` is its name or one of its other names.
-    pub fn is(&self, model: &str) -> bool {
-        self.id == model || self.aliases.iter().any(|a| a == model)
-    }
-}
-
 impl Router {
     pub fn find(&self, model: &str) -> Option<&Listed> {
-        self.models.iter().find(|m| m.is(model))
-    }
-
-    /// The models that take all its places; `None` when it has room for one
-    /// more, or does not say.
-    pub fn full(&self) -> Option<Vec<&Listed>> {
-        let up = |m: &&Listed| matches!(m.state, State::Loading | State::Ready);
-        let up: Vec<&Listed> = self.models.iter().filter(up).collect();
-        (up.len() >= self.most? as usize).then_some(up)
+        let named = |m: &&Listed| m.id == model || m.aliases.iter().any(|a| a == model);
+        self.models.iter().find(named)
     }
 
     fn read(props: &Value, list: &Value) -> Router {
@@ -121,6 +107,18 @@ impl Router {
             service: None,
             admin: None,
             router: true,
+            max_loaded: self.most,
+        }
+    }
+
+    /// What a loaded model could do, as it was found before, for the next
+    /// request that loads it.
+    pub fn known_caps(&self, known: Caps) -> Caps {
+        Caps {
+            version: self.version.clone(),
+            models: self.models.iter().map(|m| m.id.clone()).collect(),
+            max_loaded: self.most,
+            ..known
         }
     }
 
@@ -218,10 +216,13 @@ fn explained(target: &Target, e: BackendError) -> BackendError {
     (Refusal::of(&e).filter(routes)).map_or(e, |r| r.explain(target))
 }
 
-async fn get(target: &Target, url: Url, limit: Duration) -> Result<Value, BackendError> {
-    let res = target
-        .auth(target.client.get(url.clone()))
-        .timeout(limit)
+/// Without `limit` it waits as long as the server does.
+async fn get(target: &Target, url: Url, limit: Option<Duration>) -> Result<Value, BackendError> {
+    let mut req = target.auth(target.client.get(url.clone()));
+    if let Some(limit) = limit {
+        req = req.timeout(limit);
+    }
+    let res = req
         .send()
         .await
         .map_err(|e| BackendError::from_reqwest(&url, e))?;
@@ -233,11 +234,11 @@ async fn get(target: &Target, url: Url, limit: Duration) -> Result<Value, Backen
 
 /// The router at `target` and its models. `None` when it has one model only.
 pub async fn router(target: &Target) -> Result<Option<Router>, BackendError> {
-    let props = get(target, target.url("props"), PROBE_TIMEOUT).await?;
+    let props = get(target, target.url("props"), Some(PROBE_TIMEOUT)).await?;
     if !is_router(&props) {
         return Ok(None);
     }
-    let list = get(target, target.url("models"), PROBE_TIMEOUT).await?;
+    let list = get(target, target.url("models"), Some(PROBE_TIMEOUT)).await?;
     Ok(Some(Router::read(&props, &list)))
 }
 
@@ -253,14 +254,9 @@ pub enum NoModel {
 }
 
 /// What the picked model of a router can do. With `load` the router loads it
-/// first, and the answer comes when that is done. Dropping this takes the
-/// request back; a load that began goes on.
-pub async fn model_caps(
-    target: &Target,
-    router: &Router,
-    load: bool,
-    limit: Duration,
-) -> Result<Caps, NoModel> {
+/// first, and the answer comes when that is done, however long it takes.
+/// Dropping this takes the request back; a load that began goes on.
+pub async fn model_caps(target: &Target, router: &Router, load: bool) -> Result<Caps, NoModel> {
     let model = target.router_model.as_deref().unwrap_or_default();
     let Some(listed) = router.find(model) else {
         return Err(NoModel::Refused(Refusal::Gone));
@@ -269,7 +265,7 @@ pub async fn model_caps(
     if !load {
         url.query_pairs_mut().append_pair("autoload", "false");
     }
-    match get(target, url, limit).await {
+    match get(target, url, (!load).then_some(PROBE_TIMEOUT)).await {
         Ok(props) => Ok(router.loaded_caps(listed, model, &props)),
         Err(e) => Err(Refusal::of(&e).map_or(NoModel::Error(e), NoModel::Refused)),
     }
@@ -290,7 +286,7 @@ async fn probe_router(
     model: Option<&str>,
     props: &Value,
 ) -> Result<Caps, BackendError> {
-    let list = get(target, target.url("models"), PROBE_TIMEOUT).await?;
+    let list = get(target, target.url("models"), Some(PROBE_TIMEOUT)).await?;
     let router = Router::read(props, &list);
     let Some(first) = router.models.first() else {
         return Err(BackendError::Model(format!(
@@ -317,7 +313,7 @@ async fn probe_router(
     if listed.state == State::Ready {
         let target = target.clone().with_router_model(Some(name.to_string()));
         // It can be gone again by now. What the list says will do.
-        if let Ok(caps) = model_caps(&target, &router, false, PROBE_TIMEOUT).await {
+        if let Ok(caps) = model_caps(&target, &router, false).await {
             return Ok(caps);
         }
     }
@@ -390,6 +386,7 @@ pub async fn probe(target: &Target, model: Option<&str>) -> Result<Option<Caps>,
         service: None,
         admin: None,
         router: false,
+        max_loaded: None,
     }))
 }
 
@@ -446,9 +443,11 @@ pub fn request_body(target: &Target, req: &TextRequest, marker: &str) -> Value {
 }
 
 /// The media marker the running server expects. It changes each time the
-/// server starts, so it is read just before a request with images.
+/// server starts, so it is read just before a request with images. A router
+/// may have to load the model for it.
 async fn media_marker(target: &Target) -> String {
-    let props = get(target, props_url(target), PROBE_TIMEOUT).await.ok();
+    let limit = target.router_model.is_none().then_some(PROBE_TIMEOUT);
+    let props = get(target, props_url(target), limit).await.ok();
     props
         .as_ref()
         .and_then(|p| p.get("media_marker"))
@@ -567,13 +566,7 @@ mod tests {
         ]});
         let r = Router::read(&json!({"role": "router"}), &list);
         assert!(r.autoload, "older versions do not say");
-        assert_eq!(r.full(), None, "nor this");
-        let full = |most: u32| {
-            let props = json!({"role": "router", "max_instances": most});
-            let r = Router::read(&props, &list);
-            r.full().map(|up| up.len())
-        };
-        assert_eq!([full(0), full(1), full(2)], [None, Some(1), None]);
+        assert_eq!(r.most, None, "nor this");
         let states: Vec<State> = r.models.iter().map(|m| m.state).collect();
         assert_eq!(states, [State::Ready, State::Unloaded, State::Downloading]);
         assert_eq!(r.find("nick").unwrap().id, "a");

@@ -60,9 +60,12 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         Some(c) => explain(c, &format!("failed: {msg}")),
         None => msg,
     };
+    // A model that the first request loads, to show that.
+    let mut loads = false;
     let prepared = match crate::load::ready(engine, &g, &stop).await {
         Ok(Ready::NotNow) => return,
         Ok(Ready::Go(found)) => {
+            loads = found.loads;
             crate::connection::keep_found(&mut g, *found);
             prepare_kind(engine, &g).await
         }
@@ -202,11 +205,18 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             save_sent(engine, id, &sent_view).await;
         }
         written.begin_round();
+        let loading = job.target.router_model.as_deref().filter(|_| loads);
+        if loading.is_some() {
+            show_loading(engine, &g, loading).await;
+        }
         let started = tokio::select! {
             // A stop while the tools ran, or before the backend answered.
             _ = stop.changed() => None,
             s = rt_gen::stream(&job.target, job.kind, &job.request) => Some(s),
         };
+        if std::mem::take(&mut loads) {
+            show_loading(engine, &g, None).await;
+        }
         let pumped = match started {
             None => {
                 abort(&job).await;
@@ -732,6 +742,12 @@ async fn report(engine: &Engine, g: &GenView, p: rt_gen::Progress) {
     {
         Ok(()) => engine.host.notify(g.user_id),
         Err(e) => tracing::warn!(error = %e, id, "could not report the queue position"),
+    }
+}
+
+async fn show_loading(engine: &Engine, g: &GenView, model: Option<&str>) {
+    if let Err(e) = crate::router::tell(engine, g, model).await {
+        tracing::warn!(error = ?e, id = g.id, "could not report that the model loads");
     }
 }
 

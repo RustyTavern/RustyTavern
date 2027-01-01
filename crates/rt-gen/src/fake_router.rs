@@ -3,7 +3,8 @@
 //! A stand-in for `llama-server` started without a model (#1198): it lists
 //! models, loads the one a request names and sends the request there. The
 //! answers and the errors are those of llama.cpp's `tools/server`
-//! (`server-models.cpp`), read on 2027-01-01.
+//! (`server-models.cpp`), and it makes room as `server-models-sched.cpp`
+//! does. Both read on 2027-01-01.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -68,6 +69,9 @@ struct Inner {
     autoload: bool,
     /// How many stay loaded.
     max: usize,
+    /// Models that requests wait for, with how many do. The first one loads
+    /// next. None of them is unloaded until its requests went through.
+    queue: Vec<(String, usize)>,
     takes: Duration,
     /// It was started again with this model only.
     single: Option<FakeModel>,
@@ -84,12 +88,31 @@ impl Inner {
         self.models.iter_mut().find(|e| e.model.id == id)
     }
 
-    /// Starts to load `id` if there is room, or a model that is not busy can
-    /// make some.
+    fn join(&mut self, id: &str) {
+        match self.queue.iter_mut().find(|(m, _)| m == id) {
+            Some((_, n)) => *n += 1,
+            None => self.queue.push((id.into(), 1)),
+        }
+    }
+
+    fn leave(&mut self, id: &str) {
+        if let Some((_, n)) = self.queue.iter_mut().find(|(m, _)| m == id) {
+            *n -= 1;
+        }
+        self.queue.retain(|(_, n)| *n > 0);
+    }
+
+    /// Starts to load `id` if it is its turn and there is room, or a model
+    /// that nobody uses or waits for can make some.
     fn start(&mut self, id: &str) -> bool {
+        if self.queue.first().is_none_or(|(m, _)| m != id) {
+            return false;
+        }
         let up = |e: &Entry| e.status != Status::Unloaded;
         if self.max > 0 && self.models.iter().filter(|e| up(e)).count() >= self.max {
-            let idle = |e: &&mut Entry| e.status == Status::Loaded && e.busy == 0;
+            let wanted = |id: &str| self.queue.iter().any(|(m, _)| m == id);
+            let idle =
+                |e: &&mut Entry| e.status == Status::Loaded && e.busy == 0 && !wanted(&e.model.id);
             let Some(idle) = self.models.iter_mut().find(idle) else {
                 return false;
             };
@@ -131,6 +154,7 @@ impl FakeRouter {
                 models: models.iter().map(entry).collect(),
                 autoload: true,
                 max: 4,
+                queue: Vec::new(),
                 takes: Duration::from_millis(50),
                 single: None,
                 log: Vec::new(),
@@ -235,6 +259,7 @@ impl FakeRouter {
             None => self.inner(|i| i.autoload),
         };
         let mut loading = false;
+        let mut waits = None;
         loop {
             let now = self.inner(|i| i.entry(&id).map(|e| (e.status, e.failed)));
             match now {
@@ -258,6 +283,7 @@ impl FakeRouter {
                     return Err(refused(500, &format!("model name={id} failed to load")));
                 }
                 Some((Status::Unloaded, _)) => {
+                    waits.get_or_insert_with(|| Waits::new(self, &id));
                     if self.inner(|i| i.start(&id)) {
                         loading = true;
                         self.load(id.clone());
@@ -285,6 +311,22 @@ impl FakeRouter {
                 }
             });
         });
+    }
+}
+
+/// A request in the queue, until it goes through or is taken back.
+struct Waits(FakeRouter, String);
+
+impl Waits {
+    fn new(router: &FakeRouter, id: &str) -> Waits {
+        router.inner(|i| i.join(id));
+        Waits(router.clone(), id.into())
+    }
+}
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        self.0.inner(|i| i.leave(&self.1));
     }
 }
 

@@ -242,6 +242,10 @@ pub struct Caps {
     /// when a request names it. `parallel` is then what that model has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub router: bool,
+    /// How many models the router holds at once, when it has a limit. It
+    /// unloads one that does not write for the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_loaded: Option<u32>,
 }
 
 /// KoboldCpp's admin mode.
