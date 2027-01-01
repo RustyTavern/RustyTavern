@@ -772,3 +772,29 @@ async fn a_config_needs_a_kobold_that_lists_its_start_model() {
     g.answered("op-gen-slow16").await;
     assert_eq!(g.fake.loads(), [BIG]);
 }
+
+#[tokio::test]
+async fn one_failed_question_does_not_lose_a_config_that_came_up() {
+    let (g, _) = configs().await;
+    g.pick("op-pick-slow8", OTHER).await;
+    g.other_is_late("op-gen-slow17").await;
+    g.fake.come_back();
+    g.fake.fail_uptime(1);
+    g.answered("op-gen-slow18").await;
+    assert_eq!(g.fake.loads(), [FIRST, OTHER], "not loaded again");
+}
+
+/// After a restart by hand the start model can be another one.
+#[tokio::test]
+async fn a_start_model_from_before_a_restart_is_loaded_again_for_a_config() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-slow9", BIG).await;
+    g.answered("op-gen-slow19").await;
+    g.pick("op-pick-slow10", FIRST).await;
+    g.answered("op-gen-slow20").await;
+    g.an_hour_later().await;
+    g.fake.load_outside(&all[0]);
+    g.pick("op-pick-slow11", OTHER).await;
+    g.answered("op-gen-slow21").await;
+    assert_eq!(g.fake.loads(), [BIG, FIRST, FIRST, OTHER]);
+}

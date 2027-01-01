@@ -82,6 +82,8 @@ struct Admin {
     load: FakeLoad,
     /// When the program that runs now was started.
     since: tokio::time::Instant,
+    /// The next requests for the uptime that fail.
+    no_uptime: usize,
     /// `initial_model` is not in the list, and cannot be loaded.
     no_start: bool,
 }
@@ -156,6 +158,7 @@ impl FakeKobold {
             takes: Duration::from_millis(50),
             load: FakeLoad::Works,
             since: tokio::time::Instant::now(),
+            no_uptime: 0,
             no_start: false,
         });
         fake
@@ -218,9 +221,16 @@ impl FakeKobold {
             .route(
                 "/api/extra/perf",
                 get(|State(f): State<FakeKobold>| async move {
-                    let inner = f.inner.lock().unwrap();
-                    let since = inner.admin.as_ref().map(|a| a.since);
-                    Json(json!({"uptime": since.map_or(0.0, |s| s.elapsed().as_secs_f64())}))
+                    let mut inner = f.inner.lock().unwrap();
+                    let mut up = 0.0;
+                    if let Some(a) = &mut inner.admin {
+                        if a.no_uptime > 0 {
+                            a.no_uptime -= 1;
+                            return Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+                        }
+                        up = a.since.elapsed().as_secs_f64();
+                    }
+                    Ok(Json(json!({"uptime": up})))
                 }),
             )
             .route("/api/admin/list_options", get(list_options))
@@ -296,6 +306,11 @@ impl FakeKobold {
             (a.loaded, a.loading) = (file.clone(), None);
             a.since = tokio::time::Instant::now();
         });
+    }
+
+    /// The next `n` requests for its uptime fail.
+    pub fn fail_uptime(&self, n: usize) {
+        self.admin(|a| a.no_uptime = n);
     }
 
     /// It does not know `initial_model`.
