@@ -627,6 +627,10 @@ async fn a_continued_message_for_everybody_has_no_private_words() {
     let (sent, who) = t.continued("op-wh-gen001", last).await;
     assert!(!sent.contains("crypt") && sent.contains(NOTICE), "{sent}");
     assert_eq!(who, Value::Null, "everybody still hears it");
+
+    let body = json!({"kind": "continue", "target": last});
+    let p = ok(&t.g, &format!("/api/chats/{}/prompt", t.g.chat), body).await;
+    assert_eq!(p["left_out"]["name"], "Ann", "{p}");
 }
 
 #[tokio::test]

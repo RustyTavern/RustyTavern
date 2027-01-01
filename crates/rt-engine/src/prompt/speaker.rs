@@ -19,7 +19,7 @@ pub(crate) struct Speaker {
 
 /// The message's author, even after they left the chat (an earlier reply
 /// can be written again), else the one a preview picked, else the first
-/// member.
+/// member who is on the message's list (#1181), else the first member.
 pub(super) fn load(c: &Connection, g: &GenView, chat_id: i64) -> rt_store::Result<Speaker> {
     let picked = g.request.get("speaker").and_then(Value::as_i64);
     let speaker: Option<(i64, Option<i64>, String)> = c
@@ -30,6 +30,9 @@ pub(super) fn load(c: &Connection, g: &GenView, chat_id: i64) -> rt_store::Resul
                     OR cm.character_id = (SELECT author_id FROM messages WHERE id = ?2))
              ORDER BY cm.character_id = coalesce(
                           (SELECT author_id FROM messages WHERE id = ?2), ?3) DESC,
+                      EXISTS (SELECT 1 FROM message_listeners l
+                              WHERE l.message_id = ?2
+                                AND l.character_id = cm.character_id) DESC,
                       cm.muted, cm.position
              LIMIT 1",
             params![chat_id, g.message_id, picked],

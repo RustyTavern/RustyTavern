@@ -67,13 +67,13 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         held: HashMap::new(),
         unheard: HashSet::new(),
     };
-    let who = match cx.hears {
-        Hears::Everything => None,
-        Hears::Character(id) => Some(Some(id)),
-        Hears::WhatAllDo => Some(None),
-    };
-    if let Some(who) = who {
-        find_unheard(c, who, &loaded.memories, &mut loaded.unheard)?;
+    if let Hears::Each(who) = &cx.hears {
+        if who.is_empty() {
+            find_unheard(c, None, &loaded.memories, &mut loaded.unheard)?;
+        }
+        for id in who {
+            find_unheard(c, Some(*id), &loaded.memories, &mut loaded.unheard)?;
+        }
     }
     if let Some(id) = cx.speaker.id.filter(|_| limited) {
         // An item has a stricter rule than [`Loaded::limit`]: what came before

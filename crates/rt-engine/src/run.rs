@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use rt_core::settings::Scope;
 use rt_store::generations::{self as gens, End, GenKind, GenView};
+use rt_store::hearing;
 use rt_store::rusqlite::{ErrorCode, Transaction};
 use rt_store::{Durability, StoreError, settings};
 use serde_json::{Value, json};
@@ -95,9 +96,17 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     let mut sent_view = job.sent(g.connection_id);
     let sent = serde_json::to_vec(&sent_view).unwrap_or_default();
     let range = job.summary.take();
+    let made_for = g.chat_id.zip(g.message_id);
+    let unheard = std::mem::take(&mut job.unheard);
     match engine
         .store
         .write(Durability::Full, move |tx| {
+            // Who hears a message changed since the prompt was built (#1181).
+            if let Some((chat, m)) = made_for
+                && hearing::prompt_is_stale(tx, chat, m, &unheard)?
+            {
+                return Ok(false);
+            }
             let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
             if started && !sent.is_empty() {
                 gens::save_request(tx, id, &sent)?;
@@ -113,6 +122,7 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
             engine.queue.forget_unstarted(id);
             engine.host.notify(g.user_id);
         }
+        // Cancelled, or still queued: then the queue builds its prompt again.
         Ok(false) => return,
         Err(e) if may_wait(&g, &e) => return wait_to_start(engine, &g, &e).await,
         Err(e) => {

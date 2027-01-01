@@ -484,6 +484,7 @@ pub(crate) async fn prepare(engine: &Engine, g: &GenView) -> Result<Job, JobErro
         target,
         prompt_tokens: built.tokens,
         shown: Vec::new(),
+        unheard: std::collections::HashSet::new(),
         request: TextRequest {
             prompt: built.prompt.clone(),
             model,

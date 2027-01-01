@@ -3,6 +3,8 @@
 //! A prepared job: the request for the backend, and what the inspector
 //! and the stored request say about it.
 
+use std::collections::HashSet;
+
 use rt_core::knowledge::History;
 use rt_gen::{Kind, TextRequest};
 use rt_store::lore_uses::LoreUse;
@@ -20,6 +22,9 @@ pub struct Job {
     /// The messages the history was built from, oldest first, whether or
     /// not they fit. Not those a summary or memory stands in for.
     pub shown: Vec<i64>,
+    /// The messages of the chat whose words it may not have (#1155), as the
+    /// lists were when the prompt was built.
+    pub unheard: HashSet<i64>,
     pub built: rt_prompt::Built,
     /// The lore entries in the prompt; `None` when the prompt was edited by
     /// hand, since nothing says which entries the edit kept.
@@ -44,7 +49,8 @@ pub struct Job {
 /// the inspector.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LeftOut {
-    /// The speaker.
+    /// The speaker. When the user's own message is continued, a member who
+    /// hears it and did not hear the rest.
     pub name: String,
     pub history: History,
     /// History messages they were not there for.

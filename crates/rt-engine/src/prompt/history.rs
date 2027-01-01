@@ -11,7 +11,6 @@ use rt_prompt::scripts::{Budget, Prepared, Skipped, Stage, Target};
 use rt_prompt::{Input, Role, Turn};
 use rt_store::generations::{self as gens, HistoryTurn};
 use rt_store::hearing;
-use rt_store::memory::Range;
 use rt_store::rusqlite::Connection;
 
 use super::job::LeftOut;
@@ -35,6 +34,9 @@ pub(super) struct Loaded {
     first_unheard: Option<i64>,
     /// For each of `turns` among them, the members who did hear it.
     told_to: HashMap<i64, Vec<String>>,
+    /// The first member who is to read the text and did not hear it all. Not
+    /// always the speaker, when the user's own message is continued.
+    deaf: Option<String>,
 }
 
 /// A message of the branch, whether or not it is in the history: a summary,
@@ -106,14 +108,25 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
             })
         }
     };
-    let unheard = match cx.hears {
-        Hears::Everything => HashSet::new(),
-        Hears::Character(who) => hearing::unheard(c, Some(who), cx.chat_id, Range::EVERY)?,
-        Hears::WhatAllDo => hearing::unheard(c, None, cx.chat_id, Range::EVERY)?,
-    };
+    let unheard = cx.hears.unheard(c, cx.chat_id)?;
+    let first_unheard = branch
+        .iter()
+        .map(|&(id, _)| id)
+        .find(|id| unheard.contains(id));
     let mut told_to = HashMap::new();
+    let mut deaf = None;
     if !unheard.is_empty() {
-        let names: HashMap<i64, String> = rt_store::conversation::members(c, cx.chat_id)?
+        let members = rt_store::conversation::members(c, cx.chat_id)?;
+        if let (Some(id), Hears::Each(who)) = (first_unheard, &cx.hears) {
+            for m in members.iter().filter(|m| m.left_at_message_id.is_none()) {
+                let reads = who.is_empty() || who.contains(&m.character_id);
+                if reads && !hearing::unheard_of(c, m.character_id, cx.chat_id, [id])?.is_empty() {
+                    deaf = Some(m.name.clone());
+                    break;
+                }
+            }
+        }
+        let names: HashMap<i64, String> = members
             .into_iter()
             .map(|m| (m.character_id, m.name))
             .collect();
@@ -128,12 +141,10 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         }
     }
     Ok(Loaded {
-        first_unheard: branch
-            .iter()
-            .map(|&(id, _)| id)
-            .find(|id| unheard.contains(id)),
+        first_unheard,
         unheard,
         told_to,
+        deaf,
         turns,
         all,
         there,
@@ -183,6 +194,8 @@ pub(super) struct Added {
     pub(super) left_out: Option<LeftOut>,
     /// The first message on the branch that the speaker did not hear.
     pub(super) first_unheard: Option<i64>,
+    /// All of those, on any branch.
+    pub(super) unheard: HashSet<i64>,
     /// All the speaker may know, also what a summary or a memory takes out
     /// of the history later. Empty when nothing is to be recalled.
     pub(super) known: Vec<recall::Known>,
@@ -228,7 +241,7 @@ pub(super) fn add(
         .count();
     if summary_unheard || unheard > 0 {
         let out = left_out.get_or_insert_with(|| LeftOut {
-            name: cx.speaker.name.clone(),
+            name: loaded.deaf.unwrap_or_else(|| cx.speaker.name.clone()),
             history: cx.speaker.knows,
             messages: 0,
             unheard: 0,
@@ -312,6 +325,7 @@ pub(super) fn add(
         skipped,
         left_out,
         first_unheard: loaded.first_unheard,
+        unheard: loaded.unheard,
         known,
     }
 }
