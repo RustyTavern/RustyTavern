@@ -263,7 +263,7 @@ async fn a_route_answers_and_a_request_sent_again_does_not_run_again() {
     let (s, j) = call(&g, "op-route-3", json!({"do": "fail", "message": "No."})).await;
     assert_eq!(
         (s, &j["error"]),
-        (StatusCode::BAD_GATEWAY, &json!("extension_failed"))
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("extension_failed"))
     );
     assert_eq!(j["details"]["variant"], "said");
     assert_eq!(j["details"]["reason"], "No.");
@@ -321,7 +321,7 @@ async fn internal_addresses_need_an_administrator_even_when_granted() {
     .enumerate()
     {
         let (s, j) = call(&g, &format!("op-net-{n}"), fetch(url)).await;
-        assert_eq!(s, StatusCode::BAD_GATEWAY, "{url}: {j}");
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{url}: {j}");
         assert_eq!(j["details"]["variant"], "said", "{url}: {j}");
     }
     let approve = json!({"op_id": "op-approve-net", "url": origin});
