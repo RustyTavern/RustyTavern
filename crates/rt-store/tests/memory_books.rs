@@ -1553,3 +1553,31 @@ async fn copy_takes_an_arc_of_messages_deleted_near_its_end_without_its_source()
     })
     .await;
 }
+
+/// Messages that a source read right after those it covered do not say that
+/// it belongs later, also once it is gone for good (#1255).
+#[tokio::test]
+async fn copy_takes_an_arc_cut_short_with_its_source_deleted_for_good() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        let mut cut = text("cut", covers(ids[0], ids[1]));
+        cut.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[0],
+                last: ids[3],
+            },
+            source: false,
+            apart: false,
+        }];
+        let cut = entries::create(c, u, book, &cut)?.id;
+        combined(c, u, chat, "arc", &[first, cut], covers(ids[0], ids[1]));
+        purge(c, u, cut);
+        let (_, memories) = held(c, u, chat, ids[1]);
+        assert_eq!(memories, pairs(&[("first", false), ("arc", true)]));
+        Ok(())
+    })
+    .await;
+}
