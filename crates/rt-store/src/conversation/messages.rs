@@ -257,7 +257,7 @@ pub fn edit(
     // This marks nothing either: what a text tells of is checked against the
     // lists each time a prompt is built.
     if let Some(who) = &e.heard_by {
-        crate::hearing::pick(conn, row.chat_id, message_id, who)?;
+        crate::hearing::change(conn, user_id, row.chat_id, message_id, who)?;
     }
     if e.text.is_some() || e.reasoning.is_some() {
         crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
