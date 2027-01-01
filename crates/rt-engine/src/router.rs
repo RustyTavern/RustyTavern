@@ -36,16 +36,56 @@ pub(crate) async fn ready(
     let Some((caps, loads)) = find(engine, g, stop, connection, target).await? else {
         return Ok(None);
     };
-    engine.queue.learn(g.id, caps.clone());
-    let caps = value(&caps)?;
-    let (uid, seen, found) = (g.user_id, connection.clone(), caps.clone());
-    let save =
+    let found = value(&caps)?;
+    // What was known from before is no news. [`look_again`] brings some.
+    if !loads {
+        if let Some(line) = engine.queue.line(g.id) {
+            engine.queue.learn(line, Some(caps));
+        }
+        save(engine, g, connection.clone(), found.clone()).await;
+    }
+    Ok(Some(Model { caps: found, loads }))
+}
+
+/// Keeps what was found with the connection. The job goes on without that, and
+/// the next one looks again.
+async fn save(engine: &Engine, g: &GenView, seen: ConnectionView, found: Value) {
+    let uid = g.user_id;
+    let write =
         move |tx: &rt_store::rusqlite::Transaction<'_>| connections::found(tx, uid, &seen, &found);
-    // The job has what it needs, and the next one looks again.
-    if let Err(e) = engine.store.write(Durability::Normal, save).await {
+    if let Err(e) = engine.store.write(Durability::Normal, write).await {
         tracing::warn!(error = %e, id = g.id, "could not save what llama.cpp has loaded");
     }
-    Ok(Some(Model { caps, loads }))
+}
+
+/// After a job's own request loaded a model that was known from before: reads
+/// its details again, since llama.cpp may give it other ones by now. Beside
+/// the job, while it writes and so keeps the model loaded. What cannot be read
+/// is forgotten, and the next job asks first.
+pub(crate) fn look_again(engine: &Engine, g: &GenView, target: &Target) {
+    let Some(line) = engine.queue.line(g.id) else {
+        return;
+    };
+    let (engine, g, target) = (engine.clone(), g.clone(), target.clone());
+    tokio::spawn(async move {
+        let caps = match llamacpp::router(&target).await {
+            Ok(Some(router)) => llamacpp::model_caps(&target, &router, false).await.ok(),
+            _ => None,
+        };
+        engine.queue.learn(line, caps.clone());
+        let Some(Ok(found)) = caps.as_ref().map(value) else {
+            return;
+        };
+        let (uid, id) = (g.user_id, g.connection_id);
+        let now = (engine.store.read(move |c| connections::get(c, uid, id))).await;
+        // It may have got another address or model since.
+        if let Ok(now) = now
+            && now.base_url == target.base.as_str()
+            && now.router_model() == target.router_model.as_deref()
+        {
+            save(&engine, &g, now, found).await;
+        }
+    });
 }
 
 /// The capabilities, and whether the model still has to load.
@@ -75,10 +115,13 @@ async fn find(
     if loaded {
         match llamacpp::model_caps(target, &router, false).await {
             Ok(caps) => return Ok(Some((caps, false))),
-            // Unloaded since the list was made.
+            // Unloaded since the list was made, or about to be: until its
+            // process is gone it is listed as loaded and answers with a 500.
             Err(NoModel::Refused(Refusal::NotLoaded)) => {}
+            Err(NoModel::Error(BackendError::Http { status: 500.., .. })) => {}
             Err(e) => return Err(why(e, target)),
         }
+        engine.queue.go_before(g.id, false);
     }
     if listed.state == State::Downloading {
         return Err(JobError::invalid(format!(

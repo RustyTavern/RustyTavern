@@ -216,6 +216,10 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
         };
         if std::mem::take(&mut loads) {
             show_loading(engine, &g, None).await;
+            // Also after an error: the prompt may be too long for it now.
+            if started.is_some() {
+                crate::router::look_again(engine, &g, &job.target);
+            }
         }
         let pumped = match started {
             None => {
@@ -673,9 +677,19 @@ async fn finish_sentence(
     // Recorded before it starts, so the inspector shows a continuation that
     // a crash cut short.
     save_auto_finish(engine, g.id, record(0, "running")).await;
-    let stream = match rt_gen::stream(&job.target, job.kind, &request).await {
-        Ok(s) => s,
-        Err(e) => {
+    let started = tokio::select! {
+        // A llama.cpp router may let another model go first.
+        _ = stop.changed() => None,
+        s = rt_gen::stream(&job.target, job.kind, &request) => Some(s),
+    };
+    let stream = match started {
+        Some(Ok(s)) => s,
+        None => {
+            abort(job).await;
+            save_auto_finish(engine, g.id, record(0, "cancelled")).await;
+            return Some((End::Cancelled, None));
+        }
+        Some(Err(e)) => {
             // The reply itself is fine; only the extra sentence failed.
             tracing::warn!(error = %e, id = g.id, "could not finish the cut-off sentence");
             save_auto_finish(engine, g.id, record(0, "error")).await;

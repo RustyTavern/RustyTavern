@@ -33,8 +33,6 @@ pub struct Listed {
     pub state: State,
     /// Its last load failed.
     pub failed: bool,
-    /// What a slot has, or will have at most when it is not loaded.
-    context_length: Option<u32>,
     vision: bool,
 }
 
@@ -74,7 +72,6 @@ impl Router {
                     .collect(),
                 state,
                 failed: m.pointer("/status/failed") == Some(&Value::Bool(true)),
-                context_length: number(m.get("context_length")),
                 vision: (inputs.and_then(Value::as_array))
                     .is_some_and(|i| i.iter().any(|x| x == "image")),
             })
@@ -94,12 +91,13 @@ impl Router {
             kind: Kind::Llamacpp,
             model: Some(name.to_string()),
             version: self.version.clone(),
-            context_length: model.context_length,
+            // The list has the size it was trained with. What a slot gets is
+            // only known once it is loaded, like `parallel`.
+            context_length: None,
             max_context_length: None,
             can_stream: true,
             can_abort: true,
             can_count_tokens: true,
-            // Only known once it is loaded.
             parallel: 1,
             models: self.models.iter().map(|m| m.id.clone()).collect(),
             vision: model.vision,
@@ -129,7 +127,6 @@ impl Router {
             aliases: Vec::new(),
             state: State::Unloaded,
             failed: false,
-            context_length: None,
             vision: false,
         };
         self.caps(&gone, name)
@@ -141,7 +138,7 @@ impl Router {
         let context = props.pointer("/default_generation_settings/n_ctx");
         Caps {
             // This is the size of one slot already.
-            context_length: number(context).or(listed.context_length),
+            context_length: number(context),
             parallel: number(props.get("total_slots")).unwrap_or(1),
             vision: (props.pointer("/modalities/vision"))
                 .and_then(Value::as_bool)
@@ -571,7 +568,7 @@ mod tests {
         assert_eq!(states, [State::Ready, State::Unloaded, State::Downloading]);
         assert_eq!(r.find("nick").unwrap().id, "a");
         let b = r.find("b").unwrap();
-        assert!(b.failed && b.vision && b.context_length.is_none());
+        assert!(b.failed && b.vision);
         assert_eq!(r.find("d"), None);
     }
 

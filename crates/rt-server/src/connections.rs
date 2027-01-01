@@ -601,6 +601,7 @@ pub async fn refresh(
     let current = state.store.read(move |c| store::get(c, uid, id)).await?;
     let model = model_of(&current);
     let t = target_for(&state, &user, &current).await?;
+    state.engine.forget_models(&current.base_url);
     let kind = rt_engine::connection::kind_of(&current).ok();
     let probed = probe_url(
         &state,

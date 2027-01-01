@@ -38,7 +38,7 @@ const LOAD_LIMIT: Duration = Duration::from_secs(600);
 
 /// What jobs take turns for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Line {
+pub(crate) enum Line {
     Connection(i64),
     /// A KoboldCpp, whichever users and connections use it.
     Address(String),
@@ -347,23 +347,32 @@ impl Queue {
         }
     }
 
-    /// Keeps what the model of a job on a router can do.
-    pub(crate) fn learn(&self, id: i64, caps: Caps) {
-        let line = self
-            .running
-            .lock()
-            .unwrap()
-            .get(&id)
-            .map(|r| r.line.clone());
-        if let Some(line) = line {
-            self.known.lock().unwrap().insert(line, caps);
-        }
+    /// The line of a running job.
+    pub(crate) fn line(&self, id: i64) -> Option<Line> {
+        (self.running.lock().unwrap().get(&id)).map(|r| r.line.clone())
+    }
+
+    /// Keeps what a model of a router can do; `None` when that is not known.
+    pub(crate) fn learn(&self, model: Line, caps: Option<Caps>) {
+        let mut known = self.known.lock().unwrap();
+        match caps {
+            Some(caps) => known.insert(model, caps),
+            None => known.remove(&model),
+        };
     }
 
     /// What the last job found out about the model that this one needs.
     pub(crate) fn known(&self, id: i64) -> Option<Caps> {
-        let line = (self.running.lock().unwrap().get(&id)).map(|r| r.line.clone())?;
+        let line = self.line(id)?;
         self.known.lock().unwrap().get(&line).cloned()
+    }
+
+    /// Forgets what the models of the router at `base_url` can do, so that the
+    /// next job for each asks. For a check by the user.
+    pub fn forget_models(&self, base_url: &str) {
+        let address = model_loads::address(base_url);
+        let there = |l: &Line| matches!(l, Line::Model(at, _) if *at == address);
+        self.known.lock().unwrap().retain(|l, _| !there(l));
     }
 
     /// Asks jobs with a lower priority that use other models of the same

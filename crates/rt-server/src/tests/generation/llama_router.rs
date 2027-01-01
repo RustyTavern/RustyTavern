@@ -410,13 +410,13 @@ async fn a_known_model_shows_that_it_loads_until_it_writes() {
     let asked = g.fake.asked("/props").len();
     let id = g.new_reply("op-gen-r021").await;
     assert_eq!(g.loading(id).await["progress"]["loading"], BIG);
+    let asked = g.fake.asked("/props")[asked..].to_vec();
+    assert_eq!(asked, [None], "its details are read later, while it writes");
     // Then it is told until the text comes, and the request loads it.
     let writes = (g.wait(id, |j| !j["output"].as_str().unwrap().is_empty())).await;
     assert_eq!(writes["status"], "running", "{writes}");
     assert_eq!(writes["progress"], Value::Null, "{writes}");
     assert_eq!(g.finished(id).await["output"], "abcd");
-    let asked = g.fake.asked("/props")[asked..].to_vec();
-    assert_eq!(asked, [None], "its details are not asked for again");
 }
 
 #[tokio::test]
