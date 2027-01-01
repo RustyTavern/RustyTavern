@@ -528,7 +528,6 @@ fn fall_back(view: &mut View, cx: &Context<'_>, reason: &str) -> Result<(), Erro
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -539,8 +538,7 @@ mod tests {
     /// A shell script in place of a window program.
     fn program(dir: &Path, name: &str, script: &str) -> Option<PathBuf> {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write(&path, script);
         Some(path)
     }
 

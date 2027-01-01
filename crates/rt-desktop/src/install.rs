@@ -417,7 +417,6 @@ pub(crate) fn check(program: &Path) -> Option<Missing> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
@@ -448,10 +447,7 @@ mod tests {
         fn new(scripts: &[(&str, &str)]) -> Computer {
             let computer = Computer(tempfile::tempdir().unwrap());
             for (name, script) in scripts {
-                let path = computer.0.path().join(name);
-                std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-                let mode = std::fs::Permissions::from_mode(0o755);
-                std::fs::set_permissions(&path, mode).unwrap();
+                crate::test_program::write(&computer.0.path().join(name), script);
             }
             computer
         }
