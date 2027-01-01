@@ -1029,3 +1029,56 @@ async fn copy_uses_the_sources_of_an_arc_without_messages_that_it_leaves_behind(
     })
     .await;
 }
+
+/// An arc that goes along hands over to what is in the copy, also through an
+/// arc it was made from that stayed behind.
+#[tokio::test]
+async fn copy_keeps_what_an_arc_left_behind_was_made_from_in_reach_of_the_one_above() {
+    with(|c, u, _, _, chat| {
+        let ids: Vec<i64> = (0..8)
+            .map(|i| say(c, u, chat, &format!("Line {i}")))
+            .collect();
+        let early = with_told(c, u, chat, "early", &[(ids[0], ids[0])]);
+        let late = with_told(c, u, chat, "late", &[(ids[7], ids[7])]);
+        delete(c, u, chat, &[ids[0], ids[7]]);
+        let book = entries::memory(c, u, early)?.book_id;
+        let two = entries::create(c, u, book, &text("two", covers(ids[1], ids[1])))?.id;
+        let arc = |name: &str, of: [i64; 2], covers| {
+            let sources = of.map(|id| MadeFrom {
+                id,
+                rev: entries::memory(c, u, id).unwrap().rev,
+                turned_off: false,
+            });
+            let read = combine::Read {
+                sources: &sources,
+                covers,
+                at: i64::MAX,
+                changed: false,
+            };
+            combine::create(c, u, book, &read, text(name, vec![])).unwrap()
+        };
+        let mid = arc("mid", [early, late], None).id;
+        arc("top", [mid, two], Some((chat, covers(ids[1], ids[1]))));
+
+        let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
+        let end = c.query_row(
+            "SELECT head_message_id FROM chats WHERE id = ?1",
+            [copy],
+            |r| r.get(0),
+        )?;
+        let used = books_for_prompt(c, u, copy, None, false, Some(end))?;
+        assert_eq!(used.len(), 1);
+        let top = &used[0].memory;
+        assert_eq!(top.content, "top");
+        let mut instead: Vec<_> = used[0].instead.iter().map(|f| &*f.memory.content).collect();
+        instead.sort_unstable();
+        assert_eq!(instead, ["early", "two"]);
+
+        combine::undo(c, u, top.id, top.rev)?;
+        let mut on = titles(c, u, copy, None, end);
+        on.sort_unstable();
+        assert_eq!(on, ["early", "two"]);
+        Ok(())
+    })
+    .await;
+}
