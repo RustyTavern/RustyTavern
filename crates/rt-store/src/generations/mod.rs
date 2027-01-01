@@ -454,7 +454,9 @@ pub fn active_in_chat(conn: &Connection, chat_id: i64) -> Result<Option<GenView>
 
 /// The messages being written in a chat whose job may have words of its
 /// messages that it does not read again when it starts: it runs, it waits for
-/// an answer about a tool or had one, or the user edited its prompt.
+/// an answer about a tool or had one, or the user edited its prompt. The text that
+/// a queued continue or revision starts from does not count: it was there
+/// before, like any other reply.
 pub(crate) fn replies_with_words(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
     let mut st = conn.prepare_cached(&format!(
         "SELECT g.message_id FROM generations g

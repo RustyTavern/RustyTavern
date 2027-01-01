@@ -76,10 +76,13 @@ pub(crate) fn change(
 ) -> Result<()> {
     let mut told = Vec::new();
     for reply in crate::generations::replies_with_words(conn, chat_id)? {
-        // Its prompt has nothing that came after it, and no words that
-        // somebody it was made for did not hear.
+        // Its history has nothing that came after it, and no words that
+        // somebody it was made for did not hear. A reply that is private
+        // already can have the words of a message its speaker is no longer
+        // on the list of, so for that one every change counts.
         if message_id < reply
-            && !unheard_by_any(conn, &readers(conn, reply)?, chat_id)?.contains(&message_id)
+            && (audience(conn, reply)?.is_some()
+                || !unheard_by_any(conn, &readers(conn, reply)?, chat_id)?.contains(&message_id))
         {
             told.push(reply);
         }
