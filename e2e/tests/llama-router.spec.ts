@@ -74,6 +74,35 @@ scenario('a reply waits while llama.cpp loads the model picked for its connectio
   });
 });
 
+scenario('the chat says that the model loads when the answer to the request comes late', async ({ page }) => {
+  await Given('a connection that switched to a model that is not loaded', async () => {
+    await page.goto(env.server.url);
+    await openSettings(page, 'Connections');
+    const model = page.getByRole('combobox', { name: 'Model for Router' });
+    await choose(model, 'org/small-GGUF:Q4_K_M');
+    await expect(model).toContainText('small-GGUF');
+  });
+  await And('a connection on which the answer arrives after the news that the model loads', () =>
+    page.route('**/api/chats/*/generate', async (route) => {
+      const answer = await route.fetch();
+      await new Promise((done) => setTimeout(done, 700));
+      await route.fulfill({ response: answer });
+    }),
+  );
+
+  const answered = page.waitForResponse('**/api/chats/*/generate');
+  await When('a message is sent', async () => {
+    await send(page, 'Who is there now?');
+    await answered;
+  });
+
+  await Then('the chat still says that the model loads', () => expect(page.getByText(/Loading model .*small-GGUF/)).toBeVisible({ timeout: 1000 }));
+  await And('that model writes the reply', async () => {
+    await expect(page.getByText('The picked model answers.', { exact: true })).toHaveCount(2);
+    expect(llama.requests.at(-1).model).toBe('org/small-GGUF:Q4_K_M');
+  });
+});
+
 scenario('a model that does not load ends the reply with an error that names it', async ({ page }) => {
   await Given('a connection that switched to a model which is too large', async () => {
     await page.goto(env.server.url);
