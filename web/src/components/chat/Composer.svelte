@@ -9,6 +9,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import LiveTextarea from './LiveTextarea.svelte';
   import IconButton from '../ui/IconButton.svelte';
+  import Icon from '../ui/Icon.svelte';
   import { checkImage, imageFiles, MAX_IMAGES, thumbUrl, uploadImage, IMAGE_TYPES } from '../../lib/chat/attachments';
   import { errText } from '../../lib/app.svelte';
 
@@ -291,7 +292,7 @@
     <div class="commands none muted" role="status">{t('chat.composer.noMatch', { text })}</div>
   {/if}
   <div class="menu-wrap">
-    <button class="icon" aria-label={t('chat.composer.more')} aria-expanded={menu} onclick={() => (menu = !menu)}>⋯</button>
+    <button class="icon" aria-label={t('chat.composer.more')} aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" /></button>
     {#if menu}
       <div class="menu" role="menu" {@attach closable(() => (menu = false))}>
         <button role="menuitem" disabled={!addable} onclick={() => ((menu = false), add())}>{t('chat.composer.addOnly')}</button>

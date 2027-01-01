@@ -15,7 +15,7 @@
 
 <!-- `open` is bound after this handler runs, so it reads the element. -->
 <details bind:open ontoggle={(e) => keepFold(id, e.currentTarget.open)}>
-  <summary>
+  <summary class="drawn">
     <Icon name="chevron" size={18} />
     <span class="title">{title}</span>
     <span class="muted small">{t('settings.row.count', { count })}{#if changed}{' · '}{t('settings.row.countChanged', { count: changed })}{/if}</span>
@@ -25,7 +25,6 @@
 
 <style>
   summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 48px; cursor: pointer; list-style: none; }
-  summary::-webkit-details-marker { display: none; }
   details[open] > summary > :global(svg) { transform: rotate(90deg); }
   .title { flex: 1; font-weight: 600; }
   .small { font-size: var(--text-sm); }

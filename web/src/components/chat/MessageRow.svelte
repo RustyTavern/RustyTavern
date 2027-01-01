@@ -15,6 +15,7 @@
   import Avatar from '../ui/Avatar.svelte';
   import { dialogue } from '../../lib/theme/dialogue.svelte';
   import { onSwipe } from '../../lib/ui/swipe';
+  import Icon from '../ui/Icon.svelte';
 
   interface Props {
     m: Message;
@@ -118,7 +119,7 @@
       <span class="spacer"></span>
       {#if number !== null}<span class="number" title={t('chat.message.number', { number })}>#{number}</span>{/if}
       {#if !editing && !streaming && !selecting}
-        <button class="icon" aria-label={t('chat.message.actions')} title={t('chat.message.actions')} aria-expanded={showActions} onclick={() => (showActions = !showActions)}>⋯</button>
+        <button class="icon" aria-label={t('chat.message.actions')} title={t('chat.message.actions')} aria-expanded={showActions} onclick={() => (showActions = !showActions)}><Icon name="more" /></button>
       {/if}
     </header>
     {#if showActions && !selecting}
