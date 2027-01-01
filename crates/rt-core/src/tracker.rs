@@ -511,8 +511,8 @@ pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, St
 /// before the message, `was` what the message made of it, and `mine` what a
 /// person made of that. Only what the person changed is put on top.
 ///
-/// A character that `before` does not have came with the message, so what
-/// the person left alone about it is not taken over.
+/// A character that `before` does not have came with the message, so the
+/// name stays, but no value that the person left alone.
 pub fn put_on(before: &Values, was: &Values, mine: &Values) -> Result<Values, String> {
     sized(join(was, mine, before, Some(New::Mine)))
 }
@@ -549,14 +549,12 @@ fn join(base: &Values, mine: &Values, theirs: &Values, new: Option<New>) -> Valu
             join(b, m, t, new)
         };
         let value = match (m, t, new) {
-            // Nothing is filled in, so nothing can count twice.
-            (Some(Value::Object(m)), None, Some(New::Mine)) if m.is_empty() => {
-                Some(Values::new().into())
-            }
+            // Also where nobody changed it: the names stay, only the values
+            // in it came with the message.
+            (Some(Value::Object(m)), None, Some(New::Mine)) => Some(within(m, &none).into()),
             _ if m == b => t.cloned(),
             _ if t == b => m.cloned(),
             (Some(Value::Object(m)), Some(Value::Object(t)), _) => Some(within(m, t).into()),
-            (Some(Value::Object(m)), None, Some(New::Mine)) => Some(within(m, &none).into()),
             (None, Some(Value::Object(t)), Some(New::Theirs)) => Some(within(&none, t))
                 .filter(|v| !v.is_empty())
                 .map(Value::from),
