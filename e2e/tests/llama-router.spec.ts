@@ -88,13 +88,14 @@ scenario('a model that does not load ends the reply with an error that names it'
   await Then('the error names the model and says what to do', () => expect(page.getByText(/Could not load "too-large".*memory/).first()).toBeVisible());
 });
 
+const warning = (page: import('@playwright/test').Page) => page.getByText('llama.cpp keeps 1 model loaded at a time, and these profiles use 2. Replies can wait while it switches.');
+
 scenario('profiles that use more models than llama.cpp holds get a warning', async ({ page }) => {
-  const warning = page.getByText('llama.cpp keeps 1 model loaded at a time, and these profiles use 2. Replies can wait while it switches.');
   await Given('a llama.cpp that holds one model, and one profile', async () => {
     await page.goto(env.server.url);
     await openSettings(page, 'Connections');
     await expect(page.getByRole('combobox', { name: 'Model for Router' })).toBeVisible();
-    await expect(warning).toHaveCount(0);
+    await expect(warning(page)).toHaveCount(0);
   });
 
   await When('a second profile picks another model', async () => {
@@ -104,8 +105,15 @@ scenario('profiles that use more models than llama.cpp holds get a warning', asy
     await page.reload();
     await openSettings(page, 'Connections');
   });
-  await Then('the page says that replies can wait', () => expect(warning).toBeVisible());
+  await Then('the page says that replies can wait', () => expect(warning(page)).toBeVisible());
+});
 
+scenario('profiles that use one model again get no warning', async ({ page }) => {
+  await Given('two profiles with a model each', async () => {
+    await page.goto(env.server.url);
+    await openSettings(page, 'Connections');
+    await expect(warning(page)).toBeVisible();
+  });
   await When('both use the same model', () => choose(page.getByRole('combobox', { name: 'Model for Router' }), 'big'));
-  await Then('the warning goes away', () => expect(warning).toHaveCount(0));
+  await Then('the warning goes away', () => expect(warning(page)).toHaveCount(0));
 });
