@@ -54,7 +54,12 @@ enum Status {
     Unloaded,
     Loading,
     Loaded,
+    /// Told to stop, and its process is not gone yet. Listed as loaded.
+    Stopping,
 }
+
+/// What every model was trained with, which the list tells. A slot has less.
+const TRAINED: u32 = 131_072;
 
 struct Entry {
     model: FakeModel,
@@ -73,6 +78,12 @@ struct Inner {
     /// next. None of them is unloaded until its requests went through.
     queue: Vec<(String, usize)>,
     takes: Duration,
+    /// How long a process takes to end.
+    unloads: Duration,
+    /// One is ending now.
+    ending: bool,
+    /// Replies end because they are as long as asked for.
+    cut: bool,
     /// It was started again with this model only.
     single: Option<FakeModel>,
     /// Loads and replies, in the order they happened.
@@ -108,6 +119,9 @@ impl Inner {
         if self.queue.first().is_none_or(|(m, _)| m != id) {
             return false;
         }
+        if (self.models.iter()).any(|e| e.status == Status::Stopping) {
+            return false;
+        }
         let up = |e: &Entry| e.status != Status::Unloaded;
         if self.max > 0 && self.models.iter().filter(|e| up(e)).count() >= self.max {
             let wanted = |id: &str| self.queue.iter().any(|(m, _)| m == id);
@@ -116,6 +130,10 @@ impl Inner {
             let Some(idle) = self.models.iter_mut().find(idle) else {
                 return false;
             };
+            idle.status = Status::Stopping;
+            if !self.unloads.is_zero() {
+                return false;
+            }
             idle.status = Status::Unloaded;
         }
         self.log.push(format!("load {id}"));
@@ -156,6 +174,9 @@ impl FakeRouter {
                 max: 4,
                 queue: Vec::new(),
                 takes: Duration::from_millis(50),
+                unloads: Duration::ZERO,
+                ending: false,
+                cut: false,
                 single: None,
                 log: Vec::new(),
                 asked: Vec::new(),
@@ -183,6 +204,21 @@ impl FakeRouter {
     /// How long a model takes to load.
     pub fn set_takes(&self, takes: Duration) {
         self.inner(|i| i.takes = takes);
+    }
+
+    /// How long it takes to unload a model.
+    pub fn set_unloads(&self, unloads: Duration) {
+        self.inner(|i| i.unloads = unloads);
+    }
+
+    /// Whether replies are cut off by the length that was asked for.
+    pub fn set_cut(&self, cut: bool) {
+        self.inner(|i| i.cut = cut);
+    }
+
+    /// As after a start with another `--ctx-size`.
+    pub fn set_context(&self, id: &str, context: u32) {
+        self.inner(|i| i.entry(id).unwrap().model.context = context);
     }
 
     /// As with `--no-models-autoload`.
@@ -273,6 +309,13 @@ impl FakeRouter {
                     let of = Some(self.clone());
                     return Ok(Busy { of, model });
                 }
+                Some((Status::Stopping, _)) if !autoload => {
+                    let said = "proxy error: Could not establish connection";
+                    return Err(refused(500, said));
+                }
+                Some((Status::Stopping, _)) => {
+                    waits.get_or_insert_with(|| Waits::new(self, &id));
+                }
                 Some((Status::Unloaded, _)) if !autoload => {
                     return Err(refused(400, "model is not loaded"));
                 }
@@ -287,12 +330,35 @@ impl FakeRouter {
                     if self.inner(|i| i.start(&id)) {
                         loading = true;
                         self.load(id.clone());
+                    } else {
+                        self.unload();
                     }
                 }
                 Some((Status::Loading, _)) => loading = true,
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    /// Ends the process that was told to stop, if there is one.
+    fn unload(&self) {
+        let fake = self.clone();
+        let stops = |i: &mut Inner| {
+            let stops = (i.models.iter()).find(|e| e.status == Status::Stopping);
+            stops.map(|e| e.model.id.clone()).filter(|_| !i.ending)
+        };
+        let Some(id) = self.inner(|i| stops(i).inspect(|_| i.ending = true)) else {
+            return;
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(fake.inner(|i| i.unloads)).await;
+            fake.inner(|i| {
+                i.ending = false;
+                if let Some(e) = i.entry(&id) {
+                    e.status = Status::Unloaded;
+                }
+            });
+        });
     }
 
     /// Goes on when the request that asked for it is gone.
@@ -394,7 +460,7 @@ async fn list(State(f): State<FakeRouter>) -> Json<Value> {
             let value = match e.status {
                 Status::Unloaded => "unloaded",
                 Status::Loading => "loading",
-                Status::Loaded => "loaded",
+                Status::Loaded | Status::Stopping => "loaded",
             };
             let mut status = json!({"value": value, "args": []});
             if e.failed {
@@ -408,7 +474,7 @@ async fn list(State(f): State<FakeRouter>) -> Json<Value> {
             };
             json!({
                 "id": e.model.id, "aliases": [], "object": "model", "owned_by": "llamacpp",
-                "status": status, "context_length": e.model.context,
+                "status": status, "context_length": TRAINED,
                 "architecture": {"input_modalities": inputs, "output_modalities": ["text"]},
             })
         };
@@ -454,6 +520,9 @@ async fn completion(
         tokio::time::sleep(f.delay).await;
         let data = match f.tokens.get(n) {
             Some(t) => json!({"content": t, "stop": false}),
+            None if f.inner(|i| i.cut) => {
+                json!({"content": "", "stop": true, "stop_type": "limit"})
+            }
             None => json!({"content": "", "stop": true, "stop_type": "eos"}),
         };
         let event = Ok::<_, Infallible>(format!("data: {data}\n\n"));

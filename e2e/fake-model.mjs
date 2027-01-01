@@ -302,10 +302,11 @@ export async function startFakeModel(options = {}) {
     },
     'GET /models': (_req, res) => json(res, {
         object: 'list',
-        data: router.models.map(({ id, context }) => ({
+        data: router.models.map(({ id }) => ({
           id,
           object: 'model',
-          context_length: context,
+          // What it was trained with, as the real one says.
+          context_length: 131072,
           status: { value: states.get(id) ?? 'unloaded', args: [], ...(failed.has(id) ? { failed: true, exit_code: 1 } : {}) },
           architecture: { input_modalities: vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
         })),

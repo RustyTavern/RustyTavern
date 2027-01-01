@@ -64,10 +64,11 @@ async fn checking_a_router_lists_its_models_and_loads_none() {
     assert_eq!(j["caps"]["kind"], "llamacpp");
     assert_eq!(j["caps"]["models"], json!([SMALL, BIG]), "{j}");
     assert_eq!(j["caps"]["model"], SMALL, "the first one: {j}");
-    // What the list says about a model that is not loaded.
+    // What the list says about a model that is not loaded. The size there is
+    // the one it was trained with, not the one it will have.
     let c = g.named("Main").await;
     assert_eq!(c["caps"]["model"], BIG, "{c}");
-    assert_eq!(c["caps"]["context_length"], 16384);
+    assert_eq!(c["caps"]["context_length"], Value::Null, "{c}");
     assert_eq!(c["caps"]["vision"], true);
     let (s, j) = g.check_again("op-again-r001", &c).await;
     assert_eq!(s, StatusCode::OK, "{j}");
@@ -548,4 +549,106 @@ async fn a_server_that_becomes_a_router_says_so_and_a_check_finds_its_models() {
     assert_eq!(c["caps"]["models"], json!([SMALL, BIG]), "{c}");
     let id = g.new_reply("op-gen-r010").await;
     assert_eq!(g.finished(id).await["status"], "done");
+}
+
+/// Both models have answered, and there is a place for one. Gives the
+/// connections for the small and the big one; the big one is loaded.
+async fn both_known(g: &Gen<FakeRouter>) -> [i64; 2] {
+    g.fake.set_max(1);
+    let small = g.add_model("op-conn-r020", "Small", SMALL).await;
+    let big = g.named("Main").await["id"].as_i64().unwrap();
+    for id in [small, big] {
+        let job = g.text(id, false).await;
+        assert_eq!(g.finished(job).await["status"], "done");
+    }
+    [small, big]
+}
+
+#[tokio::test]
+async fn the_details_of_a_model_are_read_again_when_a_reply_loaded_it() {
+    // Given two known models that take turns, and a llama.cpp that gives one
+    // of them less context now.
+    let g = router_with(&["Hi", "."], 50, BIG).await;
+    let [small, big] = both_known(&g).await;
+    g.fake.set_context(SMALL, 2048);
+    // When each answers in turn.
+    for id in [small, big] {
+        let job = g.text(id, false).await;
+        assert_eq!(g.finished(job).await["status"], "done");
+    }
+    // Then the connection has the new size, also after the next reply.
+    assert_eq!(g.named("Small").await["caps"]["context_length"], 2048);
+    let job = g.text(small, false).await;
+    assert_eq!(g.finished(job).await["status"], "done");
+    assert_eq!(g.named("Small").await["caps"]["context_length"], 2048);
+}
+
+#[tokio::test]
+async fn a_check_forgets_what_was_known_about_the_models() {
+    let g = router_with(&["Hi", "."], 50, BIG).await;
+    let [small, _] = both_known(&g).await;
+    g.fake.set_context(SMALL, 2048);
+    let c = g.named("Small").await;
+    let (s, c) = g.check_again("op-again-r006", &c).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    // The next reply asks before its prompt is built.
+    let asked = g.fake.asked("/props").len();
+    let job = g.text(small, false).await;
+    assert_eq!(g.finished(job).await["status"], "done");
+    let asked = g.fake.asked("/props")[asked..].to_vec();
+    assert_eq!(asked[..2], [None, Some(SMALL.to_string())]);
+}
+
+#[tokio::test]
+async fn a_reply_waits_when_its_model_is_just_being_unloaded() {
+    // Given a model that llama.cpp unloads for another one. It is still
+    // listed as loaded.
+    let g = router_with(&["Hi", "."], 50, BIG).await;
+    let [small, _] = both_known(&g).await;
+    g.fake.set_unloads(Duration::from_millis(1000));
+    let first = g.text(small, false).await;
+    let asked = g.fake.requests().len();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(g.fake.requests().len(), asked, "it is not gone yet");
+    // When a reply needs it.
+    let id = g.new_reply("op-gen-r024").await;
+    // Then the reply comes after the other one.
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(g.finished(first).await["status"], "done");
+}
+
+#[tokio::test]
+async fn stop_works_while_the_end_of_a_cut_off_reply_waits() {
+    // Given a reply that is cut off, and another model that waits for its
+    // place.
+    let g = router_with(&["She opened", " the door"], 200, BIG).await;
+    let [small, _] = both_known(&g).await;
+    let change = json!({"scope": "user", "key": "finish_sentences", "value": true, "base_rev": 0});
+    let on = json!({"op_id": "op-set-r001", "changes": [change]});
+    let (s, _, j) = send(&g.h.app, post_local("/api/settings", on)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    g.fake.set_cut(true);
+    let before = g.fake.requests().len();
+    let id = g.new_reply("op-gen-r025").await;
+    while g.fake.requests().len() == before {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    g.fake.set_takes(Duration::from_secs(600));
+    g.text(small, false).await;
+    // When the user stops it while its last sentence waits for that.
+    let waits = (g.wait(id, |j| j["auto_finish"]["finish"] == "running")).await;
+    assert_eq!(waits["output"], "She opened the door", "{waits}");
+    g.until(&format!("load {SMALL}")).await;
+    let stop = post_local(
+        &format!("/api/generations/{id}/cancel"),
+        json!({"op_id": "op-stop-r003"}),
+    );
+    let (s, _, j) = send(&g.h.app, stop).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    // Then it ends with the text it has.
+    let done = g.finished(id).await;
+    assert_eq!(done["status"], "cancelled", "{done}");
+    assert_eq!(done["output"], "She opened the door");
+    assert_eq!(done["auto_finish"]["finish"], "cancelled");
 }
