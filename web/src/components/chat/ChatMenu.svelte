@@ -132,7 +132,7 @@
   <button class="tweak" onclick={() => (showTweaks = true)} title={t('chat.menu.tweaksHint')}>{t('chat.menu.tweaks', { count: tweaks })}</button>
 {/if}
 <div class="wrap">
-  <button class="icon" aria-label={menuLabel} title={attention || memories ? menuLabel : undefined} aria-haspopup="menu" aria-expanded={open} onclick={toggle}>⋯{#if attention || memories}<span class="dot corner" data-testid="summary-dot"></span>{/if}</button>
+  <button class="icon" aria-label={menuLabel} title={attention || memories ? menuLabel : undefined} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" />{#if attention || memories}<span class="dot corner" data-testid="summary-dot"></span>{/if}</button>
   {#if open}
     <div class="menu" role="menu" {@attach closable(() => (open = false))}>
       <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>{t('chat.menu.search')}</button>
