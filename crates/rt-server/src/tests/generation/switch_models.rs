@@ -680,6 +680,17 @@ impl Gen {
         panic!("not {loads} loads: {:?}", self.fake.log());
     }
 
+    /// How many loads and models that files loaded are stored.
+    async fn noted(&self) -> i64 {
+        let count = "SELECT (SELECT count(*) FROM model_loads)
+            + (SELECT count(*) FROM loaded_models)";
+        let read = self
+            .h
+            .store
+            .read(|c| Ok(c.query_row(count, [], |r| r.get(0))?));
+        read.await.unwrap()
+    }
+
     /// The last load was asked for an hour ago.
     async fn an_hour_later(&self) {
         let write = |tx: &rt_store::rusqlite::Transaction<'_>| {
@@ -851,6 +862,49 @@ async fn a_model_started_by_hand_during_a_load_is_not_taken_for_the_config() {
     g.answered("op-gen-hand02").await;
     assert_eq!(g.fake.loads(), [FIRST, OTHER, FIRST, OTHER]);
     assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
+}
+
+/// The same while the start model loads, which the config is compared with.
+#[tokio::test]
+async fn a_model_started_by_hand_is_not_taken_for_the_start_model() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-hand2", OTHER).await;
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(100));
+    g.fake.next_loads(&[FakeLoad::Hangs]);
+    let id = g.new_reply("op-gen-hand03").await;
+    g.asked_for(1).await;
+    g.an_hour_later().await;
+    g.fake.load_outside(&all[3]);
+    let error = g.error_of(id).await;
+    for says in [OTHER, "started again", "\"Third-3B\""] {
+        assert!(error.contains(says), "{error}");
+    }
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+    assert_eq!(g.noted().await, 0, "nothing is stored");
+
+    // The next reply compares with the real one.
+    g.fake.set_load(FakeLoad::Works, Duration::from_millis(100));
+    g.answered("op-gen-hand04").await;
+    assert_eq!(g.fake.loads(), [FIRST, FIRST, OTHER]);
+    assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
+}
+
+#[tokio::test]
+async fn a_model_started_by_hand_is_not_the_start_model_for_an_edited_config() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-hand3", OTHER).await;
+    g.other_was("Old-3B", 2048).await;
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(100));
+    g.fake.next_loads(&[FakeLoad::Works, FakeLoad::Hangs]);
+    let id = g.new_reply("op-gen-hand05").await;
+    g.asked_for(2).await;
+    g.an_hour_later().await;
+    g.fake.load_outside(&all[3]);
+    let error = g.error_of(id).await;
+    assert!(error.contains("started again"), "{error}");
+    assert_eq!(g.fake.loads(), [OTHER, FIRST]);
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+    assert_eq!(g.noted().await, 0, "nothing is stored");
 }
 
 #[tokio::test]
