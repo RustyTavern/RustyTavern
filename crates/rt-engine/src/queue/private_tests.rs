@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A message made private between building a prompt and starting its job
-//! (#1181).
+//! (#1181, #1242).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -62,10 +62,13 @@ impl Host for Interrupts {
 }
 
 /// The user, a message for everybody that says a secret, who will be the only
-/// one to hear it, and a continue of the message after it.
-fn continue_after_a_secret(
+/// one to hear it, and a job for the message after it. That one is the user's,
+/// or Bo's when `bo` wrote it; a new reply is always by Bo.
+fn job_after_a_secret(
     tx: &Transaction<'_>,
     url: &str,
+    kind: GenKind,
+    bo: bool,
 ) -> rt_store::Result<(i64, i64, i64, GenView)> {
     let user = users::create(tx, "ann", None, Role::User)?.unwrap().id;
     let new = NewConnection {
@@ -82,11 +85,11 @@ fn continue_after_a_secret(
     let members = [member("Mira")?, member("Bo")?];
     let chat = groups::create_group_chat(tx, user, &members, None, &GroupGreeting::default())?;
     let chat = chat.chat_id;
-    let say = |text| {
+    let say = |text, by: Option<i64>| {
         let turn = conv::NewTurn {
-            author: AuthorKind::User,
-            author_id: None,
-            author_name: "Ann",
+            author: by.map_or(AuthorKind::User, |_| AuthorKind::Character),
+            author_id: by,
+            author_name: by.map_or("Ann", |_| "Bo"),
             text,
             images: &[],
             parent_id: None,
@@ -95,15 +98,15 @@ fn continue_after_a_secret(
         };
         conv::append(tx, user, chat, &turn)
     };
-    say("The locket opens the crypt.")?;
+    say("The locket opens the crypt.", None)?;
     let secret = conv::chat(tx, user, chat, 1, None)?.head_message_id;
-    say("And then")?;
+    say("And then", bo.then_some(members[1]))?;
     let (connection_id, request) =
         crate::request::snapshot(tx, user, Some(chat), Some(connection), None, &Map::new())?;
     let job = Enqueue {
         chat_id: Some(chat),
-        kind: GenKind::Continue,
-        target: None,
+        kind,
+        target: (kind == GenKind::New).then_some(members[1]),
         connection_id,
         request,
         priority: 0,
@@ -116,15 +119,16 @@ fn continue_after_a_secret(
     Ok((user, secret.unwrap(), members[0], job))
 }
 
-#[tokio::test]
-async fn a_message_made_private_before_a_continue_starts_is_not_sent() {
+/// Given a job whose prompt is built, when a message in it is made private to
+/// Mira before the job starts, then the prompt is built again without it.
+async fn is_not_sent(kind: GenKind, bo: bool) {
     let fake = FakeKobold::start_script(&[&[" it rained."]], Duration::ZERO).await;
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let url = fake.url();
     let (user, message, to, job) = store
         .write(Durability::Full, move |tx| {
-            continue_after_a_secret(tx, &url)
+            job_after_a_secret(tx, &url, kind, bo)
         })
         .await
         .unwrap();
@@ -156,8 +160,28 @@ async fn a_message_made_private_before_a_continue_starts_is_not_sent() {
     let prompt = sent[0]["prompt"].as_str().unwrap();
     assert!(!prompt.contains("crypt"), "{prompt}");
     assert!(prompt.contains("whispers something to Mira"), "{prompt}");
-    // What it added tells nothing, so everybody still hears the message.
+    // What was written tells nothing, so everybody hears the message.
     let id = done.message_id.unwrap();
     let m = store.read(move |c| conv::message(c, user, id));
     assert!(m.await.unwrap().heard_by.is_empty());
+}
+
+#[tokio::test]
+async fn a_message_made_private_before_a_continue_starts_is_not_sent() {
+    is_not_sent(GenKind::Continue, false).await;
+}
+
+#[tokio::test]
+async fn a_message_made_private_before_a_reply_starts_is_not_sent() {
+    is_not_sent(GenKind::New, false).await;
+}
+
+#[tokio::test]
+async fn a_message_made_private_before_a_reply_is_regenerated_is_not_sent() {
+    is_not_sent(GenKind::Swipe, true).await;
+}
+
+#[tokio::test]
+async fn a_message_made_private_before_a_characters_reply_is_continued_is_not_sent() {
+    is_not_sent(GenKind::Continue, true).await;
 }

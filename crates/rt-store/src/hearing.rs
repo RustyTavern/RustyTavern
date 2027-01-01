@@ -253,17 +253,14 @@ pub fn unheard_by_any(conn: &Connection, who: &[i64], chat_id: i64) -> Result<Ha
 }
 
 /// Whether `unheard`, what the prompt for a message may not tell of, is no
-/// longer what its [`readers`] did not hear. Not looked at for a character's
-/// message (#1242).
+/// longer what its [`readers`] did not hear. [`narrow`] takes for granted that
+/// it is not.
 pub fn prompt_is_stale(
     conn: &Connection,
     chat_id: i64,
     message_id: i64,
     unheard: &HashSet<i64>,
 ) -> Result<bool> {
-    if crate::presence::author(conn, message_id)?.is_some() {
-        return Ok(false);
-    }
     Ok(unheard_by_any(conn, &readers(conn, message_id)?, chat_id)? != *unheard)
 }
 
