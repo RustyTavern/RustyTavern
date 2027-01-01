@@ -144,7 +144,7 @@ pub fn duplicate(
     let (mut aside, mut behind) = (HashSet::new(), HashSet::new());
     if let Some(end) = upto {
         let path: HashSet<i64> = ids.iter().copied().collect();
-        (aside, behind) = told_aside(conn, chat_id, &tree, &path, end)?;
+        (aside, behind) = told_aside(conn, user_id, chat_id, &tree, &path, end)?;
         ids.extend(&aside);
     }
     // A message is stored after the one it follows, so that one is copied
@@ -230,6 +230,7 @@ pub fn duplicate(
 /// memories that stay behind, as they tell of what comes after `end`.
 fn told_aside(
     conn: &Connection,
+    user_id: i64,
     chat_id: i64,
     tree: &Tree,
     path: &HashSet<i64>,
@@ -247,7 +248,7 @@ fn told_aside(
         }
         false
     };
-    let told = crate::memory::told_in_copies(conn, chat_id, path, later)?;
+    let told = crate::memory::told_in_copies(conn, user_id, chat_id, path, later)?;
     let mut aside = HashSet::new();
     for t in told.ranges {
         aside.extend(tree.up(t.last).take_while(|id| !path.contains(id)));

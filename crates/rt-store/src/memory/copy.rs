@@ -45,12 +45,38 @@ struct Arc {
     far: Vec<Range>,
 }
 
+/// What `m` tells of in the chat, in two parts. First what reaches into the
+/// messages it covers: a text saved after the last ones it read were deleted.
+/// That says where it belongs, also when those are back. Then the rest.
+fn near_and_far(conn: &Connection, chat_id: i64, m: &Memory) -> Result<(Vec<Range>, Vec<Range>)> {
+    let (mut near, mut far) = (Vec::new(), Vec::new());
+    for r in m.tells_of.iter().filter(|t| t.chat_id == chat_id) {
+        let r = r.range;
+        // The ids between its ends can be on a branch beside this one.
+        let mut shares = false;
+        for c in &m.ranges {
+            if !shares && c.first <= r.last && r.first <= c.last {
+                let covered: HashSet<i64> = up_to(conn, c.last, c.first)?.into_iter().collect();
+                let told = up_to(conn, r.last, r.first)?;
+                shares = told.iter().any(|id| covered.contains(id));
+            }
+        }
+        if shares {
+            near.push(r);
+        } else {
+            far.push(r);
+        }
+    }
+    Ok((near, far))
+}
+
 /// What the texts tell of that a copy of `path` gets. An item is only used
 /// where the message it was learned from is on the branch, so it tells of
 /// nothing beside it. `later` says whether a range comes after the end of the
 /// copy.
 pub(crate) fn told_in_copies(
     conn: &Connection,
+    user_id: i64,
     chat_id: i64,
     path: &HashSet<i64>,
     later: impl Fn(Range) -> bool,
@@ -66,22 +92,19 @@ pub(crate) fn told_in_copies(
     {
         told.ranges.extend(here(s.tells_of));
     }
+    let stays = |m: &Memory| {
+        let end = m.ranges.last().filter(|_| m.chat_id == Some(chat_id));
+        end.is_some_and(|r| !path.contains(&r.last))
+    };
     let mut arcs: Vec<Arc> = Vec::new();
+    let mut in_books: HashSet<i64> = HashSet::new();
     for book in own_books(conn, chat_id)? {
         for m in entries::of_book(conn, book)? {
-            let stays = m.chat_id == Some(chat_id)
-                && m.ranges.last().is_some_and(|r| !path.contains(&r.last));
+            in_books.insert(m.id);
             if m.kind == MemoryKind::Topic {
                 told.everywhere.push(here(m.tells_of));
-            } else if !stays && !m.kind.is_item() {
-                // A text saved after the last messages it read were deleted
-                // tells of a range that reaches into what it still covers.
-                // That says where it belongs, also when those are back.
-                let covers = |r: &Range| {
-                    let mut own = m.ranges.iter();
-                    own.any(|c| c.first <= r.last && r.first <= c.last)
-                };
-                let (near, far): (Vec<_>, Vec<_>) = here(m.tells_of).into_iter().partition(covers);
+            } else if !stays(&m) && !m.kind.is_item() {
+                let (near, far) = near_and_far(conn, chat_id, &m)?;
                 if far.iter().any(|r| later(*r)) {
                     told.behind.insert(m.id);
                 } else if m.kind == MemoryKind::Memory && !m.made_from.is_empty() {
@@ -96,6 +119,16 @@ pub(crate) fn told_in_copies(
                     told.ranges.extend(near);
                     told.everywhere.push(far);
                 }
+            }
+        }
+    }
+    // A source in the trash was read all the same.
+    let sources: HashSet<i64> = arcs.iter().flat_map(|a| &a.sources).copied().collect();
+    for &id in sources.difference(&in_books) {
+        if let Some(m) = entries::anywhere(conn, user_id, id)?.filter(|m| !stays(m)) {
+            let (_, far) = near_and_far(conn, chat_id, &m)?;
+            if far.iter().any(|r| later(*r)) {
+                told.behind.insert(id);
             }
         }
     }
