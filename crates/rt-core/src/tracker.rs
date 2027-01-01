@@ -516,10 +516,43 @@ pub fn merge(base: &Values, mine: &Values, theirs: &Values) -> Result<Values, St
 /// it did start from, or one that counts as no change of theirs.
 pub fn meanwhile(shown: &Values, now: &Values, from: &Values, start: &Values) -> (Values, Values) {
     let (now, shown) = (&with_sets_of(now, shown), &with_sets_of(shown, now));
-    // What was set is in `start`, and is never the same in `from`.
     let start = join(shown, now, &with_sets_of(start, now), None);
-    let from = join(now, &with_sets_of(from, now), shown, None);
-    (without_empty_sets(from), without_empty_sets(start))
+    // What was set is in `start`, and is never the same in `base`.
+    let mut base = join(now, &with_sets_of(from, now), shown, None);
+    let none = Values::new();
+    for (key, v) in &mut base {
+        let Value::Object(names) = v else { continue };
+        let of = |values| set(values, key).unwrap_or(&none);
+        for (who, n) in of(now) {
+            let (s, f) = (entry(of(shown), who), entry(of(from), who));
+            // `join` takes a character that only one of them has as a whole.
+            if s == Some(n) || s.is_some() == f.is_some() {
+                continue;
+            }
+            let values = |v: Option<&Value>| v.and_then(Value::as_object).cloned();
+            let (s, f) = (values(s), values(f).unwrap_or_default());
+            let own = n.as_object().unwrap_or(&none);
+            let one = unlike(own, s.as_ref().unwrap_or(&none), &f);
+            names.retain(|k, _| !same(k, who));
+            // Without a difference, only the name tells that it was added.
+            if s.is_some() || one != *own {
+                names.insert(who.clone(), one.into());
+            }
+        }
+    }
+    (without_empty_sets(base), without_empty_sets(start))
+}
+
+/// The values of one character from `from`, and from `shown` where that has
+/// another one than `now`.
+fn unlike(now: &Values, shown: &Values, from: &Values) -> Values {
+    let mut out = Values::new();
+    for key in now.keys().chain(shown.keys()).chain(from.keys()) {
+        let set = shown.get(key) != now.get(key);
+        let value = if set { shown.get(key) } else { from.get(key) };
+        out.extend(value.map(|v| (key.clone(), v.clone())));
+    }
+    out
 }
 
 /// Where a model that reads a message again starts: `before` is the state
