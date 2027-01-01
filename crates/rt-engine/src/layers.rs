@@ -39,10 +39,10 @@ pub(crate) struct Layer {
     pub values: Map<String, Value>,
 }
 
-/// The layers of `scopes`, which are widest first. Every sampler has its own `sampler.*` key here: older and
-/// imported settings keep them in one `samplers` object, which the scope's
-/// own `sampler.*` keys win over. `file` holds the numbers of the preset's
-/// file.
+/// The layers of `scopes`, which are widest first. Every sampler has its own
+/// `sampler.*` key here: older and imported settings keep them in one
+/// `samplers` object, which the scope's own `sampler.*` keys win over. `file`
+/// holds the numbers of the preset's file.
 pub(crate) fn layers(
     c: &Connection,
     uid: i64,
