@@ -115,13 +115,24 @@ pub(crate) fn audience(conn: &Connection, message_id: i64) -> Result<Option<Vec<
 
 /// Who must have heard what goes into the text a model writes for a message:
 /// its author. When no character is (#1181), the prompt is made for a member
-/// who may not hear the message, so it is everybody who does; empty for the
-/// whole chat.
+/// who may not hear the message, so it is everybody who does; empty for a
+/// whole group. In a solo chat that is its one character.
 pub fn readers(conn: &Connection, message_id: i64) -> Result<Vec<i64>> {
-    match crate::presence::author(conn, message_id)? {
-        Some(author) => Ok(vec![author]),
-        None => of(conn, message_id),
+    if let Some(author) = crate::presence::author(conn, message_id)? {
+        return Ok(vec![author]);
     }
+    let listed = of(conn, message_id)?;
+    if !listed.is_empty() {
+        return Ok(listed);
+    }
+    let mut st = conn.prepare_cached(
+        "SELECT cm.character_id FROM messages m
+         JOIN chats c ON c.id = m.chat_id AND c.kind != 'group'
+         JOIN chat_members cm ON cm.chat_id = c.id AND cm.left_at_message_id IS NULL
+         WHERE m.id = ?1",
+    )?;
+    let rows = st.query_map(params![message_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Narrows who hears a reply that is about to be written to those who heard
@@ -242,8 +253,8 @@ pub fn unheard_by_any(conn: &Connection, who: &[i64], chat_id: i64) -> Result<Ha
 }
 
 /// Whether `unheard`, what the prompt for a message may not tell of, is no
-/// longer what its [`readers`] did not hear. Always false for a character's
-/// message: [`narrow`] sees to that one.
+/// longer what its [`readers`] did not hear. Not looked at for a character's
+/// message (#1242).
 pub fn prompt_is_stale(
     conn: &Connection,
     chat_id: i64,
@@ -253,7 +264,7 @@ pub fn prompt_is_stale(
     if crate::presence::author(conn, message_id)?.is_some() {
         return Ok(false);
     }
-    Ok(unheard_by_any(conn, &of(conn, message_id)?, chat_id)? != *unheard)
+    Ok(unheard_by_any(conn, &readers(conn, message_id)?, chat_id)? != *unheard)
 }
 
 /// Those of `ids`, messages of one chat, that `who` did not hear.
