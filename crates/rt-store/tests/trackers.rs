@@ -1816,3 +1816,111 @@ fn everybody_taken_out_by_hand_stays_out_when_the_model_lists_somebody_new() {
         Ok(())
     });
 }
+
+/// Reads the newest message again, and a person makes this change before the
+/// answer comes.
+fn edit_while_read_again(w: &W<'_>, tracker: i64, change: Value, answer: Value) {
+    let job = w.queue(w.plan(None, true).unwrap());
+    w.edit(tracker, json!({ "5": change })).unwrap();
+    w.end(&job, &stats(answer));
+}
+
+#[test]
+fn a_number_typed_back_while_the_message_is_read_again_stays() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30}, "Bo": {"Health": 5}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 50}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 50);
+        assert_eq!(w.values(t)["5"]["Bo"]["1"], 5, "the rest of the answer");
+        assert_eq!(again(w)["5"]["Mira"]["1"], 50);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_number_typed_back_stays_when_the_answer_drops_the_character() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40, "Mood": "sad"}}));
+        let change = json!({"Mira": {"1": 50}});
+        edit_while_read_again(w, t, change, json!({"Mira": null}));
+        // The mood was of the last answer.
+        let now = json!({"1": 50, "3": "calm"});
+        assert_eq!(w.values(t)["5"]["Mira"], now);
+        assert_eq!(again(w)["5"]["Mira"], now);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_character_taken_out_once_more_while_the_message_is_read_again_stays_out() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Mira": null}), answer);
+        assert_eq!(w.values(t), json!({"5": {"You": {}}}));
+        assert_eq!(again(w), json!({"5": {"You": {}}}));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_value_emptied_once_more_while_the_message_is_read_again_stays_empty() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": {"3": null}}}))?;
+        read_again(w, json!({"Mira": {"Mood": "sad"}}));
+        let answer = json!({"Mira": {"Mood": "angry"}});
+        edit_while_read_again(w, t, json!({"Mira": {"3": null}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"], json!({"1": 100}));
+        assert_eq!(again(w)["5"]["Mira"], json!({"1": 100}));
+        Ok(())
+    });
+}
+
+#[test]
+fn the_number_from_before_the_message_typed_while_it_is_read_again_stays() {
+    with(|w| {
+        let t = w.on("stats");
+        w.update(health(100));
+        w.say("Mira loses 10.");
+        w.update(health(90));
+        let answer = json!({"Mira": {"Health": 80}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 100}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 100);
+        assert_eq!(again(w)["5"]["Mira"]["1"], 100);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_dropped_character_added_again_as_it_was_while_an_update_runs_stays() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": null}));
+        let mira = json!({"1": 50, "3": "calm"});
+        let change = json!({ "Mira": mira });
+        edit_while_read_again(w, t, change, json!({"Mira": null}));
+        assert_eq!(w.values(t)["5"]["Mira"], mira);
+        assert_eq!(again(w)["5"]["Mira"], mira);
+        Ok(())
+    });
+}
+
+#[test]
+fn the_number_of_the_last_answer_typed_while_the_message_is_read_again_stays() {
+    with(|w| {
+        let t = read_and_set_to_50(w);
+        read_again(w, json!({"Mira": {"Health": 40}}));
+        w.edit(t, json!({"5": {"Mira": {"1": 45}}}))?;
+        let answer = json!({"Mira": {"Health": 30}});
+        edit_while_read_again(w, t, json!({"Mira": {"1": 40}}), answer);
+        assert_eq!(w.values(t)["5"]["Mira"]["1"], 40);
+        assert_eq!(again(w)["5"]["Mira"]["1"], 40);
+        Ok(())
+    });
+}

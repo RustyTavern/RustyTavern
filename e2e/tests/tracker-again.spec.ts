@@ -160,3 +160,54 @@ scenario('a number changed by hand is where every reading again starts', async (
   await Then('the request has the 50 the user wrote', () => expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": 50\\b`)));
   await And('the panel shows the new answer', () => expect(box(page, character.name)).toHaveValue('30'));
 });
+
+/** Presses "Update again" and makes a change before the answer comes. */
+async function changeDuringUpdate(page: Page, reply: string, change: () => Promise<void>) {
+  model.setDelay(1500);
+  model.setReplies([reply]);
+  const before = model.requests.length;
+  await button(page, 'Update again').click();
+  await expect.poll(() => model.requests.length).toBeGreaterThan(before);
+  await change();
+  await button(page, 'Save').click();
+  await expect(button(page, 'Save')).toHaveCount(0);
+  await expect(button(page, 'Stop')).toBeVisible();
+  model.setDelay(1);
+  await expect(button(page, 'Update again')).toBeVisible();
+}
+
+scenario('a number typed back while the message is read again stays', async ({ page }) => {
+  await Given('a health of 50 that the user wrote and the model made 40', async () => {
+    await updatedAndSetTo50(page);
+    await updateAgain(page, 40);
+    await expect(box(page, character.name)).toHaveValue('40');
+  });
+
+  await When('the user types 50 again before the answer 30 comes', () => changeDuringUpdate(page, answer(30), () => box(page, character.name).fill('50')));
+
+  await Then('the panel shows 50', () => expect(box(page, character.name)).toHaveValue('50'));
+  await And('the next request starts from it', async () => {
+    await updateAgain(page, 20);
+    expect(notes()).toMatch(new RegExp(`"${character.name}": \\{\\s*"Health": 50\\b`));
+  });
+});
+
+scenario('a dropped character added again with the same values during an update stays', async ({ page }) => {
+  await Given('a character with 50 health that the model dropped', async () => {
+    await updatedAndSetTo50(page);
+    model.setReplies([JSON.stringify({ Stats: { Characters: { [character.name]: null } } })]);
+    await button(page, 'Update again').click();
+    await expect(box(page, character.name)).toHaveCount(0);
+  });
+
+  await When('the user adds them with 50 health before an answer without them comes', () =>
+    changeDuringUpdate(page, JSON.stringify({ Stats: { Characters: { [character.name]: null } } }), async () => {
+      await button(page, 'Add a character to Characters').click();
+      await page.getByRole('dialog').getByRole('textbox').last().fill(character.name);
+      await page.keyboard.press('Enter');
+      await box(page, character.name).fill('50');
+    }),
+  );
+
+  await Then('the panel shows them with 50', () => expect(box(page, character.name)).toHaveValue('50'));
+});
