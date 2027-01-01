@@ -1031,7 +1031,7 @@ async fn copy_uses_the_sources_of_an_arc_without_messages_that_it_leaves_behind(
 }
 
 /// An arc that goes along hands over to what is in the copy, also through an
-/// arc it was made from that stayed behind.
+/// arc it was made from that stayed behind: what that one covers was changed since.
 #[tokio::test]
 async fn copy_keeps_what_an_arc_left_behind_was_made_from_in_reach_of_the_one_above() {
     with(|c, u, _, _, chat| {
@@ -1039,8 +1039,8 @@ async fn copy_keeps_what_an_arc_left_behind_was_made_from_in_reach_of_the_one_ab
             .map(|i| say(c, u, chat, &format!("Line {i}")))
             .collect();
         let early = with_told(c, u, chat, "early", &[(ids[0], ids[0])]);
-        let late = with_told(c, u, chat, "late", &[(ids[7], ids[7])]);
-        delete(c, u, chat, &[ids[0], ids[7]]);
+        let late = with_told(c, u, chat, "late", &[]);
+        delete(c, u, chat, &[ids[0]]);
         let book = entries::memory(c, u, early)?.book_id;
         let two = entries::create(c, u, book, &text("two", covers(ids[1], ids[1])))?.id;
         let arc = |name: &str, of: [i64; 2], covers| {
@@ -1059,6 +1059,12 @@ async fn copy_keeps_what_an_arc_left_behind_was_made_from_in_reach_of_the_one_ab
         };
         let mid = arc("mid", [early, late], None).id;
         arc("top", [mid, two], Some((chat, covers(ids[1], ids[1]))));
+        let moved = MemoryPatch {
+            ranges: Some(covers(ids[7], ids[7])),
+            ..MemoryPatch::default()
+        };
+        let rev = entries::memory(c, u, mid)?.rev;
+        entries::update(c, u, mid, rev, &moved)?;
 
         let copy = conv::duplicate(c, u, chat, Some(ids[2]))?.chat_id;
         let end = c.query_row(
@@ -1072,12 +1078,318 @@ async fn copy_keeps_what_an_arc_left_behind_was_made_from_in_reach_of_the_one_ab
         assert_eq!(top.content, "top");
         let mut instead: Vec<_> = used[0].instead.iter().map(|f| &*f.memory.content).collect();
         instead.sort_unstable();
-        assert_eq!(instead, ["early", "two"]);
+        assert_eq!(instead, ["early", "late", "two"]);
 
         combine::undo(c, u, top.id, top.rev)?;
         let mut on = titles(c, u, copy, None, end);
         on.sort_unstable();
-        assert_eq!(on, ["early", "two"]);
+        assert_eq!(on, ["early", "late", "two"]);
+        Ok(())
+    })
+    .await;
+}
+
+/// Combines memories through the store, as saving a draft does.
+fn combined(
+    c: &Connection,
+    u: i64,
+    chat: i64,
+    content: &str,
+    of: &[i64],
+    ranges: Vec<Range>,
+) -> i64 {
+    let sources: Vec<_> = of
+        .iter()
+        .map(|&id| MadeFrom {
+            id,
+            rev: entries::memory(c, u, id).unwrap().rev,
+            turned_off: false,
+        })
+        .collect();
+    let read = combine::Read {
+        sources: &sources,
+        covers: Some((chat, ranges)),
+        at: i64::MAX,
+        changed: false,
+    };
+    let book = entries::memory(c, u, of[0]).unwrap().book_id;
+    combine::create(c, u, book, &read, text(content, vec![]))
+        .unwrap()
+        .id
+}
+
+/// A chat of 40 lines, the last two deleted, with a memory `first` of line 0
+/// and `late` of the deleted ones, combined into `arc`.
+fn arc_of_first_and_late(c: &Connection, u: i64, chat: i64) -> (Vec<i64>, i64) {
+    let ids: Vec<i64> = (0..40)
+        .map(|i| say(c, u, chat, &format!("Line {i}")))
+        .collect();
+    let late = with_told(c, u, chat, "late", &[(ids[38], ids[39])]);
+    let book = entries::memory(c, u, late).unwrap().book_id;
+    let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))
+        .unwrap()
+        .id;
+    delete(c, u, chat, &ids[38..]);
+    let arc = combined(c, u, chat, "arc", &[first, late], covers(ids[0], ids[0]));
+    (ids, arc)
+}
+
+/// A combined memory that covers an early message belongs after the late ones
+/// it tells of too (#1238).
+#[tokio::test]
+async fn copy_up_to_an_early_message_uses_the_sources_of_an_arc_of_later_deleted_ones() {
+    with(|c, u, _, _, chat| {
+        let (ids, _) = arc_of_first_and_late(c, u, chat);
+        for upto in [0, 1] {
+            let (messages, memories) = held(c, u, chat, ids[upto]);
+            let all = [("Line 0", false), ("Line 1", false)];
+            assert_eq!(messages, pairs(&all[..=upto]));
+            assert_eq!(memories, pairs(&[("first", true)]));
+        }
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copy_takes_an_arc_of_messages_deleted_near_its_end() {
+    with(|c, u, _, _, chat| {
+        let (ids, _) = arc_of_first_and_late(c, u, chat);
+        let (messages, memories) = held(c, u, chat, ids[37]);
+        assert_eq!(messages.len(), 40);
+        assert!(messages[38].1 && messages[39].1 && !messages[37].1);
+        let all = pairs(&[("late", false), ("first", false), ("arc", true)]);
+        assert_eq!(memories, all);
+        Ok(())
+    })
+    .await;
+}
+
+/// On a branch from a message it covers, the chat uses the arc.
+#[tokio::test]
+async fn copy_of_another_branch_gets_few_of_the_messages_an_arc_tells_of() {
+    with(|c, u, _, _, chat| {
+        let (ids, _) = arc_of_first_and_late(c, u, chat);
+        let other = say_after(c, u, chat, "Other", Some(ids[1]));
+        let (messages, memories) = held(c, u, chat, other);
+        let expected = [
+            ("Line 0", false),
+            ("Line 1", false),
+            ("Line 2", true),
+            ("Line 39", true),
+            ("Other", false),
+        ];
+        assert_eq!(messages, pairs(&expected));
+        let all = pairs(&[("late", false), ("first", false), ("arc", true)]);
+        assert_eq!(memories, all);
+        Ok(())
+    })
+    .await;
+}
+
+/// The messages come right after what the arc covers, but were never part of
+/// the memory that covers it.
+#[tokio::test]
+async fn copy_that_ends_before_restored_messages_leaves_their_arc_behind() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let back = with_told(c, u, chat, "back", &[(ids[1], ids[2])]);
+        let book = entries::memory(c, u, back)?.book_id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        delete(c, u, chat, &ids[1..]);
+        combined(c, u, chat, "arc", &[first, back], covers(ids[0], ids[0]));
+        c.execute(
+            "UPDATE messages SET deleted_at = NULL WHERE id IN (?1, ?2)",
+            params![ids[1], ids[2]],
+        )?;
+        let all = [("One", false), ("Two", false)];
+        for upto in [0, 1] {
+            let (messages, memories) = held(c, u, chat, ids[upto]);
+            assert_eq!(messages, pairs(&all[..=upto]));
+            assert_eq!(memories, pairs(&[("first", true)]));
+        }
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copy_uses_the_sources_of_every_arc_it_leaves_behind() {
+    with(|c, u, _, _, chat| {
+        let (ids, arc) = arc_of_first_and_late(c, u, chat);
+        let book = entries::memory(c, u, arc)?.book_id;
+        let second = entries::create(c, u, book, &text("second", covers(ids[1], ids[1])))?.id;
+        combined(c, u, chat, "top", &[arc, second], covers(ids[0], ids[1]));
+        let (messages, memories) = held(c, u, chat, ids[2]);
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert_eq!(memories, pairs(&[("first", true), ("second", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// The last messages it read were deleted before it was saved. It still ends
+/// where the copy does, whether they are back or not.
+#[tokio::test]
+async fn copy_takes_a_memory_cut_short_up_to_the_last_message_it_covers() {
+    for in_arc in [false, true] {
+        with(move |c, u, _, _, chat| {
+            let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+            let mut cut = text("cut", covers(ids[1], ids[1]));
+            cut.tells_of = vec![Told {
+                chat_id: chat,
+                range: Range {
+                    first: ids[1],
+                    last: ids[3],
+                },
+                source: false,
+            }];
+            delete(c, u, chat, &ids[2..]);
+            let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+            let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+            let cut = entries::create(c, u, book, &cut)?.id;
+            let mut memories = pairs(&[("first", !in_arc), ("cut", !in_arc)]);
+            if in_arc {
+                combined(c, u, chat, "arc", &[first, cut], covers(ids[0], ids[1]));
+                memories.extend(pairs(&[("arc", true)]));
+            }
+            let messages = pairs(&[
+                ("One", false),
+                ("Two", false),
+                ("Three", true),
+                ("Four", true),
+            ]);
+            let expected = (messages, memories);
+            assert_eq!(held(c, u, chat, ids[1]), expected);
+            c.execute(
+                "UPDATE messages SET deleted_at = NULL WHERE id IN (?1, ?2)",
+                params![ids[2], ids[3]],
+            )?;
+            assert_eq!(held(c, u, chat, ids[1]), expected);
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// What a source tells of can reach into what another source covers. The arc
+/// still tells of all that the one left behind does.
+#[tokio::test]
+async fn copy_leaves_an_arc_behind_with_a_memory_it_was_made_from() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let all = with_told(c, u, chat, "all", &[(ids[0], ids[2])]);
+        let book = entries::memory(c, u, all)?.book_id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        let arc = combined(c, u, chat, "arc", &[first, all], covers(ids[0], ids[0]));
+        let plain = with_told(c, u, chat, "plain", &[]);
+        let ranges = covers(ids[0], ids[0]);
+        combined(c, u, chat, "top", &[arc, plain], ranges);
+        let (messages, memories) = held(c, u, chat, ids[0]);
+        assert_eq!(messages, pairs(&[("One", false)]));
+        assert_eq!(memories, pairs(&[("first", true), ("plain", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// Moves a memory to the trash.
+fn bin(c: &Connection, u: i64, id: i64) {
+    let rev = entries::memory(c, u, id).unwrap().rev;
+    trash::delete(c, u, Kind::Memory, id, rev).unwrap();
+}
+
+/// The arc was written from it, so it still says where that belongs.
+#[tokio::test]
+async fn copy_leaves_an_arc_behind_with_a_source_that_is_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three"].map(|t| say(c, u, chat, t));
+        let all = with_told(c, u, chat, "all", &[(ids[0], ids[2])]);
+        let book = entries::memory(c, u, all)?.book_id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        combined(c, u, chat, "arc", &[first, all], covers(ids[0], ids[0]));
+        bin(c, u, all);
+        let (messages, memories) = held(c, u, chat, ids[0]);
+        assert_eq!(messages, pairs(&[("One", false)]));
+        assert_eq!(memories, pairs(&[("first", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// Ids of two branches can lie between each other.
+#[tokio::test]
+async fn copy_gets_few_messages_of_a_branch_written_between_those_an_arc_covers() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two"].map(|t| say(c, u, chat, t));
+        let mut side = vec![say_after(c, u, chat, "Side 0", Some(ids[0]))];
+        side.extend((1..30).map(|i| say(c, u, chat, &format!("Side {i}"))));
+        let late = with_told(c, u, chat, "late", &[(side[28], side[29])]);
+        delete(c, u, chat, &side[28..]);
+        let back = say_after(c, u, chat, "Back", Some(ids[1]));
+        let book = entries::memory(c, u, late)?.book_id;
+        let both = entries::create(c, u, book, &text("both", covers(ids[1], back)))?.id;
+        combined(c, u, chat, "arc", &[both, late], covers(ids[1], back));
+        let (messages, memories) = held(c, u, chat, back);
+        let gone: Vec<_> = messages.iter().filter(|m| m.1).map(|m| &*m.0).collect();
+        assert_eq!(gone, ["Side 0", "Side 29"]);
+        assert!(memories.contains(&("arc".into(), true)));
+        Ok(())
+    })
+    .await;
+}
+
+/// Nothing but the arc brings the messages it read right after what it covers.
+#[tokio::test]
+async fn copy_takes_an_arc_cut_short_with_its_source_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)?.id;
+        let first = entries::create(c, u, book, &text("first", covers(ids[0], ids[0])))?.id;
+        let mut cut = text("cut", covers(ids[1], ids[1]));
+        cut.tells_of = vec![Told {
+            chat_id: chat,
+            range: Range {
+                first: ids[1],
+                last: ids[3],
+            },
+            source: false,
+        }];
+        let cut = entries::create(c, u, book, &cut)?.id;
+        delete(c, u, chat, &ids[2..]);
+        combined(c, u, chat, "arc", &[first, cut], covers(ids[0], ids[1]));
+        bin(c, u, cut);
+        let (messages, memories) = held(c, u, chat, ids[1]);
+        let all = [
+            ("One", false),
+            ("Two", false),
+            ("Three", true),
+            ("Four", true),
+        ];
+        assert_eq!(messages, pairs(&all));
+        assert_eq!(memories, pairs(&[("first", false), ("arc", true)]));
+        Ok(())
+    })
+    .await;
+}
+
+/// Nothing else in the book tells of those messages any more.
+#[tokio::test]
+async fn copy_with_an_arc_goes_by_what_it_tells_of_when_its_source_is_in_the_trash() {
+    with(|c, u, _, _, chat| {
+        let (ids, arc) = arc_of_first_and_late(c, u, chat);
+        let late = entries::memory(c, u, arc)?.made_from;
+        let mut late = late.iter().map(|f| entries::memory(c, u, f.id).unwrap());
+        let late = late.find(|m| m.content == "late").unwrap();
+        bin(c, u, late.id);
+        let other = say_after(c, u, chat, "Other", Some(ids[1]));
+        let (messages, memories) = held(c, u, chat, other);
+        let gone: Vec<_> = messages.iter().filter(|m| m.1).collect();
+        assert_eq!(gone, [&("Line 2".into(), true), &("Line 39".into(), true)]);
+        assert_eq!(memories, pairs(&[("first", false), ("arc", true)]));
+        let (messages, memories) = held(c, u, chat, ids[1]);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(memories, pairs(&[("first", true)]));
         Ok(())
     })
     .await;

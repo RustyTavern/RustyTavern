@@ -144,7 +144,7 @@ pub fn duplicate(
     let (mut aside, mut behind) = (HashSet::new(), HashSet::new());
     if let Some(end) = upto {
         let path: HashSet<i64> = ids.iter().copied().collect();
-        (aside, behind) = told_aside(conn, chat_id, &tree, &path, end)?;
+        (aside, behind) = told_aside(conn, user_id, chat_id, &tree, &path, end)?;
         ids.extend(&aside);
     }
     // A message is stored after the one it follows, so that one is copied
@@ -225,11 +225,12 @@ pub fn duplicate(
 /// Messages off `path` that a text which goes along tells of, and those
 /// between them and it: deleted from the end of the chat before a newer one
 /// was written (#1063). A copy has them as deleted, also one that is back on a
-/// branch of its own, which the copy does not get. Of what only a text that is
-/// used on every branch tells of it gets a few, see [`stand_ins`]. Also the
+/// branch of its own, which the copy does not get. Of what only a text that can
+/// tell of any part of the chat does it gets a few, see [`stand_ins`]. Also the
 /// memories that stay behind, as they tell of what comes after `end`.
 fn told_aside(
     conn: &Connection,
+    user_id: i64,
     chat_id: i64,
     tree: &Tree,
     path: &HashSet<i64>,
@@ -247,7 +248,7 @@ fn told_aside(
         }
         false
     };
-    let told = crate::memory::told_in_copies(conn, chat_id, path, later)?;
+    let told = crate::memory::told_in_copies(conn, user_id, chat_id, path, later)?;
     let mut aside = HashSet::new();
     for t in told.ranges {
         aside.extend(tree.up(t.last).take_while(|id| !path.contains(id)));
@@ -263,7 +264,7 @@ fn told_aside(
 type Knowing = (Option<Vec<i64>>, Option<Vec<i64>>);
 
 /// The messages off `path` that say who missed something that a topic, or a
-/// memory with no messages left, tells of (#1060, #1165). It can tell of all
+/// memory away from what it covers, tells of (#1060, #1165, #1238). It can tell of all
 /// that comes after `path`, which a copy must not get, so these stand for the
 /// others that the same members were there for and heard.
 /// Of each run of messages down to one it tells of: the first that each set
