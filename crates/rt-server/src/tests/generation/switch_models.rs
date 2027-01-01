@@ -901,3 +901,41 @@ async fn a_config_loads_on_a_kobold_that_gives_no_uptime() {
     g.answered("op-gen-noup2").await;
     assert_eq!(g.fake.log().last().unwrap(), "end Other-13B");
 }
+
+/// The first load shows that the config changed, and that stays known when the
+/// job ends before the config is loaded again.
+#[tokio::test]
+async fn an_edited_config_is_not_the_start_model_when_that_loads_too_slowly() {
+    let (g, all) = configs().await;
+    g.pick("op-pick-edit3", OTHER).await;
+    g.other_was("Small-7B", 4096).await;
+    (g.h.state.engine).set_load_limit(Duration::from_millis(600));
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(100));
+    g.fake.next_loads(&[FakeLoad::Works, FakeLoad::Hangs]);
+    g.late("op-gen-edit05").await;
+    g.fake.load_outside(&all[0]);
+    let id = g.new_reply("op-gen-edit06").await;
+    let error = g.error_of(id).await;
+    assert!(error.contains("came back with \"Small-7B\""), "{error}");
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+}
+
+#[tokio::test]
+async fn an_edited_config_is_not_the_start_model_after_a_stop() {
+    let (g, _) = configs().await;
+    g.pick("op-pick-edit4", OTHER).await;
+    g.other_was("Small-7B", 4096).await;
+    g.fake.set_load(FakeLoad::Fails, Duration::from_millis(100));
+    g.fake.next_loads(&[FakeLoad::Works, FakeLoad::Works]);
+    let id = g.new_reply("op-gen-edit07").await;
+    g.asked_for(2).await;
+    let path = format!("/api/generations/{id}/cancel");
+    let stop = json!({"op_id": "op-stop-edit1"});
+    let (s, _, j) = send(&g.h.app, post_local(&path, stop)).await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(g.finished(id).await["status"], "cancelled");
+    let id = g.new_reply("op-gen-edit08").await;
+    let error = g.error_of(id).await;
+    assert!(error.contains("came back with \"Small-7B\""), "{error}");
+    assert!(g.fake.requests().is_empty(), "{:?}", g.fake.log());
+}
