@@ -168,3 +168,35 @@ scenario('a service that the server says it is not is refused', async ({ page })
   await Then('an error says why', () => expect(page.getByText(/says it is KoboldCpp/)).toBeVisible());
   await And('nothing changes', () => expect(service).toContainText('Other OpenAI-compatible'));
 });
+
+scenario('a marked profile says when its model is listed again', async ({ page }) => {
+  await Given('two profiles with one model, one of them checked while it was gone', async () => {
+    const fake = await serving({ models: ['old-d'] });
+    const c = await env.api.addConnection(`${fake.url}/v1`, { name: 'Marked', model: 'old-d' });
+    await env.api.addConnection(`${fake.url}/v1`, { name: 'Neighbor', model: 'old-d' });
+    fake.setModels(['new-d']);
+    await env.api.post(`/api/connections/${c.id}/refresh`, {});
+    fake.setModels(['old-d']);
+    await connections(page);
+  });
+  await When('the model is back and the other profile is checked', () => row(page, 'Neighbor').getByRole('button', { name: 'Check again' }).click());
+  await Then('the marked one asks for a check', () => expect(row(page, 'Marked')).toContainText('The server lists old-d again.'));
+  await And('the checked one does not', () => expect(row(page, 'Neighbor')).not.toContainText('The server'));
+});
+
+scenario('a hosted service that joins two connections asks first', async ({ page }) => {
+  const url = await Given('a text connection and a DeepSeek one at one address', async () => {
+    const fake = await serving({ models: ['proxied'] });
+    await env.api.addConnection(`${fake.url}/v1`, { name: 'Plain one', model: 'proxied' });
+    await env.api.addConnection(`${fake.url}/v1`, { name: 'Hosted one', model: 'proxied', service: 'deepseek' });
+    await connections(page);
+    return fake.url;
+  });
+  const plain = page.locator('.cn .server').filter({ hasText: url }).filter({ hasText: 'Plain one' });
+  await When('DeepSeek is picked for the text one', () => choose(plain.getByRole('combobox', { name: 'Service at' }), 'DeepSeek'));
+  await Then('the page names what it becomes one with', () => expect(page.getByRole('alertdialog')).toContainText('Hosted one'));
+  await And('no leaves both as they are', async () => {
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+    expect((await saved('Plain one')).server_id).not.toBe((await saved('Hosted one')).server_id);
+  });
+});

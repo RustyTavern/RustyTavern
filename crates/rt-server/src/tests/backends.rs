@@ -307,6 +307,7 @@ struct Swapping {
     models: std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>,
     gate: std::sync::Arc<tokio::sync::Mutex<()>>,
     asked: std::sync::Arc<tokio::sync::Notify>,
+    owner: std::sync::Arc<std::sync::Mutex<&'static str>>,
 }
 
 impl Swapping {
@@ -314,14 +315,17 @@ impl Swapping {
         let models = std::sync::Arc::new(std::sync::Mutex::new(None));
         let gate = std::sync::Arc::new(tokio::sync::Mutex::new(()));
         let asked = std::sync::Arc::new(tokio::sync::Notify::new());
+        let owner = std::sync::Arc::new(std::sync::Mutex::new("me"));
         let (m, g, a) = (models.clone(), gate.clone(), asked.clone());
+        let by = owner.clone();
         let list = axum::routing::get(move || async move {
             // What it has when it is asked, however late the answer is.
             let now: Option<Vec<String>> = m.lock().unwrap().clone();
             a.notify_one();
             let _open = g.lock().await;
             let now = now.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-            let of = |id: &String| json!({"id": id, "context_length": 9000});
+            let by = *by.lock().unwrap();
+            let of = |id: &String| json!({"id": id, "context_length": 9000, "owned_by": by});
             let data: Vec<_> = now.iter().map(of).collect();
             Ok::<_, StatusCode>(axum::Json(json!({ "data": data })))
         });
@@ -334,6 +338,7 @@ impl Swapping {
             models,
             gate,
             asked,
+            owner,
         };
         api.has(first);
         api
@@ -544,4 +549,84 @@ async fn a_check_finds_a_model_gone_on_every_kind_of_server() {
         assert_eq!(c["caps"]["missing"], true, "{kind}");
         assert_eq!(c["caps"]["models"].as_array().unwrap().len(), 1, "{kind}");
     }
+}
+
+#[tokio::test]
+async fn a_service_picked_while_a_check_runs_stays_picked() {
+    // Given a server saved as vLLM, and a check that is on its way
+    let api = Swapping::start(&["old"]).await;
+    let (h, c) = api.connected().await;
+    let body = json!({"op_id": "op-conn-g002", "base_rev": c["rev"], "service": "vllm"});
+    let (s, c) = change(&h, &c, "update", body).await;
+    assert_eq!(s, StatusCode::OK, "{c}");
+    assert_eq!(c["caps"]["service"], "vllm");
+    let held = api.gate.clone().lock_owned().await;
+    let _ = tokio::time::timeout(std::time::Duration::ZERO, api.asked.notified()).await;
+    let check = change(&h, &c, "refresh", json!({"op_id": "op-conn-g003"}));
+    let pick = async {
+        api.asked.notified().await;
+        // When no service is picked before it answers
+        let id = c["id"].as_i64().unwrap();
+        h.store
+            .write(Durability::Full, move |tx| {
+                let me =
+                    tx.query_row("SELECT user_id FROM connections LIMIT 1", [], |r| r.get(0))?;
+                let now = rt_store::connections::get(tx, me, id)?;
+                let mut caps = now.caps.clone();
+                caps.as_object_mut().unwrap().remove("service");
+                let probe = rt_store::connections::Probe {
+                    kind: "openai",
+                    base_url: &now.base_url,
+                    caps: &caps,
+                    seen: None,
+                    others: &[],
+                };
+                let change = rt_store::connections::Change {
+                    probe: Some(probe),
+                    ..Default::default()
+                };
+                rt_store::connections::update(tx, me, id, &change)
+            })
+            .await
+            .unwrap();
+        api.has(&["old", "new"]);
+        drop(held);
+    };
+    let ((s, now), ()) = tokio::join!(check, pick);
+    // Then the pick stays
+    assert_eq!(s, StatusCode::OK, "{now}");
+    assert!(now["caps"].get("service").is_none(), "{now}");
+}
+
+#[tokio::test]
+async fn a_hosted_service_is_refused_where_the_server_says_what_it_is() {
+    for (owner, name) in [("koboldcpp", "KoboldCpp"), ("vllm", "vLLM")] {
+        // Given a server that says what it is
+        let api = Swapping::start(&["old"]).await;
+        *api.owner.lock().unwrap() = owner;
+        let (h, c) = api.connected().await;
+        // When a hosted service is picked for it
+        let body = json!({"op_id": "op-conn-g002", "base_rev": c["rev"], "service": "deepseek"});
+        let (s, j) = change(&h, &c, "update", body).await;
+        // Then that is refused, and the error says why
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
+        let says = j["message"].as_str().unwrap();
+        assert!(says.contains(&format!("says it is {name}")), "{j}");
+    }
+}
+
+#[tokio::test]
+async fn an_empty_list_does_not_take_the_mark_away() {
+    // Given a profile that is marked because its model is gone
+    let api = Swapping::start(&["old"]).await;
+    let (h, c) = api.connected().await;
+    api.has(&["new"]);
+    change(&h, &c, "refresh", json!({"op_id": "op-conn-g002"})).await;
+    // When the server lists nothing and it is checked again
+    api.has(&[]);
+    let (s, now) = change(&h, &c, "refresh", json!({"op_id": "op-conn-g003"})).await;
+    // Then the mark and the limit stay
+    assert_eq!(s, StatusCode::OK, "{now}");
+    assert_eq!(now["caps"]["missing"], true, "{now}");
+    assert_eq!(now["caps"]["max_context_length"], 4096);
 }
