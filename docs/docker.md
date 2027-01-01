@@ -18,7 +18,7 @@ rustytavern user passwd default
 
 ## Docker image
 
-The image holds only the static server binary on a distroless base (about 30 MB). Data lives in `/data`.
+The image holds only the static server binary on Chainguard's static base (about 30 MB). It runs as user 65532 and has a CA bundle but no time zone database. Data lives in `/data`.
 
 ```
 docker build -t rustytavern .
