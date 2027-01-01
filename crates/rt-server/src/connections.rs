@@ -606,7 +606,7 @@ pub async fn update(
             secrets.clone(),
             kind,
             service,
-            Some(&current).filter(|_| b.model.is_none()),
+            b.model.is_none().then_some(&current),
         )
         .await?;
         // A check cannot tell the two styles apart and says text, so a new
