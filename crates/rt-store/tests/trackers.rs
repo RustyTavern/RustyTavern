@@ -1477,3 +1477,17 @@ fn a_dropped_character_comes_along_with_a_removed_reply_and_a_copy() {
         Ok(())
     });
 }
+
+#[test]
+fn only_the_character_taken_out_by_hand_stays_out_when_the_model_drops_the_rest() {
+    with(|w| {
+        let (t, _) = read_to_mira_leaving(w);
+        w.edit(t, json!({"5": {"Mira": null}}))?;
+        for _ in 0..2 {
+            read_again(w, json!({"You": null}));
+            assert_eq!(w.values(t), json!({}));
+            assert_eq!(again(w), json!({"5": {"You": {}}}));
+        }
+        Ok(())
+    });
+}

@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use rt_core::tracker::{self as rules, Asked, Field, Values};
+use rt_core::tracker::{self as rules, Asked, Dropped, Field, Values};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -374,8 +374,9 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 rules::merge(&from, &mine, &theirs).map(|all| {
                     // Without the person's changes, so they are still known
                     // as theirs when the message is read once more.
-                    let value = rules::take_off(&before, &mine, &all).unwrap_or(theirs);
-                    (value, Some(all))
+                    let mut value = rules::take_off(&before, &mine, &all).unwrap_or(theirs);
+                    let dropped = Dropped::take(&tracker.fields, &before, &mine, &all, &mut value);
+                    (value, Some(all), dropped)
                 })
             }
             None => {
@@ -393,10 +394,10 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                     }
                     None => Ok(theirs),
                 };
-                value.map(|v| (v, None))
+                value.map(|v| (v, None, None))
             }
         };
-        let (value, edited) = match new {
+        let (value, edited, dropped) = match new {
             Ok(new) => new,
             Err(why) => {
                 failed.push(ask.id);
@@ -414,6 +415,7 @@ pub(crate) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Opt
                 tracker_id: ask.id,
                 value: &value,
                 edited: edited.as_ref(),
+                dropped: dropped.as_ref(),
                 text_hash: &job.read,
             },
         )?;
