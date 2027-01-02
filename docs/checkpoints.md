@@ -63,6 +63,7 @@ Rules for these runs: the SillyTavern folder is only read, card and chat text ne
 - [ ] AI Horde with an empty key: the chat says how many requests are ahead, a reply arrives after the wait, and stopping one while it waits makes it disappear from the Horde (your user page there shows no request left).
 - [ ] On the phone, the attach button offers the camera and a photo taken there arrives in the chat.
 - [ ] In the desktop window, dropping an image file on the chat attaches it.
+- [ ] On Windows and on macOS with a 1366x768 screen (or the display set to it), `rustytavern --webview=system` on scratch data opens with the whole window on the screen, off the taskbar or the Dock (#1174). On a large screen it still opens at 1280x860. The size rule is unit tested; the Windows and macOS build of the call to tao's `available_monitors` was not compiled in the cloud.
 - [ ] Guide the next reply and Write my reply for me: a real model follows the instruction and does not mention it.
 - [ ] Revise with an instruction on an edited reply: a real model returns the whole reply with the change made, keeps the manual edits, and does not mention the instruction.
 - [ ] Fix grammar on a few older replies with your usual model and settings: mistakes are gone, the wording, markup and paragraphs are the same, and few repairs wait for review. For one that does, "review fix" shows a diff you can judge. Then run `/fix-grammar` over a longer range and check that the Grammar fix limit you like (Settings, Reply settings, Limits) leaves few to review.

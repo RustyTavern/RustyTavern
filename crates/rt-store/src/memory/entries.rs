@@ -1322,7 +1322,6 @@ pub(crate) fn before_restore(conn: &Connection, id: i64) -> Result<()> {
 
 /// Deletes a memory's versions for good, before the memory goes.
 pub(crate) fn purge_rows(conn: &Connection, id: i64) -> Result<()> {
-    combine::before_purge(conn, &[id])?;
     conn.execute(
         "DELETE FROM memory_entry_versions WHERE entry_id = ?1",
         params![id],

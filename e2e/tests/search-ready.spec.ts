@@ -135,3 +135,89 @@ scenario('the progress counts a good reply and not the alternate reply that fail
   });
   await And('an administrator is told of none to prepare', async () => expect((await env.api.get('/api/admin/jobs')).search_unindexed).toBe(0));
 });
+
+/** A chat whose reply is being written by a model that is slow to write `reply`. */
+async function chatWithReply(reply: string, delayMs: number) {
+  const character = (await env.api.get('/api/characters')).characters[0].id;
+  const { chat_id: chat } = await env.api.post('/api/chats', { character_id: character });
+  await env.api.post(`/api/chats/${chat}/messages`, { text: 'Hello there.' });
+  const last = async () => (await env.api.get(`/api/chats/${chat}`)).messages.at(-1);
+  const model = await startFakeModel({ kind: 'kobold', reply, delayMs });
+  const conn = await env.api.addConnection(model.url);
+  await env.api.setUserSetting('connection', conn.id ?? conn.connection?.id);
+  await env.api.post(`/api/chats/${chat}/generate`, { kind: 'new' });
+  return { chat, last, model };
+}
+
+const textOf = (m: any): string => m.parts.filter((p: any) => p.kind === 'text').map((p: any) => p.content).join('');
+
+/** Half a reply about a lighthouse, whose model went away. */
+async function failedReply() {
+  const { chat, last, model } = await chatWithReply('lighthouse '.repeat(500), 20);
+  await until('half a reply', async () => textOf(await last()).includes('lighthouse lighthouse'));
+  await model.close();
+  await until('the reply to fail', async () => (await last()).status === 'error', 30_000);
+  return { chat, last };
+}
+
+/** Waits until search by meaning has nothing left to prepare. */
+const allPrepared = () =>
+  until('messages to be prepared', async () => {
+    const status = await env.api.get('/api/search/status');
+    return status.indexed > 0 && status.indexed === status.total;
+  }, 30_000);
+
+const foundReply = async (words: string, reply: number) => (await byMeaning(words)).some((h: any) => h.message_id === reply);
+
+scenario('a complete reply is found by meaning after continuing it failed', async () => {
+  const { chat, last } = await Given('a complete reply', async () => {
+    const made = await chatWithReply('The dragons were sleeping under the old oak tree.', 5);
+    await until('the reply', async () => (await made.last()).status === 'complete');
+    await made.model.close();
+    return made;
+  });
+
+  await When('continuing it fails before any new text, and search by meaning is turned on', async () => {
+    await env.api.post(`/api/chats/${chat}/generate`, { kind: 'continue' });
+    await until('the continuation to fail', async () => (await last()).status === 'error', 30_000);
+    await env.api.setUserSetting('search.meaning', true);
+    await allPrepared();
+  });
+
+  await Then('the reply is found', async () => expect(await foundReply('dragons+sleeping+under+oaks', (await last()).id)).toBe(true));
+});
+
+scenario('a failed reply is found by meaning once the user finished it by hand', async () => {
+  const { last } = await Given('a reply that failed part of the way', failedReply);
+
+  await When('the user edits its text, and search by meaning is turned on', async () => {
+    const m = await last();
+    await env.api.post(`/api/messages/${m.id}/edit`, { base_rev: m.rev, text: 'The dragons were sleeping under the old oak tree.' });
+    await env.api.setUserSetting('search.meaning', true);
+    await allPrepared();
+  });
+
+  await Then('the new text is found', async () => expect(await foundReply('dragons+sleeping+under+oaks', (await last()).id)).toBe(true));
+});
+
+scenario('a failed reply is not found by meaning after continuing it was stopped', async () => {
+  const { chat, last } = await Given('a reply that failed part of the way', failedReply);
+
+  await When('continuing it is stopped before any new text, and search by meaning is turned on', async () => {
+    const before = textOf(await last());
+    const slow = await startFakeModel({ kind: 'kobold', reply: 'never', delayMs: 60_000 });
+    const conn = await env.api.addConnection(slow.url);
+    await env.api.setUserSetting('connection', conn.id ?? conn.connection?.id);
+    await env.api.post(`/api/chats/${chat}/generate`, { kind: 'continue' });
+    await until('the model to be asked', () => slow.requests.length > 0);
+    const [job] = await env.api.get<any[]>('/api/generations');
+    await env.api.post(`/api/generations/${job.id}/cancel`);
+    await until('the continuation to stop', async () => (await last()).status === 'complete', 30_000);
+    await slow.close();
+    expect(textOf(await last()).trim()).toBe(before.trim());
+    await env.api.setUserSetting('search.meaning', true);
+    await allPrepared();
+  });
+
+  await Then('the half reply is not found', async () => expect(await foundReply('lighthouse', (await last()).id)).toBe(false));
+});

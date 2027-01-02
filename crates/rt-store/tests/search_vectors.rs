@@ -420,8 +420,8 @@ async fn an_administrator_is_not_told_of_messages_in_the_trash() {
 /// The message of [`alternates`] with the alternate replies.
 const REPLY: i64 = 2;
 
-/// Starts a job for [`REPLY`].
-fn start(c: &Connection, user: i64, kind: GenKind) -> i64 {
+/// A job for [`REPLY`].
+fn job(c: &Connection, user: i64, kind: GenKind) -> Enqueue {
     let connection_id = match connections::list(c, user).unwrap().first() {
         Some(there) => there.id,
         None => {
@@ -434,7 +434,7 @@ fn start(c: &Connection, user: i64, kind: GenKind) -> i64 {
             connections::create(c, user, &new).unwrap().id
         }
     };
-    let job = Enqueue {
+    Enqueue {
         chat_id: Some(1),
         kind,
         target: Some(REPLY),
@@ -445,8 +445,15 @@ fn start(c: &Connection, user: i64, kind: GenKind) -> i64 {
         owner: gens::OWNER_CHAT.into(),
         label: String::new(),
         detail: Value::Null,
-    };
-    let id = gens::enqueue(c, user, &job).unwrap().id;
+    }
+}
+
+fn queue(c: &Connection, user: i64, kind: GenKind) -> i64 {
+    gens::enqueue(c, user, &job(c, user, kind)).unwrap().id
+}
+
+fn start(c: &Connection, user: i64, kind: GenKind) -> i64 {
+    let id = queue(c, user, kind);
     assert!(gens::start(c, id, None, None).unwrap());
     id
 }
@@ -588,6 +595,218 @@ async fn a_copy_of_a_chat_knows_which_alternate_reply_failed() {
         fail(c, user, "half");
         conv::duplicate(c, user, 1, None).unwrap();
         assert_eq!(to_index(c, user), ["good", "good"]);
+    })
+    .await;
+}
+
+/// How a job can end before it has any text.
+#[derive(Debug, Clone, Copy)]
+enum NoText {
+    Failed,
+    Stopped,
+    StoppedInQueue,
+    Restart,
+}
+
+const NO_TEXT: [NoText; 4] = [
+    NoText::Failed,
+    NoText::Stopped,
+    NoText::StoppedInQueue,
+    NoText::Restart,
+];
+
+/// Continues the reply shown, without getting any text.
+fn continue_without_text(c: &Connection, user: i64, how: NoText) {
+    if let NoText::StoppedInQueue = how {
+        let id = queue(c, user, GenKind::Continue);
+        assert!(gens::cancel_queued(c, id).unwrap());
+        return;
+    }
+    let id = start(c, user, GenKind::Continue);
+    match how {
+        NoText::Failed => drop(gens::finish(c, id, End::Error, "", Some("gone")).unwrap()),
+        NoText::Stopped => drop(gens::finish(c, id, End::Cancelled, "", None).unwrap()),
+        _ => drop(gens::recover(c).unwrap()),
+    }
+}
+
+fn edit(c: &Connection, user: i64, e: &conv::Edit) {
+    conv::edit(c, user, REPLY, rev(c), e).unwrap();
+}
+
+fn new_text(text: &str) -> conv::Edit {
+    conv::Edit {
+        text: Some(text.into()),
+        ..conv::Edit::default()
+    }
+}
+
+/// #1343: a job that changed nothing took a complete reply out.
+#[tokio::test]
+async fn a_complete_reply_stays_in_when_continuing_it_gets_no_text() {
+    for how in NO_TEXT {
+        alternates(move |c, user| {
+            continue_without_text(c, user, how);
+            assert_eq!(to_index(c, user), ["good"], "{how:?}");
+            // Also the second time, and beside one that failed.
+            continue_without_text(c, user, how);
+            assert_eq!(to_index(c, user), ["good"], "{how:?} twice");
+            fail(c, user, "half");
+            show(c, user, 0);
+            continue_without_text(c, user, how);
+            assert_eq!(to_index(c, user), ["good"], "{how:?} beside a failed one");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_failed_reply_stays_out_when_continuing_it_gets_no_text() {
+    for how in NO_TEXT {
+        alternates(move |c, user| {
+            fail(c, user, "half");
+            continue_without_text(c, user, how);
+            assert_eq!(to_index(c, user), ["good"], "{how:?}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_reply_that_fails_while_it_is_continued_is_left_out() {
+    alternates(|c, user| {
+        write(c, user, GenKind::Continue, End::Error, " and ha");
+        assert_eq!(to_index(c, user), Vec::<String>::new());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_reply_is_indexed_once_the_user_edits_its_text() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        edit(c, user, &new_text("half, finished by hand"));
+        assert_eq!(to_index(c, user), ["good", "half, finished by hand"]);
+        // The text from before the edit is half a reply again.
+        let half = rt_store::message_versions::for_swipe(c, user, REPLY, None)
+            .unwrap()
+            .versions[0]
+            .id;
+        rt_store::message_versions::restore(c, user, REPLY, half, rev(c)).unwrap();
+        assert_eq!(to_index(c, user), ["good"]);
+    })
+    .await;
+}
+
+/// A complete reply whose Continue failed is not half a reply when an edit
+/// of it is undone.
+#[tokio::test]
+async fn a_complete_reply_put_back_after_an_edit_is_indexed() {
+    alternates(|c, user| {
+        continue_without_text(c, user, NoText::Failed);
+        edit(c, user, &new_text("other"));
+        edit(c, user, &new_text("good"));
+        assert_eq!(to_index(c, user), ["good"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_edit_that_leaves_the_text_of_a_failed_reply_leaves_it_out() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        edit(c, user, &new_text("half"));
+        assert_eq!(to_index(c, user), ["good"], "saved as it was");
+        let thinking = conv::Edit {
+            reasoning: Some("hm".into()),
+            ..conv::Edit::default()
+        };
+        edit(c, user, &thinking);
+        assert_eq!(to_index(c, user), ["good"], "its thinking");
+        let other = conv::Edit {
+            swipe: Some(0),
+            ..new_text("better")
+        };
+        edit(c, user, &other);
+        assert_eq!(to_index(c, user), ["better"], "another alternate reply");
+    })
+    .await;
+}
+
+/// A repair does not write the rest of a reply.
+#[tokio::test]
+async fn a_failed_reply_stays_out_when_its_grammar_is_fixed() {
+    alternates(|c, user| {
+        let half = "They is walking along the old road to the harbor while the rain";
+        fail(c, user, half);
+        let (text, repair) = gens::to_repair(c, user, 1, REPLY, rev(c)).unwrap();
+        let job = Enqueue {
+            owner: gens::OWNER_GRAMMAR.into(),
+            detail: json!(repair),
+            target: None,
+            ..job(c, user, GenKind::Text)
+        };
+        let id = gens::enqueue(c, user, &job).unwrap().id;
+        assert!(gens::start(c, id, None, None).unwrap());
+        let fixed = text.replace("They is", "They are");
+        let answer = format!("<reply>{fixed}</reply>");
+        gens::finish(c, id, End::Done, &answer, None).unwrap();
+        let shown = rt_store::message_versions::for_swipe(c, user, REPLY, None).unwrap();
+        assert_eq!(shown.versions.len(), 1, "the repair was saved");
+        assert_eq!(to_index(c, user), ["good"]);
+    })
+    .await;
+}
+
+/// From before the notes: nobody knows which one failed, so all were out.
+#[tokio::test]
+async fn an_edited_reply_is_indexed_although_it_is_not_known_which_one_failed() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        c.execute("UPDATE messages SET failed_swipes = NULL", [])
+            .unwrap();
+        assert_eq!(to_index(c, user), Vec::<String>::new());
+        edit(c, user, &new_text("half, finished by hand"));
+        assert_eq!(to_index(c, user), ["half, finished by hand"]);
+    })
+    .await;
+}
+
+/// The model had nothing to add: it says that the reply was whole.
+#[tokio::test]
+async fn a_failed_reply_is_indexed_when_the_model_has_nothing_to_add() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        write(c, user, GenKind::Continue, End::Done, "");
+        assert_eq!(to_index(c, user), ["good", "half"]);
+    })
+    .await;
+}
+
+/// From before the notes: all were out, and a job that wrote nothing tells
+/// nothing new.
+#[tokio::test]
+async fn nothing_comes_in_when_it_is_not_known_which_one_failed_and_continuing_gets_no_text() {
+    for how in NO_TEXT {
+        alternates(move |c, user| {
+            fail(c, user, "half");
+            c.execute("UPDATE messages SET failed_swipes = NULL", [])
+                .unwrap();
+            continue_without_text(c, user, how);
+            assert_eq!(to_index(c, user), Vec::<String>::new(), "{how:?}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_reply_the_model_had_nothing_to_add_to_stays_whole_when_an_edit_is_undone() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        write(c, user, GenKind::Continue, End::Done, "");
+        edit(c, user, &new_text("other"));
+        edit(c, user, &new_text("half"));
+        assert_eq!(to_index(c, user), ["good", "half"]);
     })
     .await;
 }

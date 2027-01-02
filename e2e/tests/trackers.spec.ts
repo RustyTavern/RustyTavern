@@ -12,6 +12,7 @@ import { expect, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { Api } from '../lib/api.ts';
 import { seedStFolder } from '../lib/seed.ts';
+import { And, Given, scenario, Then, When } from '../lib/scenario.ts';
 import { cleanScratch, cli, scratch, startServer, until } from '../lib/server.ts';
 import { type FakeModel, startFakeModel } from '../fake-model.mjs';
 
@@ -165,6 +166,45 @@ test('values changed by hand stay when a message is edited in an imported chat',
     expect(after.values[who()].Ash?.[what()]).toBe(7);
   } finally {
     await server.stop();
+  }
+});
+
+scenario('an imported chat keeps tracker values outside a range that was made narrower', async () => {
+  const chat = await Given('a tracker where Mira has Health 90 and Bo has Health 5', async () => {
+    const tracker = await env.api.post<any>('/api/trackers', { name: 'Wounds', fields: stats.fields.map((f: any) => ({ ...f, id: 0 })) });
+    const id = (await env.api.post<any>('/api/chats', { character_id: character })).chat_id as number;
+    await env.api.post(`/api/chats/${id}/trackers/${tracker.id}/turn`, { on: true, base_rev: 0 });
+    const values = { Mira: { Health: 90 }, Bo: { Health: 5 } };
+    model.setReplies(['Ouch.', JSON.stringify({ Wounds: { Characters: values } })]);
+    await env.api.post(`/api/chats/${id}/generate`, { kind: 'new' });
+    await until('the update ended', async () => {
+      const v = await view(id);
+      return !v.update && v.trackers.find((t: any) => t.tracker.id === tracker.id).state;
+    });
+    return { id, tracker };
+  });
+  await And('a range that then became 0 to 50', async () => {
+    const { tracker } = chat;
+    const fields = tracker.fields.map((f: any) => ({
+      ...f,
+      fields: f.fields?.map((of: any) => (of.name === 'Health' ? { ...of, max: 50 } : of)),
+    }));
+    await env.api.post(`/api/trackers/${tracker.id}/update`, { base_rev: tracker.rev, fields });
+  });
+
+  const copy = await When('the chat is exported and imported', () => imported(chat.id, 'trackers-narrowed'));
+
+  try {
+    await Then('the imported chat shows both values', async () => {
+      const { tracker, state } = await copy.tracked();
+      const [field] = tracker.fields;
+      const health = field.fields.find((f: any) => f.name === 'Health');
+      expect(health.max).toBe(50);
+      const of = (name: string) => state?.values[field.id]?.[name]?.[health.id];
+      expect({ Mira: of('Mira'), Bo: of('Bo') }).toEqual({ Mira: 90, Bo: 5 });
+    });
+  } finally {
+    await copy.server.stop();
   }
 });
 
