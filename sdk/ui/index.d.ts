@@ -16,7 +16,7 @@ export type Activate = (rt: RustyTavern) => void | Promise<void>;
 
 export interface RustyTavern {
   readonly extension: { readonly id: string; readonly version: string };
-  /** The SDK version of this RustyTavern, such as `0.1.3`. */
+  /** The SDK version of this RustyTavern, such as `0.1.4`. */
   readonly sdk: string;
   readonly ui: Ui;
   /** Needs `storage`. */
@@ -85,8 +85,8 @@ export interface MessageRenderer {
   /** The message came into view. Draw nothing to leave it as it is. */
   mount(slot: MessageSlot): void | Promise<void>;
   /**
-   * `slot.message` changed: edited, another alternate reply, hidden, or more
-   * text while it is written, a few times per second at most. What was drawn
+   * `slot.message` changed: edited, another alternate reply, hidden, a
+   * renamed or switched persona, or more text while it is written, a few times per second at most. What was drawn
    * stays until the next `render`. Without this function `mount` is called
    * again.
    */
@@ -231,7 +231,7 @@ export interface ChatApi {
   edit(message: { id: number; rev: number }, text: string): Promise<void>;
   /** Called when the user goes to another chat. Needs `chat:read`. */
   onOpen(fn: (chat: { chatId: number | null }) => void): () => void;
-  /** Called when the messages of a chat on screen change. Needs `chat:read`. */
+  /** Called when the messages of a chat on screen change, or the names in them. Needs `chat:read`. */
   onChange(fn: (change: { chatId: number }) => void): () => void;
 }
 
@@ -248,7 +248,16 @@ export interface ChatMessage {
   rev: number;
   author: 'user' | 'character' | 'narrator' | 'system';
   name: string;
+  /**
+   * The text as stored, with `{{user}}` and `{{char}}` in it. Start from
+   * this one for `chat.edit`, so the variables stay.
+   */
   text: string;
+  /**
+   * The text as the chat shows it, with the names filled in. Use this one to
+   * draw, count or search, and to send to a model. SDK 0.1.4.
+   */
+  shown: string;
   /** Left out of prompts. */
   hidden: boolean;
   /** Still being written. */

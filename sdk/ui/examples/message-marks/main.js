@@ -19,7 +19,7 @@ export default async function activate(rt) {
 
   /** @param {import('../../index').MessageSlot} slot */
   function draw(slot) {
-    const words = count(slot.message.text);
+    const words = count(slot.message.shown);
     return slot.render([
       {
         type: 'row',

@@ -4,13 +4,13 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { Message } from '../../lib/api/types';
-  import { textOf } from '../../lib/chat/chat.svelte';
+  import { type ChatState, textOf } from '../../lib/chat/chat.svelte';
   import { press } from '../../lib/ext/press';
   import type { Renderer } from '../../lib/ext/registry.svelte';
   import { type Slot, rows } from '../../lib/ext/rows.svelte';
   import PanelNodes from './PanelNodes.svelte';
 
-  let { renderer, m, inReach }: { renderer: Renderer; m: Message; inReach: boolean } = $props();
+  let { renderer, m, chat, inReach }: { renderer: Renderer; m: Message; chat: ChatState; inReach: boolean } = $props();
 
   let slot = $state.raw<Slot | null>(null);
   $effect(() => {
@@ -21,7 +21,7 @@
   });
 
   /** Everything the extension is told about the message. */
-  const told = $derived(JSON.stringify([m.rev, m.author_kind, m.author_name, m.hidden, m.status, textOf(m)]));
+  const told = $derived(JSON.stringify([m.rev, m.author_kind, m.author_name, m.hidden, m.status, textOf(m), chat.shownText(m)]));
   $effect(() => {
     void told;
     if (slot) rows.update(slot, untrack(() => m));
