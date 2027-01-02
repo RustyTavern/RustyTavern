@@ -128,14 +128,15 @@ fn main() -> anyhow::Result<()> {
     if args.window.install_libraries {
         std::process::exit(i32::from(!rt_desktop::install_libraries()));
     }
-    let data_dir = rt_server::data_folder::choose(args.data_dir)?;
+    let chosen = rt_server::data_folder::choose(args.data_dir)?;
     // A window launch has no console to read, so it also keeps a log file.
     rt_server::logging::init(
-        &data_dir,
+        &chosen.folder,
         has_terminal,
         args.command.is_none() && !args.headless,
     );
-    tracing::info!("data folder: {}", data_dir.display());
+    chosen.log();
+    let data_dir = chosen.folder;
     // Built by hand rather than with #[tokio::main]: the desktop window needs
     // the main thread (macOS allows windows nowhere else), so the server runs
     // on the runtime's worker threads.

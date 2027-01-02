@@ -131,14 +131,17 @@ Everything RustyTavern stores is in one data folder: the database, images, backu
 | macOS | `~/Library/Application Support/RustyTavern` |
 | Linux | `$XDG_DATA_HOME/rustytavern`, normally `~/.local/share/rustytavern` |
 
-The log names the folder at every start, and so does Settings, Server. Commands such as `rustytavern user passwd` follow the same rules. Run them as the user that runs the server, since another user, `root` included, has another folder.
+The log names the folder at every start, and so does Settings, Server. Commands such as `rustytavern user passwd` follow the same rules. Another user, `root` included, has another folder, so for a server that runs as a service name its folder with `--data-dir`.
+
+When `data` in the start folder cannot be read, or is a link to a drive that is not there, RustyTavern stops and says so instead of opening an empty library. When it is there but holds no library, the log says that it is not used. An empty `data` folder can mean that a drive is not mounted.
 
 **Moving an old library.** RustyTavern never moves one by itself. To use yours from anywhere:
 
 1. Quit RustyTavern from the tray icon, or stop the server.
 2. If the folder for your system in the table is already there, it has a library of its own. Give it another name first. Never mix the two.
 3. Move the old `data` folder to that place and give it that name, so that `rustytavern.db` is directly in it.
-4. Start RustyTavern and look at the folder in Settings, Server.
+4. On Linux and macOS, run `chmod 700` on the folder: it holds API keys, and old folders can often be read by every user.
+5. Start RustyTavern and look at the folder in Settings, Server.
 
 ## Where window data lives
 
