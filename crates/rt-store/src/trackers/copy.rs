@@ -92,12 +92,13 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
             names.insert(t.id, (name, t.fields));
         }
     }
+    let stand = states::all_stand(conn, &rows)?;
     for row in rows {
         let (message_id, swipe_index) = (row.message_id, row.swipe_index);
         let Some((name, fields)) = names.get(&row.tracker_id) else {
             continue;
         };
-        let value = rules::by_name(fields, &row.stands(conn)?.values);
+        let value = rules::by_name(fields, &stand[&row.id]);
         let by_hand = row.by_hand().then(|| name.clone());
         let (mut outdated, mut changed) = (None, None);
         if by_hand.is_none() {
