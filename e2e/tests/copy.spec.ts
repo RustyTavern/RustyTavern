@@ -6,6 +6,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { Api } from '../lib/api.ts';
+import { And, Given, scenario, Then, When } from '../lib/scenario.ts';
 import { cleanScratch, scratch, type Server, startServer } from '../lib/server.ts';
 import { openSettings } from '../lib/settings.ts';
 
@@ -102,4 +103,75 @@ test('a saved file copies the rest, and a broken one adds nothing', async ({ pag
   const names = (list: { name: string }[]) => list.map((c) => c.name).sort();
   expect(names(await charactersOf(there))).toEqual(names(await charactersOf(from.api)));
   expect((await chatsOf(there)).length).toBe((await chatsOf(from.api)).length);
+});
+
+// Issue #865: memory books and memories are counted.
+
+/** A new chat on the first server with a memory book and a memory in it. */
+async function chatWithBook(title: string): Promise<{ chat: number; book: number }> {
+  const character = (await charactersOf(from.api))[0]!.id;
+  const chat = (await from.api.post('/api/chats', { character_id: character, title })).chat_id as number;
+  const book = (await from.api.post<any>('/api/memory/books', { name: 'Scenes', scope: `chat:${chat}` })).id as number;
+  await from.api.post(`/api/memory/books/${book}/memories`, { title: 'The gate', content: 'They opened the gate.' });
+  return { chat, book };
+}
+
+/** A copy link for one chat, to an address the second server may connect to. */
+async function linkTo(chat: number): Promise<string> {
+  await there.post('/api/endpoints/approve', { url: from.server.url, all_users: false });
+  const { code } = await from.api.post('/api/copy/offers', { characters: [], chats: [chat], character_chats: false });
+  return `${from.server.url}/#/copy/${code}`;
+}
+
+/** Brings a copy in on the second server's page, up to its result. */
+async function copyHere(page: Page, link: string) {
+  await page.getByLabel('Copy link from the other server').fill(link);
+  await page.getByRole('button', { name: 'Look' }).click();
+  await page.getByRole('button', { name: 'Copy here' }).click();
+  await expect(page.getByText('Copy finished.')).toBeVisible();
+}
+
+scenario('the size of a copy lists its memory books and memories', async ({ page }) => {
+  await Given('a chat with a memory book and a memory in it', async () => {
+    await chatWithBook('Size of a book');
+    await openCopy(page, from.server.url);
+  });
+
+  await When('the chat is picked to copy', async () => {
+    await page.getByRole('searchbox', { name: 'Search chats' }).filter({ visible: true }).last().fill('Size of a book');
+    await page.getByRole('group', { name: 'Chats' }).getByRole('checkbox').first().check();
+  });
+
+  await Then('the size lists both', () => expect(page.getByText(/^About .+: 1 character, 1 chat, .*1 memory book, 1 memory\b/)).toBeVisible());
+  await And('the page says that memory books come along', () => expect(page.getByText(/^Copy characters and chats to RustyTavern .*memory books/)).toBeVisible());
+});
+
+scenario('a first copy of a chat says that its memory book was added', async ({ page }) => {
+  const link = await Given('a link to a chat with a memory book and a memory in it', async () => linkTo((await chatWithBook('First copy of a book')).chat));
+  await And('the copy page of a server that does not have the chat', () => openCopy(page, to.url));
+
+  await When('the chat is copied there', () => copyHere(page, link));
+
+  await Then('the result lists both', () => expect(page.getByText(/Copy finished\. Added: .*1 chat.*1 memory book, 1 memory\b/)).toBeVisible());
+  await And('so did the offer before it', () => expect(page.getByText(/offers about .*1 memory book, 1 memory\b/)).toBeVisible());
+});
+
+scenario('a second copy that adds only a memory says so', async ({ page }) => {
+  const link = await Given('a chat that was copied before, with a memory added to its book since', async () => {
+    const { chat, book } = await chatWithBook('Second copy of a book');
+    const link = await linkTo(chat);
+    await openCopy(page, to.url);
+    await copyHere(page, link);
+    await from.api.post(`/api/memory/books/${book}/memories`, { title: 'The inn', content: 'They slept.' });
+    return link;
+  });
+  await And('the copy page opened again', async () => {
+    await page.reload();
+    await expect(page.getByLabel('Copy link from the other server')).toHaveValue('');
+  });
+
+  await When('the chat is copied again', () => copyHere(page, link));
+
+  await Then('the result says that a memory was added', () => expect(page.getByText('Copy finished. Added: 1 memory.', { exact: true })).toBeVisible());
+  await And('not that everything was already here', () => expect(page.getByText('Everything in it was already here.')).toHaveCount(0));
 });
