@@ -53,6 +53,9 @@ impl WebWindow {
             .build(target)
             .map_err(|e| format!("could not create the window: {e}"))?;
 
+        // On Linux the window program has done this at its start.
+        #[cfg(windows)]
+        crate::platform::drop_debugging_variables();
         let mut context = WebContext::new(Some(spec.profile_dir));
         let app = spec.url.clone();
         let popup_app = app.clone();
