@@ -31,7 +31,7 @@ use url::{Host, Url};
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult, ErrorCode};
-use crate::net::{self, Vouch};
+use crate::net::{self, Pace, Vouch};
 
 /// This area's routes, for signed-in users.
 pub fn routes() -> axum::Router<AppState> {
@@ -154,7 +154,7 @@ async fn download(state: &AppState, user_id: i64, url: &Url) -> ApiResult<Media>
     }
     let _permit = DOWNLOADS.acquire().await.map_err(ApiError::internal)?;
     let g = net::file_client(&state.store, Vouch::User(user_id), url.as_str()).await?;
-    let bytes = net::get_file(&g, MAX_BYTES)
+    let bytes = net::get_file(&g, MAX_BYTES, Pace::MINUTE)
         .await
         .map_err(|e| failed(url, e.to_string()))?;
     let mime =
