@@ -12,8 +12,8 @@ const pixels = (...runs: [string, number, number?][]) =>
 
 describe('readable', () => {
   it('leaves a color that already reads well alone', () => {
-    expect(readable('#e0af68', DARK)).toBe('#e0af68');
-    expect(readable('#854800', LIGHT)).toBe('#854800');
+    expect(readable('#ecd58c', DARK)).toBe('#ecd58c');
+    expect(readable('#5f5200', LIGHT)).toBe('#5f5200');
   });
 
   it.each([

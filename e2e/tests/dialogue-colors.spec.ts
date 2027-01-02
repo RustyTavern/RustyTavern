@@ -13,7 +13,7 @@ import { openSettings } from '../lib/settings.ts';
 
 test.describe.configure({ mode: 'serial' });
 
-const THEME_DARK = 'rgb(224, 175, 104)';
+const THEME_DARK = 'rgb(236, 213, 140)';
 const BG = { dark: 'rgb(21, 23, 29)', light: 'rgb(247, 248, 250)' };
 const NAMES = ['Seed 000', 'Seed 001'] as const;
 
