@@ -8,8 +8,9 @@
 ALTER TABLE messages ADD COLUMN failed_swipes TEXT;
 ALTER TABLE removed_swipes ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;
 
--- From before: the swipes whose last job failed. Left alone where a swipe
--- was removed since, because a job does not follow its swipe to a new place.
+-- From before: the swipes whose last job failed. A job does not follow its
+-- swipe to a new place, so a message is left alone where one was removed, or
+-- where a swipe does not have the text that its failed job wrote.
 WITH ended AS (
     SELECT message_id, swipe_index, status, max(id) AS id FROM generations
     WHERE message_id IS NOT NULL AND swipe_index IS NOT NULL
@@ -24,6 +25,11 @@ WITH ended AS (
     HAVING count(*) FILTER (WHERE status = 'error') > 0
        AND max(swipe_index) <= (SELECT max(p.swipe_index) FROM message_parts p
                                 WHERE p.message_id = e.message_id)
+       AND count(*) FILTER (WHERE status = 'error' AND NOT EXISTS (
+               SELECT 1 FROM generations g JOIN message_parts p
+                 ON p.message_id = g.message_id AND p.swipe_index = g.swipe_index
+                AND p.kind = 'text'
+               WHERE g.id = e.id AND p.content = g.prefix || g.output)) = 0
 )
 UPDATE messages SET failed_swipes = known.failed
 FROM known WHERE known.message_id = messages.id;
