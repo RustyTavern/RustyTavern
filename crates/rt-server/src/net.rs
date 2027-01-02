@@ -272,8 +272,11 @@ impl Pace {
     };
 
     /// Longest a whole file of at most `max` bytes may take.
-    pub fn total(&self, _max: usize) -> Duration {
-        self.silence
+    pub fn total(&self, max: usize) -> Duration {
+        let more = self
+            .bytes_per_sec
+            .map_or(0, |b| max as u64 / u64::from(b.get()));
+        self.silence + Duration::from_secs(more)
     }
 }
 
@@ -341,18 +344,23 @@ impl std::fmt::Display for FileError {
     }
 }
 
+const TOO_LONG: &str = "it took too long";
+
 /// Downloads a file of at most `max` bytes.
 pub async fn get_file(g: &Guarded, max: usize, pace: Pace) -> Result<Vec<u8>, FileError> {
     use futures_util::StreamExt;
     let failed = |e: reqwest::Error| {
         FileError::Failed(if e.is_timeout() {
-            "it took too long".into()
+            TOO_LONG.into()
         } else {
             rt_http::reason(&e)
         })
     };
     let request = g.client.get(g.url.clone()).timeout(pace.total(max));
-    let res = request.send().await.map_err(failed)?;
+    let res = tokio::time::timeout(pace.silence, request.send())
+        .await
+        .map_err(|_| FileError::Failed(TOO_LONG.into()))?
+        .map_err(failed)?;
     match res.status() {
         StatusCode::NOT_FOUND | StatusCode::GONE => return Err(FileError::Gone),
         s if s.is_redirection() => {
@@ -370,7 +378,11 @@ pub async fn get_file(g: &Guarded, max: usize, pace: Pace) -> Result<Vec<u8>, Fi
     }
     let mut out = Vec::new();
     let mut body = res.bytes_stream();
-    while let Some(chunk) = body.next().await {
+    let silent = |_| FileError::Failed("the site stopped sending the file".into());
+    while let Some(chunk) = tokio::time::timeout(pace.silence, body.next())
+        .await
+        .map_err(silent)?
+    {
         let chunk = chunk.map_err(failed)?;
         if out.len() + chunk.len() > max {
             return Err(FileError::Failed(format!(

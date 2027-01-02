@@ -27,6 +27,14 @@ struct Drip {
 }
 
 impl Drip {
+    /// Nothing at all when it stops before the first byte.
+    async fn answer(self, file: Vec<u8>) -> Body {
+        if self.stops_after == 0 {
+            std::future::pending::<()>().await;
+        }
+        self.body(file)
+    }
+
     fn body(self, file: Vec<u8>) -> Body {
         Body::from_stream(futures_util::stream::unfold(0, move |sent| {
             let end = file.len().min(sent + self.piece);
@@ -67,7 +75,7 @@ impl Site {
             async move {
                 let file = file.ok_or(StatusCode::NOT_FOUND)?;
                 Ok::<_, StatusCode>(match slow {
-                    Some(drip) => drip.body(file),
+                    Some(drip) => drip.answer(file).await,
                     None => file.into(),
                 })
             }
@@ -457,6 +465,28 @@ async fn a_download_that_stops_halfway_fails_and_can_be_retried() {
     site.drip("/clock.wasm", None);
     let e = ok(&h, INSTALL, body).await;
     assert_eq!(installed(&h).await["rev"], e["rev"]);
+}
+
+#[tokio::test]
+async fn a_site_that_never_answers_does_not_get_the_time_of_a_large_file() {
+    let site = Site::start().await;
+    site.list_clock("1.0.0", GUEST, &[]);
+    let pace = short(Duration::from_secs(600));
+    let h = site.harness_at(AuthMode::Local, pace).await;
+    let pin = offered(&h).await["pin"].clone();
+    let drip = Drip {
+        piece: 1,
+        pause: Duration::ZERO,
+        stops_after: 0,
+    };
+    site.drip("/clock.wasm", Some(drip));
+
+    let body = install_body("op-slow-0001", json!({"catalog": "clock"}), &pin, 0);
+    let (s, j) = tokio::time::timeout(Duration::from_secs(30), post(&h, INSTALL, body))
+        .await
+        .expect("it ends long before the limit on the total time");
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(j["details"]["reason"], "it took too long");
 }
 
 #[tokio::test]
