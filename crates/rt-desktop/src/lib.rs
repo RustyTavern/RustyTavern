@@ -16,6 +16,8 @@
 #[cfg(target_os = "linux")]
 mod dialog;
 mod event_loop;
+#[cfg(any(not(target_os = "linux"), test))]
+mod fit;
 mod icon;
 #[cfg(target_os = "linux")]
 mod install;
