@@ -152,9 +152,14 @@ impl Server {
         };
 
         let addr = SocketAddr::new(listen.host, listen.port);
-        let tcp = tokio::net::TcpListener::bind(addr).await.with_context(|| {
-            format!("could not listen on {addr}; is another program using that port? Try --port")
-        })?;
+        let tcp = tokio::net::TcpListener::bind(addr)
+            .await
+            .inspect_err(|_| safe.refused())
+            .with_context(|| {
+                format!(
+                    "could not listen on {addr}; is another program using that port? Try --port"
+                )
+            })?;
         let addr = tcp.local_addr()?;
         let (listener, scheme) = match tls {
             Some(config) => (Bound::Tls(TlsListener::new(tcp, config)?), "https"),

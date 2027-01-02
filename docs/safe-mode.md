@@ -9,6 +9,8 @@ Every start is counted in `start-state.json` in the data folder. A start is good
 - a client finishes loading (it opens its event stream), or
 - nobody opened the page and the server ran for a minute or stopped cleanly.
 
+A start that is refused because another RustyTavern uses the data folder, or because the port is taken, is not counted.
+
 After three starts in a row that never got that far, the next start is in safe mode. Once a client loads in safe mode the count is cleared, so the start after that is a normal one.
 
 You can also ask for it:

@@ -4,7 +4,8 @@
 //! database before anything else runs, and the count is cleared once the
 //! start is known to be good: a client finished loading (it opened its
 //! event stream), or the server ran or stopped cleanly without anyone
-//! opening the page. After [`LIMIT`] starts in a row that never got that
+//! opening the page. A start that could not get its port is taken out of
+//! the count again. After [`LIMIT`] starts in a row that never got that
 //! far, the next one runs in safe mode: clients load without extensions
 //! and custom CSS, so the settings page can be reached and a settings
 //! snapshot restored.
@@ -135,6 +136,19 @@ impl SafeMode {
             && let Err(e) = write(path, 0)
         {
             tracing::warn!(error = %e, "could not record a good start");
+        }
+    }
+
+    /// Takes this start out of the count: it ended because its port is not
+    /// free, which safe mode cannot help with. Starts that failed before it
+    /// stay counted.
+    pub fn refused(&self) {
+        // Read again: without file locks, a server on the same folder may
+        // have cleared the count meanwhile.
+        if let Some(path) = &self.0.path
+            && let Err(e) = write(path, read(path).saturating_sub(1))
+        {
+            tracing::warn!(error = %e, "could not take a refused start out of the count");
         }
     }
 
