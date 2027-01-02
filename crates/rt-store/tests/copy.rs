@@ -1513,6 +1513,7 @@ async fn an_early_copy_there_leaves_an_arc_behind_whose_source_was_in_the_trash_
             let read = memory::combine::Read {
                 sources: &[source(first), source(all)],
                 covers: Some((chat, vec![early])),
+                told: &[],
                 at: i64::MAX,
                 changed: false,
             };
@@ -2263,6 +2264,7 @@ fn combine(c: &Connection, user: i64, chat: i64, ids: &[i64], text: &str) -> i64
     let read = memory::combine::Read {
         sources: &ids.iter().map(source).collect::<Vec<_>>(),
         covers: None,
+        told: &[],
         at: 0,
         changed: false,
     };
@@ -2742,6 +2744,7 @@ async fn an_arc_without_its_messages_leaves_the_scenes_on() {
                     turned_off: false,
                 }),
                 covers: Some((chat, from.iter().flat_map(|m| m.ranges.clone()).collect())),
+                told: &[],
                 at: i64::MAX,
                 changed: false,
             };

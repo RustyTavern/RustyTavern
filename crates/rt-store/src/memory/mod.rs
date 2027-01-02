@@ -146,6 +146,14 @@ fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
     all
 }
 
+/// Marks those of `told` that are in `apart` too as [`Told::apart`].
+pub(crate) fn mark_apart(told: &mut [Told], apart: &[Told]) {
+    for t in told {
+        let same = |a: &Told| (a.chat_id, a.range) == (t.chat_id, t.range);
+        t.apart |= apart.iter().any(same);
+    }
+}
+
 /// The messages of `chat_id` among what a text tells of, deleted ones and
 /// those on other branches included.
 pub fn told_ids(conn: &Connection, chat_id: i64, told: &[Told]) -> Result<Vec<i64>> {

@@ -108,6 +108,7 @@ pub fn queue_combine(
         memories: found,
         covers,
         ranges,
+        told,
     } = combine::to_read(tx, uid, ask.book_id, &ask.memories)?;
     let w = Writer::load(
         tx,
@@ -135,6 +136,7 @@ pub fn queue_combine(
                 sources: made_from(&found),
                 covers,
                 ranges,
+                told,
             },
             read: combine::fingerprint(&found),
             book_id: Some(ask.book_id),
