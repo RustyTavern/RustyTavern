@@ -1498,3 +1498,19 @@ async fn a_text_written_while_a_regenerate_had_none_is_marked_when_it_is_stopped
         .await;
     }
 }
+
+#[tokio::test]
+async fn a_stopped_regenerate_of_a_deleted_reply_marks_no_summary_saved_since() {
+    with(|mut w| {
+        let reply = w.reply();
+        w.ids.push(say(w.c, w.user, w.chat));
+        let job = w.job(GenKind::Swipe, reply);
+        run(&w, job, "");
+        conv::delete_messages(w.c, w.user, w.chat, &[(reply, w.rev(reply))])?;
+        w.summarize(0, "Written without it.", 5);
+        end(&w, job, End::Cancelled, "");
+        assert!(!w.summary_stale());
+        Ok(())
+    })
+    .await;
+}

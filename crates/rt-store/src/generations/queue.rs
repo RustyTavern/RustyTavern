@@ -243,6 +243,7 @@ fn into_chat(
                     let shown = Revise::shown(conn, id, m.active_swipe)?;
                     request[Revise::KEY] = json!(shown);
                 }
+                conv::swiped_from::before_regenerate(conn, id, m.active_swipe)?;
                 let index: i64 = conn.query_row(
                     "SELECT coalesce(max(swipe_index), -1) + 1 FROM message_parts
                      WHERE message_id = ?1",
