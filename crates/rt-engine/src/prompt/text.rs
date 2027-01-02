@@ -89,6 +89,7 @@ pub(crate) async fn prepare_alone(
         prompt_tokens: built.tokens,
         shown: Vec::new(),
         unheard: HashSet::new(),
+        telling: rt_store::hearing::Telling::default(),
         request: request_for(g, &built, limits, stop, Vec::new()),
         built,
         lore: None,

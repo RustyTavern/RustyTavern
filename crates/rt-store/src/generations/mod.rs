@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
+use crate::memory::Told;
 use crate::sync;
 
 pub use grammar::{
@@ -459,21 +460,74 @@ pub fn active_in_chat(conn: &Connection, chat_id: i64) -> Result<Option<GenView>
         .optional()?)
 }
 
-/// The messages being written in a chat whose job may have words of its
-/// messages that it does not read again when it starts: it runs, it waits for
-/// an answer about a tool or had one, or the user edited its prompt. The text that
-/// a queued continue or revision starts from does not count: it was there
-/// before, like any other reply.
-pub(crate) fn replies_with_words(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
+/// A message being written whose job may have words of other messages.
+pub(crate) struct WithWords {
+    pub(crate) chat_id: i64,
+    pub(crate) message_id: i64,
+    /// What the memories in its prompts tell of, see [`keep_told`].
+    pub(crate) told: Vec<Told>,
+}
+
+/// The messages being written for a user whose job may have words that it does
+/// not read again when it starts: it runs, it waits for an answer about a tool
+/// or had one, or the user edited its prompt. The text that a queued continue
+/// or revision starts from does not count: it was there before, like any
+/// other reply.
+pub(crate) fn replies_with_words(conn: &Connection, user_id: i64) -> Result<Vec<WithWords>> {
     let mut st = conn.prepare_cached(&format!(
-        "SELECT g.message_id FROM generations g
-         WHERE g.chat_id = ?1 AND {ACTIVE} AND {REPLY} AND g.message_id IS NOT NULL
+        "SELECT g.chat_id, g.message_id, json_extract(g.detail, '$.told') FROM generations g
+         WHERE g.user_id = ?1 AND {ACTIVE} AND {REPLY} AND g.message_id IS NOT NULL
            AND (g.status != 'queued'
                 OR json_type(g.request, '$.prompt') = 'text'
                 OR EXISTS (SELECT 1 FROM generation_steps s WHERE s.generation_id = g.id))"
     ))?;
-    let rows = st.query_map(params![chat_id], |r| r.get(0))?;
+    let rows = st.query_map(params![user_id], |r| {
+        Ok(WithWords {
+            chat_id: r.get(0)?,
+            message_id: r.get(1)?,
+            told: told_from(r.get(2)?),
+        })
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn told_from(stored: Option<String>) -> Vec<Told> {
+    stored
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Notes on a reply's job which messages the memories in its prompt tell of
+/// (#1250). Adds to what is there: the text it wrote before a question about a
+/// tool came from an earlier prompt. The memories can be changed or deleted
+/// while it is written, so they cannot be asked later.
+pub fn keep_told(conn: &Connection, id: i64, told: &[Told]) -> Result<()> {
+    if told.is_empty() {
+        return Ok(());
+    }
+    let had = conn.query_row(
+        "SELECT json_extract(detail, '$.told') FROM generations WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    let all = crate::memory::joined(&told_from(had), told.iter().copied());
+    conn.execute(
+        "UPDATE generations SET detail = json_set(coalesce(detail, '{}'), '$.told', json(?2))
+         WHERE id = ?1",
+        params![id, json!(all).to_string()],
+    )?;
+    Ok(())
+}
+
+/// The job that writes a message.
+pub(crate) fn writing(conn: &Connection, message_id: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT id FROM generations WHERE message_id = ?1 AND {ACTIVE} AND {REPLY}"),
+            params![message_id],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 fn emit(conn: &Connection, g: &GenView, extra: Value) -> Result<()> {

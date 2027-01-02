@@ -437,8 +437,21 @@ pub struct PromptHeard {
     pub readers: Vec<i64>,
     /// The newest message there was.
     pub last: i64,
-    /// The messages that not everybody heard.
+    /// The messages that not everybody heard, also those of other chats that
+    /// `told` has.
     pub private: Vec<HeardMessage>,
+    /// The messages that the memories in the prompt tell of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ToldMessages>>")]
+    pub told: Vec<ToldMessages>,
+}
+
+/// Messages of one chat that a text tells of, from `first` to `last`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ToldMessages {
+    pub chat_id: i64,
+    pub first: i64,
+    pub last: i64,
 }
 
 /// A private message and the characters it reached.
@@ -624,5 +637,5 @@ pub struct RestoreMessageVersion {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, FixGrammar, Repair, HeldFix, AcceptFix, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, PromptHeard, HeardMessage, RecalledMessage, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, FixGrammar, Repair, HeldFix, AcceptFix, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, PromptHeard, HeardMessage, ToldMessages, RecalledMessage, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
 }

@@ -1208,11 +1208,18 @@ readers: Array<number>,
  */
 last: number, 
 /**
- * The messages that not everybody heard.
+ * The messages that not everybody heard, also those of other chats that
+ * `told` has.
  */
-private: Array<HeardMessage>, };
+private: Array<HeardMessage>, 
+/**
+ * The messages that the memories in the prompt tell of.
+ */
+told?: Array<ToldMessages>, };
 
 export type HeardMessage = { message_id: number, heard_by: Array<number>, };
+
+export type ToldMessages = { chat_id: number, first: number, last: number, };
 
 export type RecalledMessage = { message_id: number, 
 /**

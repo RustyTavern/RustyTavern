@@ -275,6 +275,7 @@ pub(crate) async fn preview(
     text::add(&cx, &mut input)?;
     let fired = lore::add(books, &mut memories, &order, &cx, &mut input);
     let mut lore = Some(fired.uses);
+    let mut telling = memories.take_telling(&fired.memories);
     // These two change the history the parts before them scan or place text
     // in. A summary covers the oldest messages, so it goes last.
     let mut memories_left_out = memory::add(
@@ -319,6 +320,8 @@ pub(crate) async fn preview(
     if let Some(edited) = edited {
         lore = None;
         memories_left_out.clear();
+        // Its job has the note of the prompt it was edited from.
+        telling = hearing::Telling::default();
         use_edited(&mut built, edited, kind);
     }
     let images = if cx.vision {
@@ -346,6 +349,7 @@ pub(crate) async fn preview(
         built,
         shown: history.shown,
         unheard: history.unheard,
+        telling,
         lore,
         scripts,
         regex_skipped: history.skipped,

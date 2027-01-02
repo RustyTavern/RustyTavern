@@ -621,6 +621,8 @@ mod failed_write_tests;
 #[cfg(test)]
 mod panic_tests;
 #[cfg(test)]
+mod private_memory_tests;
+#[cfg(test)]
 mod private_tests;
 
 #[cfg(test)]

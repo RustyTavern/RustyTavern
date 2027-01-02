@@ -325,7 +325,7 @@ pub async fn preview(
     let mut preview = Preview::new(job.sent(g.connection_id), exact_tokens, previous.as_ref())?;
     preview.first_calls = job.first_calls();
     preview.does_not_fit = refusal.map(|e| e.message());
-    preview.heard = heard;
+    preview.heard = heard.map(|h| h.with(job.telling, chat_id));
     Ok(Json(preview))
 }
 
