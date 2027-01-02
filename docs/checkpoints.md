@@ -122,7 +122,7 @@ Install the app as in [android.md](android.md), "Install a test build", and add 
 
 ## Windows console
 
-- [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `data\logs\rustytavern.log` gains lines.
+- [ ] Double-clicking `rustytavern.exe` in Explorer opens the desktop window and no console window, and `logs\rustytavern.log` in the data folder (`%LOCALAPPDATA%\RustyTavern` for a new library) gains lines.
 - [ ] In PowerShell, `rustytavern.exe --help`, `--headless` and `user add name` print and prompt in that terminal.
 
 ## Card review (0.3)

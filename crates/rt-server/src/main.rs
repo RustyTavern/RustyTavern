@@ -24,14 +24,13 @@ mod desktop;
 #[derive(Debug, Parser)]
 #[command(name = "rustytavern", version, about)]
 struct Args {
-    /// Folder for the database, images and backups.
-    #[arg(
-        long,
-        env = "RUSTYTAVERN_DATA_DIR",
-        default_value = "data",
-        global = true
-    )]
-    data_dir: PathBuf,
+    /// Folder for the database, images and backups. Without it, `data` in
+    /// the current folder is used if it holds a RustyTavern library, and
+    /// otherwise %LOCALAPPDATA%\RustyTavern on Windows,
+    /// ~/Library/Application Support/RustyTavern on macOS and
+    /// ~/.local/share/rustytavern on Linux.
+    #[arg(long, env = "RUSTYTAVERN_DATA_DIR", global = true)]
+    data_dir: Option<PathBuf>,
 
     /// Address to listen on. Anything other than localhost requires every
     /// account to have a password.
@@ -129,12 +128,14 @@ fn main() -> anyhow::Result<()> {
     if args.window.install_libraries {
         std::process::exit(i32::from(!rt_desktop::install_libraries()));
     }
+    let data_dir = rt_server::data_folder::choose(args.data_dir)?;
     // A window launch has no console to read, so it also keeps a log file.
     rt_server::logging::init(
-        &args.data_dir,
+        &data_dir,
         has_terminal,
         args.command.is_none() && !args.headless,
     );
+    tracing::info!("data folder: {}", data_dir.display());
     // Built by hand rather than with #[tokio::main]: the desktop window needs
     // the main thread (macOS allows windows nowhere else), so the server runs
     // on the runtime's worker threads.
@@ -161,7 +162,7 @@ fn main() -> anyhow::Result<()> {
         return desktop::run(
             &rt,
             desktop::Local {
-                data_dir: args.data_dir,
+                data_dir,
                 listen,
                 window,
                 safe_mode: args.safe_mode,
@@ -173,12 +174,12 @@ fn main() -> anyhow::Result<()> {
     // Counted before the database opens, so a start that fails there
     // still counts toward safe mode. Commands are not starts.
     let safe = if args.command.is_none() {
-        rt_server::safemode::SafeMode::begin(&args.data_dir, args.safe_mode)
+        rt_server::safemode::SafeMode::begin(&data_dir, args.safe_mode)
     } else {
         Default::default()
     };
-    let store = Store::open(&args.data_dir)
-        .with_context(|| format!("could not open the database in {}", args.data_dir.display()))?;
+    let store = Store::open(&data_dir)
+        .with_context(|| format!("could not open the database in {}", data_dir.display()))?;
 
     match args.command {
         Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
