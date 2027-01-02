@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::messages::{Changed, changed, ensure_idle};
 use super::swipes::{Author, PREVIEW_CHARS, swipe_count};
-use super::{failed_swipes, message_row};
+use super::{failed_swipes, message_row, swiped_from};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::names::{Filler, SPARE, cut};
@@ -188,6 +188,7 @@ fn make_room(conn: &Connection, message_id: i64, at: i64) -> Result<()> {
     }
     let up = |s| Some(if s >= at { s + 1 } else { s });
     failed_swipes::moved(conn, message_id, up)?;
+    swiped_from::moved(conn, message_id, up)?;
     crate::trackers::moved(conn, message_id, up)
 }
 

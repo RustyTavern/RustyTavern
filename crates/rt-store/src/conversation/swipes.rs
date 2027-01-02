@@ -9,7 +9,7 @@ use super::failed_swipes;
 use super::messages::{Changed, changed, ensure_idle};
 use super::read::PartView;
 use super::removed_swipes::{PER_SWIPE, RemovedSwipe, keep_copy};
-use super::{check_text, message_row, part_kind, part_str};
+use super::{check_text, message_row, part_kind, part_str, swiped_from};
 use crate::chats::Part;
 use crate::error::{Result, StoreError};
 use crate::names::{Filler, SPARE, cut};
@@ -160,11 +160,12 @@ pub fn select_swipe(
             count - 1
         )));
     }
+    let from_empty = swiped_from::empty(conn, message_id, row.active_swipe)?;
     conn.execute(
         "UPDATE messages SET active_swipe = ?2, rev = rev + 1 WHERE id = ?1",
         params![message_id, index],
     )?;
-    crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
+    swiped_from::mark(conn, user_id, row.chat_id, message_id, from_empty, index)?;
     changed(conn, user_id, row.chat_id, message_id)
 }
 
@@ -238,6 +239,7 @@ pub fn delete_swipe(
         return Err(no_swipe(message_id, index));
     }
     let shown = row.active_swipe == index;
+    let from_empty = swiped_from::empty(conn, message_id, row.active_swipe)?;
     let removed = keep_copy(conn, message_id, index, shown)?;
     conn.execute(
         "DELETE FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2",
@@ -258,9 +260,9 @@ pub fn delete_swipe(
     crate::lore_uses::remove_swipe(conn, message_id, index)?;
     crate::message_versions::remove_swipe(conn, message_id, index)?;
     crate::trackers::remove_swipe(conn, message_id, index)?;
-    failed_swipes::moved(conn, message_id, |s| {
-        (s != index).then_some(if s > index { s - 1 } else { s })
-    })?;
+    let down = |s| (s != index).then_some(if s > index { s - 1 } else { s });
+    failed_swipes::moved(conn, message_id, down)?;
+    swiped_from::moved(conn, message_id, down)?;
     let active = if row.active_swipe > index {
         row.active_swipe - 1
     } else if shown {
@@ -273,7 +275,7 @@ pub fn delete_swipe(
         params![message_id, active],
     )?;
     if shown {
-        crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
+        swiped_from::mark(conn, user_id, row.chat_id, message_id, from_empty, active)?;
     }
     Ok(Removed {
         changed: changed(conn, user_id, row.chat_id, message_id)?,
@@ -302,6 +304,7 @@ pub fn keep_swipe(
             "this is the only swipe; there is nothing to remove".into(),
         ));
     }
+    let from_empty = swiped_from::empty(conn, message_id, row.active_swipe)?;
     // Last one first, as if they were removed one by one from the end, so
     // each recorded place is right for the swipes still there.
     let mut removed = Vec::new();
@@ -322,12 +325,13 @@ pub fn keep_swipe(
     }
     crate::trackers::moved(conn, message_id, |s| (s == index).then_some(0))?;
     failed_swipes::moved(conn, message_id, |s| (s == index).then_some(0))?;
+    swiped_from::moved(conn, message_id, |s| (s == index).then_some(0))?;
     conn.execute(
         "UPDATE messages SET active_swipe = 0, rev = rev + 1 WHERE id = ?1",
         params![message_id],
     )?;
     if index != row.active_swipe {
-        crate::memory::mark_stale(conn, user_id, row.chat_id, &[message_id])?;
+        swiped_from::mark(conn, user_id, row.chat_id, message_id, from_empty, 0)?;
     }
     Ok(Removed {
         changed: changed(conn, user_id, row.chat_id, message_id)?,

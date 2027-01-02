@@ -16,6 +16,7 @@ mod list;
 mod messages;
 mod read;
 pub(crate) mod removed_swipes;
+pub(crate) mod swiped_from;
 mod swipes;
 mod tree;
 

@@ -647,6 +647,23 @@ pub(super) fn mark_versions(
     Ok(())
 }
 
+/// Marks what covers a message that shows the reply again which gave way to an
+/// empty one at revision `told_until` of the chat (#1077). A text written by
+/// then tells of it, a later one cannot. Items about a character stay, as for
+/// a message shown again: they replace no message.
+pub(crate) fn mark_back(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    message_id: i64,
+    told_until: i64,
+) -> Result<()> {
+    let (ids, told_until) = (&[message_id], Some(told_until));
+    mark_stale(conn, user_id, chat_id, ids, told_until)?;
+    mark_versions(conn, chat_id, ids, told_until)?;
+    super::entries::mark_stale(conn, user_id, chat_id, ids, told_until)
+}
+
 /// Copies the summary to a copy of the chat. `map` maps old message ids to
 /// the copies, and `all` also those beside the branch that is copied, which
 /// only say who missed what a text tells of. The summary comes along only when

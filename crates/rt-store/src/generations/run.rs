@@ -13,7 +13,7 @@ use super::{
     AutoFinish, GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Progress, active_in_chat, emit,
     load, message_changed, set_message_status, write_text, write_thinking,
 };
-use crate::conversation::{self as conv, Tree, failed_swipes};
+use crate::conversation::{self as conv, Tree, failed_swipes, swiped_from};
 use crate::error::Result;
 use crate::lore_uses;
 use crate::migrate::now_secs;
@@ -177,15 +177,18 @@ pub(crate) fn mark_rewritten(
 ) -> Result<()> {
     // Deleting the reply marked them already, and bringing it back will. Its
     // chat can be in the trash, which must not keep the job from ending.
-    let live: bool = conn.query_row(
-        "SELECT deleted_at IS NULL FROM messages WHERE id = ?1",
-        params![message_id],
-        |r| r.get(0),
-    )?;
-    if !live {
+    if !is_live(conn, message_id)? {
         return Ok(());
     }
     crate::memory::mark_stale(conn, user_id, chat_id, &[message_id])
+}
+
+fn is_live(conn: &Connection, message_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT deleted_at IS NULL FROM messages WHERE id = ?1",
+        params![message_id],
+        |r| r.get(0),
+    )?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +307,9 @@ pub fn finish(
                      WHERE id = ?1",
                     params![m, shown],
                 )?;
+                if is_live(conn, m)? {
+                    swiped_from::mark_stopped(conn, g.user_id, chat_id, m, shown)?;
+                }
                 message_changed(conn, g.user_id, chat_id, m)?;
             }
             _ => {
