@@ -1,0 +1,61 @@
+# Temporary: removed before this pull request is ready. Runs the WebView2 test
+# without administrator rights, because WebView2 ignores the variable with them.
+name: webview-trial
+on:
+  push:
+    branches: [claude/project-thread-3ojls7]
+permissions:
+  contents: read
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      RED: 8e7418b1d9dbb25ce9a34307e91f18d6f4a9598b85bbe34bdc16deeaaa9e4e29
+    steps:
+      - shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git fetch -q --depth=1 "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" "$RED"
+      - run: fsutil behavior set disable8dot3 1
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: long-paths
+          save-if: false
+      - shell: pwsh
+        run: |
+          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Select-Object pv | Out-Host
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA | Out-Host
+          $pass = [guid]::NewGuid().ToString() + 'aA1!'
+          $secure = ConvertTo-SecureString $pass -AsPlainText -Force
+          New-LocalUser plain -Password $secure | Out-Null
+          Add-LocalGroupMember Users plain
+          $cred = [pscredential]::new("$env:COMPUTERNAME\plain", $secure)
+          New-Item -ItemType Directory C:\out | Out-Null
+          icacls C:\out /grant 'plain:(OI)(CI)F' | Out-Null
+          icacls $PWD /grant 'plain:(OI)(CI)RX' | Out-Null
+          foreach ($which in 'red', 'fixed') {
+            $ref = if ($which -eq 'red') { $env:RED } else { $env:GITHUB_SHA }
+            git checkout -q $ref -- crates
+            $line = cargo test --locked -p rt-server --test webview_debugging --no-run 2>&1 | Out-String
+            if ($line -notmatch 'webview_debugging\.rs \((.+?\.exe)\)') { $line; exit 1 }
+            $exe = Join-Path $PWD $Matches[1]
+            foreach ($as in 'user', 'trustlevel') {
+              $log = "C:\out\$which-$as.txt"
+              Set-Content "C:\out\$which-$as.cmd" "@whoami /groups | findstr Label > $log`r`n@`"$exe`" --nocapture >> $log 2>&1`r`n@echo done>> $log"
+              if ($as -eq 'user') {
+                Start-Process cmd.exe -ArgumentList "/c C:\out\$which-$as.cmd" -Credential $cred -WorkingDirectory C:\out
+              } else {
+                runas /trustlevel:0x20000 "cmd /c C:\out\$which-$as.cmd"
+              }
+              foreach ($i in 1..45) { Start-Sleep 2; if ((Test-Path $log) -and (Get-Content $log -Tail 1) -eq 'done') { break } }
+              "==== $which as $as"; Get-Content $log
+            }
+          }
+          exit 0
