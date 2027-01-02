@@ -258,3 +258,21 @@ pub fn settle_memory_job(conn: &Connection, user_id: i64, id: i64) -> Result<Gen
     }
     Ok(first)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A draft can wait for review while the program is updated (#1086).
+    #[test]
+    fn a_combined_draft_from_before_it_noted_what_its_sources_told_of_still_opens() {
+        let old = json!({
+            "sources": [{"id": 1, "rev": 1, "turned_off": false}],
+            "covers": 3,
+            "ranges": [{"first": 4, "last": 5}],
+            "read": "", "book_id": 2, "prompt": "", "cut": false,
+        });
+        let job: MemoryJob = serde_json::from_value(old).unwrap();
+        assert!(matches!(job.about, About::Combine { told, .. } if told.is_empty()));
+    }
+}

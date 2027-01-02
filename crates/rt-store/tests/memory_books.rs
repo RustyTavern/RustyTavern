@@ -1538,6 +1538,21 @@ async fn a_memory_combined_from_one_gone_since_still_says_what_that_told_of() {
     }
 }
 
+/// One that is still there says itself where it belongs, and can change.
+#[tokio::test]
+async fn a_memory_combined_later_leaves_it_to_its_sources_where_they_belong() {
+    with(|c, u, _, _, chat| {
+        let (ids, all, arc) = arc_of_first_and_all(c, u, chat);
+        bin(c, u, arc);
+        let first = with_told(c, u, chat, "here", &[(ids[1], ids[1])]);
+        let later = combined_later(c, u, &[first, all], || {})?;
+        assert_eq!(later.tells_of.len(), 2);
+        assert!(later.tells_of.iter().all(|t| !t.apart));
+        Ok(())
+    })
+    .await;
+}
+
 /// The id of a chat that was deleted for good can be given out again.
 #[tokio::test]
 async fn a_memory_combined_later_does_not_tell_of_a_chat_deleted_for_good_since() {
