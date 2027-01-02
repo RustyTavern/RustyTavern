@@ -5,7 +5,8 @@
 use serde_json::json;
 
 use super::*;
-use crate::safemode::{FILE, SafeMode};
+use crate::safemode::{FILE, LIMIT, SafeMode};
+use crate::serve::{Listen, Server};
 
 fn unfinished(dir: &std::path::Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap()
@@ -122,4 +123,61 @@ async fn settings_snapshots_restore_once_per_op() {
 
     let (s, _, _) = send(&h.app, restore("op-snap-0006", 9999)).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// Starts a server in `dir` on a port another program has.
+async fn start_on_a_taken_port(dir: &std::path::Path, meanwhile: impl FnOnce()) {
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = other.local_addr().unwrap();
+    let listen = Listen {
+        host: addr.ip(),
+        port: addr.port(),
+        tls: None,
+        trust_proxy: false,
+    };
+    let (store, safe) = crate::serve::open(dir, false).unwrap();
+    meanwhile();
+    let refused = Server::bind(store, &listen, Default::default(), safe).await;
+    let error = refused.err().expect("it got the port").to_string();
+    assert!(error.contains("could not listen on"), "{error}");
+}
+
+fn crash(dir: &std::path::Path, times: u32) {
+    for _ in 0..times {
+        SafeMode::begin(dir, false);
+    }
+}
+
+#[tokio::test]
+async fn a_start_refused_its_port_leaves_the_failed_starts_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    crash(dir.path(), LIMIT - 1);
+
+    start_on_a_taken_port(dir.path(), || {}).await;
+
+    assert_eq!(unfinished(dir.path())["unfinished_starts"], LIMIT - 1);
+}
+
+#[tokio::test]
+async fn safe_mode_still_comes_after_a_start_refused_its_port() {
+    let dir = tempfile::tempdir().unwrap();
+    crash(dir.path(), LIMIT);
+
+    start_on_a_taken_port(dir.path(), || {}).await;
+
+    let next = SafeMode::begin(dir.path(), false);
+    assert_eq!(next.status()["failed_starts"], LIMIT);
+    assert!(next.active());
+}
+
+/// On a drive without file locks the server that has the port may use the
+/// same folder, and note a good start while this one is being refused.
+#[tokio::test]
+async fn a_start_refused_its_port_keeps_a_good_start_noted_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let running = SafeMode::begin(dir.path(), false);
+
+    start_on_a_taken_port(dir.path(), || running.client_ready()).await;
+
+    assert_eq!(unfinished(dir.path())["unfinished_starts"], 0);
 }
