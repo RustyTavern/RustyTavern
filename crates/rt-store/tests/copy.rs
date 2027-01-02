@@ -3470,3 +3470,130 @@ async fn an_arc_in_her_book_waits_for_a_new_scene_of_a_chat_in_the_trash() {
     t.copy().await;
     assert_eq!(t.text_there("Arc.").await.made_from.len(), 3);
 }
+
+/// "Secret." in her book covers a message of the group chat that only the
+/// other one heard. "Arc." is made from it and `of`, and covers nothing, so
+/// it may be in her prompt.
+fn arc_with_a_secret(c: &Connection, u: i64, group_chat: i64, mira: i64, of: i64) {
+    let other: i64 = c
+        .query_row(
+            "SELECT character_id FROM chat_members WHERE chat_id = ?1 AND character_id != ?2",
+            [group_chat, mira],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let whisper = NewTurn {
+        images: &[],
+        author: AuthorKind::User,
+        author_id: None,
+        author_name: "Alice",
+        text: "Do not tell her.",
+        parent_id: None,
+        heard_by: &[other],
+        extra: None,
+    };
+    let said = conv::append(c, u, group_chat, &whisper).unwrap().message.id;
+    let book = her_book(c, u, mira);
+    let secret = memory(c, u, book, "Secret.", &[only(said)]);
+    combine_in(c, u, book, &[of, secret], "Arc.");
+}
+
+/// The chat of the whisper is not in the copy, so nothing there would say
+/// that she did not hear it.
+#[tokio::test]
+async fn a_secret_stays_off_while_its_arc_waits_and_when_that_is_undone() {
+    let (t, ()) = her_book_goes_on(|c, u, [book, chat, mira, _, said]| {
+        let about = NewMemory {
+            content: "Scene 3.".into(),
+            tells_of: vec![told_of(chat, said)],
+            ..NewMemory::default()
+        };
+        let scene = memories::create(c, u, book, &about)?.id;
+        let group_chat = c.query_row("SELECT id FROM chats WHERE kind = 'group'", [], |r| {
+            r.get(0)
+        })?;
+        arc_with_a_secret(c, u, group_chat, mira, scene);
+        Ok(())
+    })
+    .await;
+    let texts = &["Scene 3.", "Secret.", "Arc."];
+    t.copy().await;
+    assert_eq!(t.has(texts).await, [("Secret.", false)]);
+    t.restore_there().await;
+    t.copy().await;
+    let after = [("Scene 3.", false), ("Secret.", false), ("Arc.", true)];
+    assert_eq!(t.has(texts).await, after);
+    t.b.w(|c, u| {
+        undo(c, u, "Arc.");
+        Ok(())
+    })
+    .await;
+    let undone = [("Scene 3.", true), ("Secret.", false), ("Arc.", false)];
+    assert_eq!(t.has(texts).await, undone);
+}
+
+#[tokio::test]
+async fn a_secret_stays_off_when_its_arc_is_held_back() {
+    let t = Twice::new().await;
+    let (mira, group_chat) = (t.a.mira, t.a.group_chat);
+    let scene =
+        t.a.server
+            .w(move |c, u| Ok(memory(c, u, her_book(c, u, mira), "Scene 5.", &[])))
+            .await;
+    t.copy().await;
+    t.b.w(|c, u| {
+        edit(c, u, "Scene 5.", "Scene 5, changed.");
+        Ok(())
+    })
+    .await;
+    t.a.server
+        .w(move |c, u| {
+            arc_with_a_secret(c, u, group_chat, mira, scene);
+            Ok(())
+        })
+        .await;
+    t.copy().await;
+    let texts = &["Scene 5, changed.", "Secret.", "Arc."];
+    let after = [
+        ("Scene 5, changed.", true),
+        ("Secret.", false),
+        ("Arc.", false),
+    ];
+    assert_eq!(t.has(texts).await, after);
+}
+
+/// A server from before it was said which ones are private.
+#[tokio::test]
+async fn a_copy_that_does_not_say_what_is_private_still_works() {
+    let a = world().await;
+    let b = Server::new().await;
+    let (from, records, images) = a.server.send(a.one_chat()).await;
+    let mut old = serde_json::to_value(&records).unwrap();
+    for book in old["memory_books"].as_array_mut().unwrap() {
+        for m in book["memories"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("private");
+        }
+    }
+    let old: Records = serde_json::from_value(old).unwrap();
+    let report = b.receive((from, old, images)).await.unwrap();
+    assert!(report.memories > 0);
+}
+
+#[tokio::test]
+async fn a_scene_that_another_arc_stands_for_stays_off_while_one_waits() {
+    let (t, ()) = her_book_goes_on(|c, u, [book, _, _, _, said]| {
+        let waits = memory(c, u, book, "Scene 3.", &[only(said)]);
+        let [four, five] = ["Scene 4.", "Scene 5."].map(|s| memory(c, u, book, s, &[]));
+        let first = combine_in(c, u, book, &[waits, four], "Arc 1.");
+        delete(c, u, "Arc 1.");
+        combine_in(c, u, book, &[four, five], "Arc 2.");
+        trash::restore(c, u, Kind::Memory, first)?;
+        switch(c, u, "Arc 1.", true);
+        Ok(())
+    })
+    .await;
+    t.copy().await;
+    let texts = &["Scene 3.", "Scene 4.", "Scene 5.", "Arc 1.", "Arc 2."];
+    let waiting = [("Scene 4.", false), ("Scene 5.", false), ("Arc 2.", true)];
+    assert_eq!(t.has(texts).await, waiting);
+}
