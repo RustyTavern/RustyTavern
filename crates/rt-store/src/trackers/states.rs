@@ -4,6 +4,8 @@
 //! message, so the state that counts for a branch is the one of the last
 //! message on it that has any, for the reply it shows.
 
+use std::collections::HashMap;
+
 use rt_core::tracker::{self as rules, Dropped, Values};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -124,11 +126,17 @@ impl Row {
             rev_of(hands.iter().chain(&at))
         };
         let mut values = at.map(|r| r.edited.unwrap_or(r.value)).unwrap_or_default();
-        for r in hands.into_iter().rev() {
-            let mine = r.edited.unwrap_or_default();
-            values = rules::merge(&r.value, &mine, &values).unwrap_or(mine);
+        for r in hands.iter().rev() {
+            values = r.on_top_of(&values);
         }
         Ok(Stands { values, read, rev })
+    }
+
+    /// The values of a state by hand, where the one before it holds `before`.
+    fn on_top_of(&self, before: &Values) -> Values {
+        let none = Values::new();
+        let mine = self.edited.as_ref().unwrap_or(&none);
+        rules::merge(&self.value, mine, before).unwrap_or_else(|_| mine.clone())
     }
 }
 
@@ -182,11 +190,13 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     })
 }
 
+pub(super) fn by_id_sql() -> String {
+    format!("SELECT {COLUMNS} FROM tracker_states s WHERE s.id = ?1")
+}
+
 pub(super) fn by_id(conn: &Connection, id: i64) -> Result<Option<Row>> {
     Ok(conn
-        .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM tracker_states s WHERE s.id = ?1"
-        ))?
+        .prepare_cached(&by_id_sql())?
         .query_row([id], row)
         .optional()?)
 }
@@ -215,6 +225,30 @@ pub(super) fn of_chat(conn: &Connection, chat_id: i64) -> Result<Vec<Row>> {
         ))?
         .query_map([chat_id], row)?
         .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The values of a chat's states by their ids, as [`Row::stands`] gives them.
+/// Each is made from the one before it, so a long run of changes by hand is
+/// not walked again for every state in it. `rows` are all the states of the
+/// chat in the order of [`of_chat`], read in the same snapshot.
+pub(super) fn all_stand(conn: &Connection, rows: &[Row]) -> Result<HashMap<i64, Values>> {
+    let mut out: HashMap<i64, Values> = HashMap::with_capacity(rows.len());
+    for r in rows {
+        let values = if r.by_hand() {
+            // The one before has a lower message id, so it is done already.
+            match r.before(conn)? {
+                Some(b) => match out.get(&b.id) {
+                    Some(before) => r.on_top_of(before),
+                    None => r.stands(conn)?.values,
+                },
+                None => r.on_top_of(&Values::new()),
+            }
+        } else {
+            r.edited.as_ref().unwrap_or(&r.value).clone()
+        };
+        out.insert(r.id, values);
+    }
+    Ok(out)
 }
 
 /// The state that counts at `head`, or with `above` the one before it.

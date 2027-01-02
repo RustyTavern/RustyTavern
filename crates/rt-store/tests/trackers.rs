@@ -874,6 +874,70 @@ fn what_an_update_finds_shows_through_later_edits() {
 }
 
 #[test]
+fn a_file_has_what_the_trackers_show_at_every_message_and_reply() {
+    with(|w| {
+        let scene = w.on("scene");
+        let stats = w.on("stats");
+        w.say("At the docks.");
+        w.edit(scene, json!({"1": "docks", "3": "fog"}))?;
+        let fork = w.say("It gets dark.");
+        w.edit(scene, json!({"2": "night"}))?;
+        w.edit(stats, json!({"5": {"Ash": {"1": 90}}}))?;
+        // One branch: two replies, a deleted message and an emptied field.
+        let replies = w.say("To the tavern.");
+        w.edit(scene, json!({"1": "tavern"}))?;
+        w.other_reply(replies, "To the inn.");
+        w.edit(scene, json!({"1": "inn"}))?;
+        let gone = w.say("The sun comes up.");
+        w.edit(scene, json!({"2": "morning"}))?;
+        w.say("The fog lifts.");
+        w.edit(scene, json!({"3": null}))?;
+        conv::delete_messages(w.c, w.user, w.chat, &[(gone, w.rev(gone))])?;
+        // The other one: an update, with changes by hand after it.
+        conv::switch_head(w.c, w.user, w.chat, fork, true)?;
+        w.say("We stay.");
+        w.update(json!({"scene": {"Place": "pier", "Weather": "rain"}}));
+        w.edit(scene, json!({"2": "dawn"}))?;
+        w.say("Ash is hurt.");
+        w.edit(stats, json!({"5": {"Ash": {"1": 40}}}))?;
+        w.say("It clears up.");
+        w.edit(scene, json!({"3": "sun"}))?;
+
+        let states = trackers::export(w.c, w.user, w.chat)?.states;
+        let at = |message, swipe| {
+            let found = states
+                .iter()
+                .find(|s| (s.message_id, s.swipe_index) == (message, swipe));
+            &found.unwrap().values["scene"]
+        };
+        assert_eq!(at(replies, 0)["Place"], "tavern");
+        assert_eq!(at(replies, 1)["Place"], "inn");
+        let mut compared = 0;
+        for s in states.iter().filter(|s| s.message_id != gone) {
+            w.show(s.message_id, s.swipe_index);
+            conv::switch_head(w.c, w.user, w.chat, s.message_id, true)?;
+            // What a state follows depends on the replies shown above it.
+            let file = trackers::export(w.c, w.user, w.chat)?;
+            let now = file
+                .states
+                .iter()
+                .find(|n| (n.message_id, n.swipe_index) == (s.message_id, s.swipe_index))
+                .unwrap();
+            for (name, values) in &now.values {
+                let id = if name == "scene" { scene } else { stats };
+                let shown = w.state(id).unwrap().values;
+                let shown =
+                    rt_core::tracker::by_name(&trackers::get(w.c, w.user, id)?.fields, &shown);
+                assert_eq!(values, &Value::Object(shown), "{name} at {}", s.message_id);
+                compared += 1;
+            }
+        }
+        assert_eq!(compared, 10, "states compared");
+        Ok(())
+    });
+}
+
+#[test]
 fn a_tracker_is_not_asked_about_messages_it_has_read() {
     with(|w| {
         let scene = w.on("scene");

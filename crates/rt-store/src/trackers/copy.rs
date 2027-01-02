@@ -92,12 +92,13 @@ pub fn export(conn: &Connection, user_id: i64, chat_id: i64) -> Result<Exported>
             names.insert(t.id, (name, t.fields));
         }
     }
+    let stand = states::all_stand(conn, &rows)?;
     for row in rows {
         let (message_id, swipe_index) = (row.message_id, row.swipe_index);
         let Some((name, fields)) = names.get(&row.tracker_id) else {
             continue;
         };
-        let value = rules::by_name(fields, &row.stands(conn)?.values);
+        let value = rules::by_name(fields, &stand[&row.id]);
         let by_hand = row.by_hand().then(|| name.clone());
         let (mut outdated, mut changed) = (None, None);
         if by_hand.is_none() {
@@ -232,4 +233,75 @@ pub fn import_state(
         now_secs()
     ])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rt_core::tracker::templates;
+    use rusqlite::StatementStatus;
+
+    use super::*;
+    use crate::chats::{self, AuthorKind, ChatKind, NewChat};
+    use crate::conversation::{self as conv, NewTurn};
+    use crate::trackers::{Seen, current, edit, turn};
+    use crate::{Durability, Store, users};
+
+    /// Each state used to walk through all the ones above it (#897).
+    #[tokio::test]
+    async fn an_export_looks_up_each_state_changed_by_hand_once() {
+        const EDITS: i32 = 30;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .write(Durability::Normal, |c| {
+                let user = users::create(c, "alice", None, users::Role::User)?
+                    .unwrap()
+                    .id;
+                let chat = chats::create_chat(
+                    c,
+                    &NewChat {
+                        user_id: user,
+                        kind: ChatKind::Solo,
+                        group_id: None,
+                        title: "Road",
+                        metadata: None,
+                        created_at: 1,
+                    },
+                )?;
+                let scene = templates().into_iter().find(|t| t.key == "scene").unwrap();
+                let t = create(c, user, "scene", scene.fields)?;
+                turn(c, user, chat, t.id, true, 0)?;
+                for n in 0..EDITS {
+                    let turn = NewTurn {
+                        images: &[],
+                        author: AuthorKind::User,
+                        author_id: None,
+                        author_name: "Alice",
+                        text: "We walk on.",
+                        parent_id: None,
+                        heard_by: &[],
+                        extra: None,
+                    };
+                    let id = conv::append(c, user, chat, &turn)?.message.id;
+                    let seen = current(c, chat, Some(id), &t)?.map(|s| Seen {
+                        id: s.id,
+                        rev: s.rev,
+                    });
+                    let change = json!({ "1": format!("mile {n}") });
+                    edit(c, user, chat, t.id, seen, change.as_object().unwrap())?;
+                }
+                c.prepare_cached(&states::by_id_sql())?
+                    .reset_status(StatementStatus::Run);
+                let file = export(c, user, chat)?;
+                let looked_up = c
+                    .prepare_cached(&states::by_id_sql())?
+                    .get_status(StatementStatus::Run);
+                assert_eq!(file.states.len(), EDITS as usize);
+                assert_eq!(file.states[29].values["scene"]["Place"], "mile 29");
+                assert!(looked_up <= EDITS, "{looked_up} lookups for {EDITS} states");
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
 }
