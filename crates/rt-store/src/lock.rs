@@ -50,7 +50,7 @@ impl ServerLock {
         loop {
             match file.try_lock() {
                 Ok(()) => break,
-                Err(TryLockError::WouldBlock) if started.elapsed() < wait => {
+                Err(e) if is_held(&e) && started.elapsed() < wait => {
                     if !told {
                         tracing::info!(
                             "another RustyTavern server is using {}; waiting {} seconds in case \
@@ -62,10 +62,10 @@ impl ServerLock {
                     }
                     std::thread::sleep(RETRY);
                 }
-                Err(TryLockError::WouldBlock) => return Err(StoreError::InUse(data_dir)),
+                Err(e) if is_held(&e) => return Err(StoreError::InUse(data_dir)),
                 // Some network drives have no locks. A library there worked
                 // before there was this check.
-                Err(TryLockError::Error(e)) => {
+                Err(e) => {
                     tracing::warn!(
                         error = %e,
                         "could not lock {}; do not start a second server on this data folder",
@@ -86,8 +86,14 @@ impl ServerLock {
     }
 }
 
+fn is_held(e: &TryLockError) -> bool {
+    matches!(e, TryLockError::WouldBlock)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use super::*;
     use crate::Store;
 
@@ -96,6 +102,36 @@ mod tests {
             ServerLock::take(dir, Duration::ZERO),
             Err(StoreError::InUse(in_use)) if in_use == dir
         )
+    }
+
+    #[test]
+    fn a_lock_refused_by_a_network_drive_counts_as_held() {
+        let refused = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert!(is_held(&TryLockError::Error(refused)));
+        assert!(is_held(&TryLockError::WouldBlock));
+    }
+
+    #[test]
+    fn a_drive_without_locks_does_not_count_as_held() {
+        let none = io::Error::from(io::ErrorKind::Unsupported);
+        assert!(!is_held(&TryLockError::Error(none)));
+    }
+
+    /// As after one start with sudo.
+    #[test]
+    #[cfg(unix)]
+    fn a_lock_file_that_only_root_may_write_still_works() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(LOCK_FILE);
+        std::fs::write(&path, "").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        if OpenOptions::new().write(true).open(&path).is_ok() {
+            eprintln!("skipped: this user may write every file");
+            return;
+        }
+        let _lock = ServerLock::take(dir.path(), Duration::ZERO).unwrap();
+        assert!(refused(dir.path()));
     }
 
     /// The desktop window stops and starts its server in one process.
