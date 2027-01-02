@@ -43,6 +43,11 @@ pub struct BookMemory {
     pub depth: i64,
     pub role: Voice,
     pub stale: bool,
+    /// Sent turned off because those who would read it did not hear all it
+    /// tells of, and nothing in the copy says so. It must not be turned on
+    /// for them (#1381). Left out by a server from before that was said.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
     /// Whom an item is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<i64>,
@@ -215,6 +220,7 @@ pub(super) fn gather(
                 depth: m.depth,
                 role: m.role,
                 stale: m.stale,
+                private,
                 character: m.character_id,
                 ended: m
                     .ended
@@ -347,14 +353,15 @@ impl Apply<'_> {
         self.report.memories += added.len();
         // Once all are here: one can be made from a memory in a later book.
         self.left_out(added.iter().map(|a| a.1))?;
+        let private = self.private_off(r)?;
         for &(id, m) in &added {
-            let from = self.made_from(&m.now)?;
+            let from = self.made_from(&m.now, &private)?;
             self.conn.execute(
                 "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
                 params![id, from],
             )?;
             for v in &m.versions {
-                let from = self.made_from(&v.text)?;
+                let from = self.made_from(&v.text, &private)?;
                 self.conn.execute(
                     "UPDATE memory_entry_versions SET made_from = ?3
                      WHERE entry_id = ?1 AND rev = ?2",
@@ -438,14 +445,34 @@ impl Apply<'_> {
         Ok(())
     }
 
+    /// The private memories of the copy that are off here, by the ids here.
+    fn private_off(&self, r: &Records) -> Result<HashSet<i64>> {
+        let all = r.memory_books.iter().flat_map(|b| &b.memories);
+        let mut off = HashSet::new();
+        for m in all.filter(|m| m.private) {
+            if let Some(id) = self.known(MEMORY, Some(m.meta.id))
+                && entries::anywhere(self.conn, self.user_id, id)?.is_some_and(|m| !m.enabled)
+            {
+                off.insert(id);
+            }
+        }
+        Ok(off)
+    }
+
     /// What it was made from, by the ids here. Copies keep their revision.
-    fn made_from(&self, t: &BookMemoryText) -> Result<String> {
+    /// Those of `private` are not off for the arc alone, so that neither
+    /// holding it back nor undoing it here turns them on.
+    fn made_from(&self, t: &BookMemoryText, private: &HashSet<i64>) -> Result<String> {
         let known: Vec<MadeFrom> = t
             .made_from
             .iter()
             .filter_map(|f| {
                 let id = self.known(MEMORY, Some(f.id))?;
-                Some(MadeFrom { id, ..*f })
+                Some(MadeFrom {
+                    id,
+                    turned_off: f.turned_off && !private.contains(&id),
+                    ..*f
+                })
             })
             .collect();
         crate::memory::to_json(&known)

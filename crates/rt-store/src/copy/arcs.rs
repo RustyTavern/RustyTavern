@@ -144,7 +144,9 @@ impl Apply<'_> {
             .map(|a| a.0)
             .collect();
         for id in self.without_arc(waiting) {
-            if sent.added.contains(&id) {
+            let private = sent.all.get(&id).is_some_and(|m| m.private);
+            if sent.added.contains(&id) && !private && !stood_for(self.conn, self.user_id, id, &[])?
+            {
                 self.set_on(id, true)?;
                 todo.push(id);
             }
