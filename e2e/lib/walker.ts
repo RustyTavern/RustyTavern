@@ -79,7 +79,10 @@ export async function find(page: Page, mark: boolean): Promise<Found[]> {
       const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
       // The walk presses copy buttons, so it also copies its own copies. Those
       // would be new names for ever: "X copy copy" counts as "X copy".
-      const general = (s: string) => tidy(s).replace(/Seed \d+/g, 'Seed #').replace(/\d+/g, '#').replace(/( copy)+(?![\w'])/g, ' copy').slice(0, 60);
+      // A chat shows a time today and a date later, in the browser's format: all one "when".
+      const months = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
+      const when = new RegExp(`\\d{1,4}[/.\\-]\\d{1,2}[/.\\-]\\d{1,4}|\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[ap]\\.?m\\.?)?|\\d{1,2}\\s${months}(?:\\s\\d{2,4})?|${months}\\s\\d{1,2}(?:,?\\s\\d{2,4})?`, 'gi');
+      const general = (s: string) => tidy(s).replace(when, 'WHEN').replace(/Seed \d+/g, 'Seed #').replace(/\d+/g, '#').replace(/( copy)+(?![\w'])/g, ' copy').slice(0, 60);
       const modals = [...document.querySelectorAll('[aria-modal="true"], dialog[open], .backdrop')].filter((e) => e.getClientRects().length);
       const top = modals.at(-1);
       const found: { key: string; name: string }[] = [];
