@@ -234,13 +234,15 @@ pub struct Update {
     pub content: String,
     pub made_from: Vec<MadeFrom>,
     pub tells_of: Vec<Told>,
+    /// See [`crate::generations::MemoryJob::unheard`].
+    pub unheard: bool,
     pub source: Source,
     pub connection_id: Option<i64>,
     pub prompt: Option<String>,
 }
 
 /// Saves an update as a new version. The title, keywords and switches stay
-/// as they are. It is out of date when a memory changed since it was read.
+/// as they are, but one that is `unheard` turns the entry off. It is out of date when a memory changed since it was read.
 pub fn update(
     conn: &Connection,
     user_id: i64,
@@ -254,6 +256,7 @@ pub fn update(
     m.content = u.content;
     m.made_from = u.made_from;
     m.tells_of = joined(&m.tells_of, u.tells_of);
+    m.enabled &= !u.unheard;
     m.source = u.source;
     m.connection_id = u.connection_id;
     m.prompt = u.prompt;

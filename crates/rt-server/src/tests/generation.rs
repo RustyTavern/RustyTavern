@@ -2469,6 +2469,7 @@ mod memory_books;
 mod memory_combine;
 mod memory_drafts;
 mod memory_facts;
+mod memory_private;
 mod memory_topic;
 mod names;
 mod panics;

@@ -30,6 +30,7 @@ pub use grammar::{
 };
 pub(crate) use history::written_head;
 pub use history::{HistoryTurn, branch, history, history_end, turns};
+pub(crate) use memory::forget_chat;
 pub use memory::{
     About, Facts, MemoryJob, ReadItem, ReadMessage, Topic, cut_job, has_text,
     memory_job_to_replace, memory_jobs, open_memory_job, save_facts, settle_memory_job,

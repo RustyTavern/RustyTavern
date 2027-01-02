@@ -179,7 +179,19 @@ impl Range {
 pub fn tells_unheard(conn: &Connection, who: Option<i64>, m: &entries::Memory) -> Result<bool> {
     let own = m.chat_id.into_iter();
     let own = own.flat_map(|chat| m.ranges.iter().map(move |r| (chat, *r)));
-    for (chat, range) in own.chain(m.tells_of.iter().map(|t| (t.chat_id, t.range))) {
+    any_unheard(
+        conn,
+        who,
+        own.chain(m.tells_of.iter().map(|t| (t.chat_id, t.range))),
+    )
+}
+
+fn any_unheard(
+    conn: &Connection,
+    who: Option<i64>,
+    told: impl Iterator<Item = (i64, Range)>,
+) -> Result<bool> {
+    for (chat, range) in told {
         let found = crate::hearing::unheard(conn, who, chat, range)?;
         // One in between can be on another branch.
         if !found.is_empty()
@@ -204,10 +216,37 @@ pub(crate) fn tells_too_much(
     let who = match scope {
         // Only the character an item is about gets it.
         _ if m.kind.is_item() => m.character_id,
-        rt_core::settings::Scope::Character(id) => Some(id),
-        _ => None,
+        _ => only_reader(scope),
     };
     tells_unheard(conn, who, m)
+}
+
+/// The one character who gets the memories of a book, if it is theirs.
+fn only_reader(scope: rt_core::settings::Scope) -> Option<i64> {
+    match scope {
+        rt_core::settings::Scope::Character(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// [`tells_too_much`] for a memory or topic not saved yet, that would go into
+/// `book_id` and tells of what was read `at` that time.
+pub(crate) fn draft_tells_too_much(
+    conn: &Connection,
+    user_id: i64,
+    book_id: i64,
+    told: &[Told],
+    at: i64,
+) -> Result<bool> {
+    let Some(scope) = books::scope_anywhere(conn, user_id, book_id)? else {
+        return Ok(false);
+    };
+    let told = topic::still_there(conn, user_id, told, at)?;
+    any_unheard(
+        conn,
+        only_reader(scope),
+        told.iter().map(|t| (t.chat_id, t.range)),
+    )
 }
 
 /// Those of `ids` that are not on `branch` and every message between them and
@@ -265,7 +304,8 @@ pub(crate) fn mark_shown(conn: &Connection, user_id: i64, chat_id: i64, id: i64)
 }
 
 /// Before a chat's messages go for good: its summary and its own books go,
-/// and memories in other books keep their text but cover nothing.
+/// and memories in other books keep their text but cover nothing. What nobody
+/// can check any more is turned off, also once a draft that waits is saved.
 pub(crate) fn purge_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Result<()> {
     books::purge_scope(conn, "chat", chat_id)?;
     conn.execute(
@@ -277,6 +317,7 @@ pub(crate) fn purge_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Resul
         "DELETE FROM memory_entries WHERE chat_id = ?1 AND book_id IS NULL",
         params![chat_id],
     )?;
+    crate::generations::forget_chat(conn, user_id, chat_id)?;
     entries::forget_chat(conn, user_id, chat_id)
 }
 
