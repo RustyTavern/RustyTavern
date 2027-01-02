@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::apply::{Apply, damaged};
-use super::{CHARACTER, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope, arcs};
+use super::{CHARACTER, CHAT, Chat, MEMORY, MEMORY_BOOK, MESSAGE, Meta, Records, Scope, arcs};
 use crate::books::{name_ok, priority_ok};
 use crate::error::{Result, StoreError};
 use crate::memory::entries::{self, End, MadeFrom, MemoryKind, Mode, Place, Voice};
@@ -306,6 +306,16 @@ impl Apply<'_> {
     pub(super) fn memory_books(&mut self, r: &Records) -> Result<()> {
         let mut added = Vec::new();
         for b in &r.memory_books {
+            if self.chat_in_trash(b)? {
+                // The new ones wait. An arc in another book can be made from
+                // those that are here.
+                for m in &b.memories {
+                    if let Some(id) = self.find(MEMORY, &m.meta.uid)? {
+                        self.ids.insert((MEMORY, m.meta.id), id);
+                    }
+                }
+                continue;
+            }
             let Some(book) = self.memory_book(b)? else {
                 continue;
             };
@@ -393,7 +403,24 @@ impl Apply<'_> {
         crate::memory::to_json(&known)
     }
 
-    /// The book here, or `None` when it or its chat is in the trash here.
+    /// Whether the chat of a book is in the trash here, where the messages of
+    /// the copy were left out. A memory stored now would stay without its
+    /// link to them. The book can be at another chat here than at the sender.
+    fn chat_in_trash(&self, b: &MemoryBook) -> Result<bool> {
+        let chat = match b.scope {
+            Scope::Chat(id) => self.known(CHAT, Some(id)),
+            _ => None,
+        };
+        let book = self.find(MEMORY_BOOK, &b.meta.uid)?;
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chats WHERE deleted_at IS NOT NULL AND id IN (?1,
+                (SELECT scope_id FROM memory_books WHERE id = ?2 AND scope_kind = 'chat')))",
+            params![chat, book],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The book here, or `None` when it is in the trash here.
     fn memory_book(&mut self, b: &MemoryBook) -> Result<Option<i64>> {
         if let Some(here) = self.here(MEMORY_BOOK, "memory_books", &b.meta)? {
             return Ok((!here.trashed).then_some(here.id));
@@ -402,16 +429,6 @@ impl Apply<'_> {
             return Err(damaged());
         }
         let place = self.local(b.scope.kind(), b.scope.id())?;
-        if let Scope::Chat(_) = b.scope {
-            let live: bool = self.conn.query_row(
-                "SELECT deleted_at IS NULL FROM chats WHERE id = ?1",
-                params![place],
-                |r| r.get(0),
-            )?;
-            if !live {
-                return Ok(None);
-            }
-        }
         let name = checked(name_ok(&b.name, "memory book"))?;
         self.conn.execute(
             "INSERT INTO memory_books (user_id, name, priority, scope_kind, scope_id, rev,
@@ -574,7 +591,7 @@ impl Apply<'_> {
     /// The chat and messages here that a text covers. Nothing when that
     /// chat is in the trash here, since its messages were not looked up.
     fn covers(&self, chat: Option<i64>, ranges: &[Range]) -> Result<(Option<i64>, Vec<Range>)> {
-        let Some(chat) = self.local_opt(super::CHAT, chat)? else {
+        let Some(chat) = self.local_opt(CHAT, chat)? else {
             return Ok((None, Vec::new()));
         };
         let ranges: Option<Vec<Range>> = ranges

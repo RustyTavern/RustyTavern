@@ -3089,25 +3089,34 @@ async fn a_book_moved_to_a_chat_in_the_trash_gets_no_memories() {
     assert_eq!(t.b.count("memory_entries").await, before);
 }
 
-/// Her book gets the arc, which has to know the scenes in the book of the
-/// chat to be held back for them.
+/// Her book gets the arc, which still knows that it was made from a scene in
+/// the book of the chat.
 #[tokio::test]
-async fn an_arc_in_her_book_finds_the_scenes_of_a_chat_in_the_trash() {
+async fn an_arc_in_her_book_finds_its_scene_of_a_chat_in_the_trash() {
     let t = a_new_scene_for_a_chat_in_the_trash().await;
     let (chat, mira, scenes) = (t.a.chat, t.a.mira, t.scenes);
     t.a.server
         .w(move |c, u| {
             let arc = combine(c, u, chat, &scenes, "Arc.");
+            let own = memories::memory(c, u, arc)?.book_id;
             let hers = memory_books::in_scope(c, u, SettingScope::Character(mira))?[0].id;
-            let patch = MemoryPatch {
-                book_id: Some(hers),
-                ..MemoryPatch::default()
+            let move_to = |id, book| {
+                let patch = MemoryPatch {
+                    book_id: Some(book),
+                    ..MemoryPatch::default()
+                };
+                let rev = memories::memory(c, u, id)?.rev;
+                memories::update(c, u, id, rev, &patch)
             };
-            let rev = memories::memory(c, u, arc)?.rev;
-            memories::update(c, u, arc, rev, &patch)
+            // The scenes go along with the arc. One can go back while the
+            // arc is in the trash.
+            move_to(arc, hers)?;
+            delete(c, u, "Arc.");
+            move_to(scenes[0], own)?;
+            trash::restore(c, u, Kind::Memory, arc)
         })
         .await;
     t.again().await;
     let arc = t.b.w(|c, u| Ok(with_text(c, u, "Arc."))).await;
-    assert_eq!((arc.enabled, arc.made_from.len()), (false, 2));
+    assert_eq!(arc.made_from.len(), 2);
 }
