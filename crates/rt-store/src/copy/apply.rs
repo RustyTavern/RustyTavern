@@ -133,7 +133,7 @@ pub(super) struct Apply<'a> {
     added: HashSet<Key>,
     /// New messages that were being written again, with their chat.
     rewritten: Vec<(i64, i64)>,
-    report: Report,
+    pub(super) report: Report,
 }
 
 /// Whether a record that is already here is in the trash.

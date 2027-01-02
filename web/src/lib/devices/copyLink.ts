@@ -27,6 +27,8 @@ const PARTS = [
   ['lorebooks', 'copy.count.lorebooks'],
   ['personas', 'copy.count.personas'],
   ['presets', 'copy.count.presets'],
+  ['memory_books', 'copy.count.memoryBooks'],
+  ['memories', 'copy.count.memories'],
   ['tags', 'copy.count.tags'],
 ] as const;
 

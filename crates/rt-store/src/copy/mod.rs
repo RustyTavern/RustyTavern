@@ -57,6 +57,12 @@ pub struct Size {
     pub lorebooks: usize,
     pub personas: usize,
     pub presets: usize,
+    /// Left out by a server from before they were counted (#865), like
+    /// `memories`.
+    #[serde(default)]
+    pub memory_books: usize,
+    #[serde(default)]
+    pub memories: usize,
     pub bytes: u64,
 }
 
@@ -74,6 +80,13 @@ pub struct Report {
     pub lorebooks: usize,
     pub personas: usize,
     pub presets: usize,
+    /// Not in a result stored before they were counted (#865), which still
+    /// has to answer a retry. The same goes for `memories`.
+    #[serde(default)]
+    pub memory_books: usize,
+    /// New memories, in new books and in ones already here.
+    #[serde(default)]
+    pub memories: usize,
     pub tags: usize,
     /// Characters and chats that were already here.
     pub existing: usize,

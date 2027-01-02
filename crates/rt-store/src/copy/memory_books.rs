@@ -318,6 +318,7 @@ impl Apply<'_> {
                 }
             }
         }
+        self.report.memories += added.len();
         // Once all are here: one can be made from a memory in a later book.
         self.left_out(added.iter().map(|a| a.1))?;
         for &(id, m) in &added {
@@ -427,8 +428,9 @@ impl Apply<'_> {
                 b.updated_at
             ],
         )?;
-        self.note(MEMORY_BOOK, b.meta.id, &b.meta.uid, b.meta.rev)
-            .map(Some)
+        let id = self.note(MEMORY_BOOK, b.meta.id, &b.meta.uid, b.meta.rev)?;
+        self.report.memory_books += 1;
+        Ok(Some(id))
     }
 
     fn book_memory(&mut self, book: i64, m: &BookMemory) -> Result<i64> {

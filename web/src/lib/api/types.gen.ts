@@ -519,7 +519,7 @@ export type CopyPick = { characters: Array<number>, chats: Array<number>,
  */
 character_chats: boolean, };
 
-export type CopySize = { characters: number, chats: number, messages: number, images: number, lorebooks: number, personas: number, presets: number, 
+export type CopySize = { characters: number, chats: number, messages: number, images: number, lorebooks: number, personas: number, presets: number, memory_books: number, memories: number, 
 /**
  * Close, not exact.
  */
@@ -547,7 +547,11 @@ versions: number, chats: number, messages: number,
 /**
  * Chats already here that got new messages.
  */
-extended: number, lorebooks: number, personas: number, presets: number, tags: number, 
+extended: number, lorebooks: number, personas: number, presets: number, memory_books: number, 
+/**
+ * New memories, in new books and in ones already here.
+ */
+memories: number, tags: number, 
 /**
  * Characters and chats that were already here.
  */
