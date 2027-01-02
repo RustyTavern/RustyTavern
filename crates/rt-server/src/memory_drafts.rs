@@ -299,6 +299,7 @@ pub async fn start_combine(
             book_id: b.book_id,
             memories: b.memories,
             replaces: None,
+            unheard: false,
         };
         let g = queue_combine(tx, uid, chat_id, ask)?;
         let rev = g.rev;
@@ -544,7 +545,10 @@ pub struct SavedMemoryDraft {
 /// Saves a memory from a draft, with the text as the user left it. Asks
 /// first, by saving nothing, when what the model read changed or the
 /// messages are covered already. Saving a combined memory turns off those it
-/// was made from in the same write.
+/// was made from in the same write. A combined memory or an entry about a
+/// topic is saved turned off when it tells of a private message that a
+/// character who gets it did not hear, and the chat of that was deleted for
+/// good meanwhile.
 #[utoipa::path(
     post,
     path = "/api/memory/drafts/{id}/save",
@@ -596,6 +600,7 @@ pub async fn save(
             },
             connection_id: as_written.then_some(g.connection_id),
             prompt: as_written.then_some(s.prompt),
+            enabled: !s.unheard,
             ..NewMemory::default()
         };
         let range = match (s.about, s.book_id) {
@@ -635,6 +640,7 @@ pub async fn save(
                     content: new.content,
                     made_from: read,
                     tells_of,
+                    unheard: s.unheard,
                     source: new.source,
                     connection_id: new.connection_id,
                     prompt: new.prompt,
@@ -806,6 +812,7 @@ pub async fn rewrite(
                     book_id: book,
                     memories: left,
                     replaces: gens::memory_job_to_replace(tx, &old, &s)?,
+                    unheard: s.unheard,
                 };
                 let g = queue_combine(tx, uid, chat_id, ask)?;
                 let rev = g.rev;

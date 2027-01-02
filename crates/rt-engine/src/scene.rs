@@ -83,6 +83,7 @@ pub fn queue_job(tx: &Connection, uid: i64, chat_id: i64, ask: Ask) -> rt_store:
             prompt: w.prompt.clone(),
             replaces: ask.replaces,
             cut: false,
+            unheard: false,
         },
     )
 }
@@ -93,6 +94,9 @@ pub struct Combine {
     pub memories: Vec<i64>,
     /// See [`MemoryJob::replaces`].
     pub replaces: Option<i64>,
+    /// [`MemoryJob::unheard`] of the draft to write again: the memories still
+    /// say what they said, and not any more whom they may be told to.
+    pub unheard: bool,
 }
 
 /// Queues the job that combines memories. Refuses those that do not fit the
@@ -143,6 +147,7 @@ pub fn queue_combine(
             prompt: w.prompt.clone(),
             replaces: ask.replaces,
             cut: false,
+            unheard: ask.unheard,
         },
     )
 }
@@ -243,6 +248,7 @@ pub fn queue_topic(
         prompt: w.prompt.clone(),
         replaces,
         cut: false,
+        unheard: false,
     };
     w.queue(tx, messages, label, job).map(Some)
 }
@@ -345,6 +351,7 @@ pub fn queue_facts(
         prompt: w.prompt.clone(),
         replaces: ask.replaces,
         cut: false,
+        unheard: false,
     };
     w.queue(tx, messages, label, job)
 }

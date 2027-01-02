@@ -16,8 +16,8 @@ use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, emit, get, load, mark_used,
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
 use crate::memory::combine::SourceTold;
-use crate::memory::entries::{MadeFrom, MemoryKind};
-use crate::memory::{Range, Told};
+use crate::memory::entries::{self, MadeFrom, MemoryKind};
+use crate::memory::{self, Range, Told};
 
 /// What a memory job read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,11 +127,99 @@ pub struct MemoryJob {
     /// The answer stopped at the token limit, so its end is missing.
     #[serde(default)]
     pub cut: bool,
+    /// It tells of a private message in a chat that was deleted for good
+    /// since, which a character who gets the memory did not hear. Nothing else
+    /// says so any more, so the memory is saved turned off (#1326).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unheard: bool,
 }
 
 fn state(g: &GenView) -> Result<MemoryJob> {
     serde_json::from_value(g.detail.clone())
         .map_err(|_| StoreError::Invalid(format!("job {} does not write a memory", g.id)))
+}
+
+/// Before a chat's messages and lists go for good: marks the jobs of other
+/// chats as [`MemoryJob::unheard`] whose memory would be turned off now if it
+/// were saved already. As `entries::forget_chat` does for stored ones, and
+/// before it, as that takes the chat out of the memories the jobs were made
+/// from.
+pub(crate) fn forget_chat(conn: &Connection, user_id: i64, chat_id: i64) -> Result<()> {
+    if crate::hearing::unheard(conn, None, chat_id, Range::EVERY)?.is_empty() {
+        return Ok(());
+    }
+    let jobs = conn
+        .prepare_cached(&format!(
+            "SELECT {COLUMNS} FROM generations
+             WHERE user_id = ?1 AND kind = 'text' AND owner = ?2 AND used_at IS NULL
+               AND chat_id IS NOT ?3"
+        ))?
+        .query_map(params![user_id, OWNER_MEMORY, chat_id], row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for g in jobs {
+        // One that cannot be read cannot be saved either, and must not keep
+        // the chat from being deleted.
+        let Ok(s) = state(&g) else {
+            continue;
+        };
+        if !s.unheard && tells_too_much(conn, &g, &s, chat_id)? {
+            conn.execute(
+                "UPDATE generations SET detail = json_set(detail, '$.unheard', json('true'))
+                 WHERE id = ?1",
+                [g.id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the memory of a job would tell a character of a message in
+/// `chat_id` that they did not hear.
+fn tells_too_much(conn: &Connection, g: &GenView, s: &MemoryJob, chat_id: i64) -> Result<bool> {
+    let mut book = s.book_id;
+    let told = match &s.about {
+        About::Combine {
+            sources,
+            covers,
+            ranges,
+            told,
+        } => {
+            let covered = covers.iter().flat_map(|&chat| told_all(chat, ranges));
+            let beside = told.iter().flat_map(|t| t.tells_of.iter().copied());
+            let mut all: Vec<Told> = covered.chain(beside).collect();
+            // A draft from before #1086 notes nothing, see `combine::create`.
+            for f in sources {
+                if let Some(m) = entries::anywhere(conn, g.user_id, f.id)? {
+                    all.extend(m.tells_of);
+                }
+            }
+            all
+        }
+        About::Topic(t) => {
+            if let Some(id) = t.entry_id {
+                // It can be in another book by now.
+                let entry = entries::anywhere(conn, g.user_id, id)?;
+                book = entry.map(|m| m.book_id);
+            }
+            t.tells_of.clone()
+        }
+        // About messages of its own chat, and goes with that.
+        About::Scene { .. } | About::Facts(_) => return Ok(false),
+    };
+    let told: Vec<Told> = told.into_iter().filter(|t| t.chat_id == chat_id).collect();
+    let Some(book) = book.filter(|_| !told.is_empty()) else {
+        return Ok(false);
+    };
+    memory::draft_tells_too_much(conn, g.user_id, book, &told, g.created_at)
+}
+
+fn told_all(chat_id: i64, ranges: &[Range]) -> impl Iterator<Item = Told> + '_ {
+    ranges.iter().map(move |&range| Told {
+        chat_id,
+        range,
+        source: false,
+        apart: false,
+    })
 }
 
 /// Whether a job left something to review.
