@@ -485,6 +485,15 @@ pub(crate) fn before_delete(conn: &Connection, user_id: i64, id: i64) -> Result<
     Ok(())
 }
 
+/// The memories combined from one of these, but for these. Reads every combined
+/// memory there is.
+const MADE_FROM_ANY: &str = "SELECT e.id, e.user_id FROM memory_entries e
+     WHERE e.made_from != '[]' AND e.kind = 'memory'
+       AND e.id NOT IN (SELECT value FROM json_each(?1))
+       AND EXISTS (SELECT 1 FROM json_each(e.made_from) f
+                   WHERE json_extract(f.value, '$.id') IN
+                       (SELECT value FROM json_each(?1)))";
+
 /// Before memories are deleted for good. Those combined from one of them keep
 /// which messages it told of away from the ones it covered: that says where it
 /// belongs in the chat, and nothing can read it any more (#1255). Also through
@@ -492,14 +501,7 @@ pub(crate) fn before_delete(conn: &Connection, user_id: i64, id: i64) -> Result<
 pub(super) fn before_purge(conn: &Connection, ids: &[i64]) -> Result<()> {
     // Also those in the trash: they can come back.
     let made: Vec<(i64, i64)> = conn
-        .prepare_cached(
-            "SELECT e.id, e.user_id FROM memory_entries e
-             WHERE e.made_from != '[]' AND e.kind = 'memory'
-               AND e.id NOT IN (SELECT value FROM json_each(?1))
-               AND EXISTS (SELECT 1 FROM json_each(e.made_from) f
-                           WHERE json_extract(f.value, '$.id') IN
-                               (SELECT value FROM json_each(?1)))",
-        )?
+        .prepare_cached(MADE_FROM_ANY)?
         .query_map(params![json!(ids).to_string()], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?
@@ -612,4 +614,82 @@ fn told_elsewhere(conn: &Connection, user_id: i64, m: &Memory) -> Result<bool> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use rt_core::settings::Scope;
+    use rusqlite::StatementStatus;
+
+    use super::*;
+    use crate::memory::books;
+    use crate::{Durability, Store, users};
+
+    /// A book with `pairs` times two memories and the one combined from them.
+    /// Those two are in the trash since long ago. Returns the combined ones.
+    fn expired_sources(c: &Connection, user: i64, pairs: usize) -> Vec<i64> {
+        let group = crate::chats::create_group(c, user, "Inn", false, None, 1).unwrap();
+        let book = books::create(c, user, "Scenes", Scope::Group(group), 0)
+            .unwrap()
+            .id;
+        let new = |content: &str| NewMemory {
+            content: content.into(),
+            ..NewMemory::default()
+        };
+        let mut arcs = Vec::new();
+        for _ in 0..pairs {
+            let parts = ["a", "b"].map(|t| entries::create(c, user, book, &new(t)).unwrap());
+            let sources = parts.each_ref().map(|m| MadeFrom {
+                id: m.id,
+                rev: m.rev,
+                turned_off: true,
+            });
+            let read = Read {
+                sources: &sources,
+                covers: None,
+                told: &[],
+                at: now_secs(),
+                changed: false,
+            };
+            arcs.push(create(c, user, book, &read, new("arc")).unwrap().id);
+            for m in parts {
+                let rev = entries::memory(c, user, m.id).unwrap().rev;
+                trash::delete(c, user, trash::Kind::Memory, m.id, rev).unwrap();
+            }
+        }
+        c.execute(
+            "UPDATE memory_entries SET deleted_at = 1 WHERE deleted_at IS NOT NULL",
+            [],
+        )
+        .unwrap();
+        arcs
+    }
+
+    /// The writer is held meanwhile, so a running reply cannot be saved (#1267).
+    #[tokio::test]
+    async fn emptying_the_trash_looks_through_the_combined_memories_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .write(Durability::Full, |c| {
+                let mut arcs = Vec::new();
+                for name in ["alice", "bob"] {
+                    let user = users::create(c, name, None, users::Role::User)?.unwrap().id;
+                    arcs.extend(expired_sources(c, user, 3));
+                }
+                assert_eq!(trash::purge_expired(c, 1000)?.1, 12);
+                let left: Vec<i64> = c
+                    .prepare("SELECT id FROM memory_entries ORDER BY id")?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                assert_eq!(left, arcs);
+                let looked = c
+                    .prepare_cached(MADE_FROM_ANY)?
+                    .get_status(StatementStatus::Run);
+                assert_eq!(looked, 1, "times it looked, for 12 memories");
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
 }
