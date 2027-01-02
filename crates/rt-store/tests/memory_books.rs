@@ -1281,6 +1281,203 @@ async fn copy_takes_a_memory_cut_short_up_to_the_last_message_it_covers() {
     }
 }
 
+/// A memory of `ids`, in the chat's own book.
+fn scene(c: &Connection, u: i64, chat: i64, ids: &[i64]) -> Memory {
+    let book = books::create(c, u, "Scenes", Scope::Chat(chat), 0)
+        .unwrap()
+        .id;
+    let n = text("scene", covers(ids[0], ids[ids.len() - 1]));
+    entries::create(c, u, book, &n).unwrap()
+}
+
+/// Changes what a memory covers and nothing else.
+fn cover(c: &Connection, u: i64, m: &Memory, ranges: Vec<Range>) -> Memory {
+    let p = MemoryPatch {
+        ranges: Some(ranges),
+        ..MemoryPatch::default()
+    };
+    entries::update(c, u, m.id, m.rev, &p).unwrap()
+}
+
+/// The messages of `chat` a memory tells of and does not cover.
+fn told_besides(c: &Connection, chat: i64, m: &Memory) -> Vec<i64> {
+    let mut ids = memory::told_ids(c, chat, &m.tells_of).unwrap();
+    ids.retain(|id| !m.ranges.iter().any(|r| (r.first..=r.last).contains(id)));
+    ids
+}
+
+/// The text stays, so it still tells of what was deleted (#1085). A live
+/// message that is cut off is the user's choice.
+#[tokio::test]
+async fn a_memory_cut_short_notes_the_deleted_messages_it_no_longer_covers() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four", "Five"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids);
+        delete(c, u, chat, &[ids[1], ids[3]]);
+        let m = cover(c, u, &m, covers(ids[0], ids[0]));
+        assert_eq!(told_besides(c, chat, &m), [ids[1], ids[3]]);
+        // The stored text of that revision notes the same.
+        let kept = entries::versions(c, u, m.id)?;
+        assert_eq!(kept[0].tells_of, m.tells_of);
+        assert!(kept[1].tells_of.is_empty());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_memory_notes_nothing_while_it_still_covers_the_deleted_message() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids);
+        delete(c, u, chat, &[ids[1]]);
+        let m = cover(c, u, &m, covers(ids[0], ids[2]));
+        assert_eq!(m.tells_of, []);
+        // Then it is cut off after all.
+        let m = cover(c, u, &m, covers(ids[2], ids[2]));
+        assert_eq!(told_besides(c, chat, &m), [ids[1]]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_memory_cut_short_twice_keeps_each_note_once() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids);
+        delete(c, u, chat, &[ids[1], ids[3]]);
+        let m = cover(c, u, &m, covers(ids[0], ids[2]));
+        assert_eq!(told_besides(c, chat, &m), [ids[3]]);
+        let m = cover(c, u, &m, covers(ids[0], ids[0]));
+        // The first note starts at the message it came right after.
+        assert_eq!(told_besides(c, chat, &m), ids[1..]);
+        let again = cover(c, u, &m, covers(ids[0], ids[0]));
+        assert_eq!(again.tells_of, m.tells_of);
+        // Covering them again and cutting them off again adds nothing.
+        let wide = cover(c, u, &again, covers(ids[0], ids[2]));
+        let m = cover(c, u, &wide, covers(ids[0], ids[0]));
+        assert_eq!(m.tells_of, again.tells_of);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_memory_set_to_cover_other_messages_notes_the_deleted_ones_it_covered() {
+    for to in ["branch", "chat", "none"] {
+        with(move |c, u, _, sera, chat| {
+            let ids = ["One", "Two"].map(|t| say(c, u, chat, t));
+            let m = scene(c, u, chat, &ids);
+            delete(c, u, chat, &ids[1..]);
+            let ranges = match to {
+                "branch" => {
+                    let next = say(c, u, chat, "Later");
+                    covers(next, next)
+                }
+                "chat" => {
+                    let other = conv::create_chat(c, u, sera, None)?.chat_id;
+                    let there = say(c, u, other, "Elsewhere");
+                    covers(there, there)
+                }
+                _ => vec![],
+            };
+            let m = cover(c, u, &m, ranges);
+            let told = memory::told_ids(c, chat, &m.tells_of)?;
+            assert!(told.contains(&ids[1]), "{to}: {told:?}");
+            Ok(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_cut_with_an_old_revision_notes_nothing() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids);
+        delete(c, u, chat, &ids[1..]);
+        let now = entries::memory(c, u, m.id)?;
+        let p = MemoryPatch {
+            ranges: Some(covers(ids[0], ids[0])),
+            ..MemoryPatch::default()
+        };
+        let err = entries::update(c, u, m.id, now.rev - 1, &p).unwrap_err();
+        assert!(matches!(err, StoreError::Conflict { .. }), "{err}");
+        assert_eq!(entries::memory(c, u, m.id)?, now);
+        // With the right one it is noted.
+        let m = cover(c, u, &now, covers(ids[0], ids[0]));
+        assert_eq!(told_besides(c, chat, &m), [ids[1]]);
+        Ok(())
+    })
+    .await;
+}
+
+/// As for one saved after the delete, see
+/// `copy_takes_a_memory_cut_short_up_to_the_last_message_it_covers`.
+#[tokio::test]
+async fn copy_takes_a_memory_whose_range_was_cut_up_to_the_last_message_it_covers() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids);
+        delete(c, u, chat, &ids[2..]);
+        cover(c, u, &m, covers(ids[0], ids[1]));
+        let expected = (
+            pairs(&[
+                ("One", false),
+                ("Two", false),
+                ("Three", true),
+                ("Four", true),
+            ]),
+            pairs(&[("scene", true)]),
+        );
+        assert_eq!(held(c, u, chat, ids[1]), expected);
+        c.execute(
+            "UPDATE messages SET deleted_at = NULL WHERE id IN (?1, ?2)",
+            params![ids[2], ids[3]],
+        )?;
+        assert_eq!(held(c, u, chat, ids[1]), expected);
+        Ok(())
+    })
+    .await;
+}
+
+/// All it covered was deleted, and it is set to cover what is right before.
+#[tokio::test]
+async fn copy_takes_a_memory_moved_to_the_messages_before_the_deleted_ones() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids[2..]);
+        delete(c, u, chat, &ids[2..]);
+        cover(c, u, &m, covers(ids[0], ids[1]));
+        let scene = pairs(&[("scene", true)]);
+        assert_eq!(held(c, u, chat, ids[1]).1, scene);
+        c.execute(
+            "UPDATE messages SET deleted_at = NULL WHERE id IN (?1, ?2)",
+            params![ids[2], ids[3]],
+        )?;
+        assert_eq!(held(c, u, chat, ids[1]).1, scene, "restored");
+        Ok(())
+    })
+    .await;
+}
+
+/// With a live message in between, the deleted one comes after the end of the
+/// copy, as for any memory that tells of it (#1165, #1238).
+#[tokio::test]
+async fn copy_leaves_a_memory_behind_whose_cut_off_message_comes_later() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids);
+        delete(c, u, chat, &ids[3..]);
+        cover(c, u, &m, covers(ids[0], ids[1]));
+        assert_eq!(held(c, u, chat, ids[1]).1, []);
+        assert_eq!(held(c, u, chat, ids[2]).1, pairs(&[("scene", true)]));
+        Ok(())
+    })
+    .await;
+}
+
 /// What a source tells of can reach into what another source covers. The arc
 /// still tells of all that the one left behind does.
 #[tokio::test]
