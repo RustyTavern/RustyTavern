@@ -13,9 +13,9 @@ use super::apply::{Apply, damaged};
 use super::memory_books::{BookMemory, MemoryBook, told_there};
 use super::{MEMORY, Records};
 use crate::error::{Result, StoreError};
-use crate::memory::Told;
 use crate::memory::combine::{stood_for, told_by_sources};
 use crate::memory::entries::{self, MadeFrom, Memory, MemoryKind};
+use crate::memory::mark_apart;
 
 /// A memory an arc was made from that is not in the copy. An earlier copy can
 /// have brought it.
@@ -63,10 +63,7 @@ pub(super) fn leave_out(
             let lost = lost.filter(|id| !sent.contains(id)).collect();
             let apart = told_by_sources(conn, user_id, lost)?;
             let apart = told_there(conn, &apart, copied)?;
-            for told in &mut t.tells_of {
-                let same = |a: &Told| (a.chat_id, a.range) == (told.chat_id, told.range);
-                told.apart |= apart.iter().any(same);
-            }
+            mark_apart(&mut t.tells_of, &apart);
         }
     }
     Ok(())

@@ -175,6 +175,7 @@ impl World<'_> {
         let read = Read {
             sources: &sources,
             covers: None,
+            told: &[],
             at: 0,
             changed: false,
         };
