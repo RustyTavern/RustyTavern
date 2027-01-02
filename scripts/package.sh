@@ -45,7 +45,7 @@ if [[ "$triple" == *linux* ]]; then cp "$PARTS/server/rustytavern-webview" "$out
 if [[ "$triple" == *windows* ]]; then
   cp "$PARTS/servo/libEGL.dll" "$PARTS/servo/libGLESv2.dll" crates/rt-servo-host/ANGLE-LICENSE.txt "$out/lib/"
 fi
-cp LICENSE NOTICE README.md "$out/"
+cp LICENSE NOTICE README.md "$PARTS/server/THIRD-PARTY-LICENSES.txt" "$out/"
 cp docs/desktop.md docs/docker.md "$out/docs/"
 # Windows does not come with the Visual C++ runtime, and the programs do not
 # start without it.

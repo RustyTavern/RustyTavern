@@ -4,7 +4,7 @@
 # Builds one part of a release archive and puts its programs in FOLDER:
 #
 #   server   rustytavern, with the web UI built into it, and on Linux also
-#            rustytavern-webview. Needs Node.js and npm for the web UI
+#            rustytavern-webview, and THIRD-PARTY-LICENSES.txt. Needs Node.js and npm for the web UI
 #   servo    rustytavern-servo, and on Windows also libEGL.dll and
 #            libGLESv2.dll, which draw its window through Direct3D
 #
@@ -36,6 +36,8 @@ case "$part" in
     npm --prefix web run build
     cargo build --release --locked -p rt-server ${target_args[@]+"${target_args[@]}"}
     cp "target/$built/rustytavern$exe" "$out/"
+    # The web client's libraries ask for their license texts to go with copies.
+    cp web/dist/THIRD-PARTY-LICENSES.txt "$out/"
     if [[ "$triple" == *linux* ]]; then
       cargo build --release --locked -p rt-webview-host ${target_args[@]+"${target_args[@]}"}
       cp "target/$built/rustytavern-webview" "$out/"
