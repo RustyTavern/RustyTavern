@@ -175,3 +175,69 @@ scenario('a second copy that adds only a memory says so', async ({ page }) => {
   await Then('the result says that a memory was added', () => expect(page.getByText('Copy finished. Added: 1 memory.', { exact: true })).toBeVisible());
   await And('not that everything was already here', () => expect(page.getByText('Everything in it was already here.')).toHaveCount(0));
 });
+
+// Issue #1360: a chat in the trash gets no memories, and they come with its
+// messages once it is restored.
+
+/**
+ * A chat that was copied before and is in the trash on the second server. On
+ * the first one it went on with a message and a memory about it.
+ */
+async function chatInTrashThere(page: Page, title: string) {
+  const { chat, book } = await chatWithBook(title);
+  const link = await linkTo(chat);
+  await openCopy(page, to.url);
+  await copyHere(page, link);
+  const copied = (await chatsOf(there)).find((c) => c.title === title)!.id;
+  const { rev } = await there.get(`/api/chats/${copied}`);
+  await there.post('/api/trash/delete', { kind: 'chat', id: copied, base_rev: rev });
+  await from.api.post(`/api/chats/${chat}/messages`, { text: 'We sailed.' });
+  const { messages } = await from.api.get(`/api/chats/${chat}`);
+  const said = messages.at(-1).id;
+  await from.api.post(`/api/memory/books/${book}/memories`, { title: 'The sea', content: 'They sailed.', ranges: [{ first: said, last: said }] });
+  return { link, copied };
+}
+
+/** The copy page opened again, without the last result on it. */
+async function copyPageAgain(page: Page) {
+  await page.reload();
+  await expect(page.getByLabel('Copy link from the other server')).toHaveValue('');
+}
+
+const memoriesOf = async (chat: number) => (await there.get<any[]>(`/api/chats/${chat}/memory`)).flatMap((b) => b.memories);
+const restoreThere = (chat: number) => there.post('/api/trash/restore', { kind: 'chat', id: chat });
+
+scenario('a copy adds no memory to a chat in the trash', async ({ page }) => {
+  const { link, copied } = await Given('a copied chat that is in the trash, and went on with a new message and a memory of it', () => chatInTrashThere(page, 'Left in the trash'));
+  await And('the copy page opened again', () => copyPageAgain(page));
+
+  await When('the chat is copied again', () => copyHere(page, link));
+
+  await Then('the result says that the chat was left in the trash', () => expect(page.getByText(/1 character or chat is in the trash here and was left there\./)).toBeVisible());
+  await And('no memory was added', () => expect(page.getByText(/Added:.*memory/)).toHaveCount(0));
+  await And('the chat does not have the memory when it is restored', async () => {
+    await restoreThere(copied);
+    expect((await memoriesOf(copied)).map((m) => m.title)).toEqual(['The gate']);
+  });
+});
+
+scenario('a memory that waited for a chat in the trash comes with its messages', async ({ page }) => {
+  const { link, copied } = await Given('a copied chat that was in the trash when it was copied again, and is restored', async () => {
+    const chat = await chatInTrashThere(page, 'Back from the trash');
+    await copyPageAgain(page);
+    await copyHere(page, chat.link);
+    await restoreThere(chat.copied);
+    return chat;
+  });
+  await And('the copy page opened again', () => copyPageAgain(page));
+
+  await When('the chat is copied once more', () => copyHere(page, link));
+
+  await Then('the result lists the message and the memory', () => expect(page.getByText(/Copy finished\. Added: .*1 message.*1 memory\b/)).toBeVisible());
+  await And('the memory covers the message', async () => {
+    const { messages } = await there.get(`/api/chats/${copied}`);
+    const said = messages.at(-1);
+    const sea = (await memoriesOf(copied)).find((m) => m.title === 'The sea');
+    expect(sea.ranges).toEqual([{ first: said.id, last: said.id }]);
+  });
+});
