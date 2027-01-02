@@ -23,7 +23,7 @@ use url::Url;
 use crate::AppState;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::ext_install::{CurrentUserExt, admin_only, change};
-use crate::net::{self, FileError, Vouch};
+use crate::net::{self, FileError, Pace, Vouch};
 
 /// This area's routes, for signed-in users. All are for admins, who are the
 /// only ones that install.
@@ -49,6 +49,8 @@ pub struct Catalog {
     /// Whoever runs the server chose the address, so it may be on the local
     /// network.
     chosen: bool,
+    /// How long a download may take; tests use a short one.
+    pub(crate) pace: Pace,
     /// Held while fetching, so that several tabs cause one download.
     cached: tokio::sync::Mutex<Option<(Instant, Arc<Vec<Entry>>)>>,
 }
@@ -77,6 +79,7 @@ impl Catalog {
         Catalog {
             url,
             chosen: true,
+            pace: Pace::BY_SIZE,
             cached: Default::default(),
         }
     }
@@ -150,7 +153,7 @@ async fn fetch(
     max: usize,
 ) -> ApiResult<Result<Vec<u8>, FileError>> {
     let client = net::file_client(&state.store, vouch, url.as_str()).await?;
-    Ok(net::get_file(&client, max).await)
+    Ok(net::get_file(&client, max, state.catalog.pace).await)
 }
 
 /// [`fetch`] for a file of an extension.

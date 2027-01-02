@@ -13,6 +13,7 @@
 //!   Redirects are not followed and system proxies are not used.
 
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use axum::Json;
@@ -245,8 +246,36 @@ async fn pinned(url: Url, origin: String, by_admin: bool) -> ApiResult<Guarded> 
     })
 }
 
-/// Longest a whole file may take.
-const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a download may take. A large file gets more time, as long as
+/// the site keeps sending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pace {
+    /// Longest wait for the site to send anything. Also the time every file
+    /// gets, whatever its size.
+    pub silence: Duration,
+    /// The slowest speed a file of the largest size can still arrive at.
+    /// `None` gives a large file no more time than a small one.
+    pub bytes_per_sec: Option<NonZeroU32>,
+}
+
+impl Pace {
+    /// The same minute for every file.
+    pub const MINUTE: Pace = Pace {
+        silence: Duration::from_secs(60),
+        bytes_per_sec: None,
+    };
+
+    /// For files that may be large: 64 KB a second, about 0.5 Mbit/s.
+    pub const BY_SIZE: Pace = Pace {
+        bytes_per_sec: NonZeroU32::new(64 << 10),
+        ..Pace::MINUTE
+    };
+
+    /// Longest a whole file of at most `max` bytes may take.
+    pub fn total(&self, _max: usize) -> Duration {
+        self.silence
+    }
+}
 
 /// Who vouches for the address of a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,7 +311,6 @@ pub async fn file_client(store: &Store, vouch: Vouch, raw: &str) -> ApiResult<Gu
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(FILE_TIMEOUT)
         .user_agent(rt_library::fetch::USER_AGENT)
         .referer(false);
     if let Some(Host::Domain(name)) = url.host() {
@@ -314,7 +342,7 @@ impl std::fmt::Display for FileError {
 }
 
 /// Downloads a file of at most `max` bytes.
-pub async fn get_file(g: &Guarded, max: usize) -> Result<Vec<u8>, FileError> {
+pub async fn get_file(g: &Guarded, max: usize, pace: Pace) -> Result<Vec<u8>, FileError> {
     use futures_util::StreamExt;
     let failed = |e: reqwest::Error| {
         FileError::Failed(if e.is_timeout() {
@@ -323,7 +351,7 @@ pub async fn get_file(g: &Guarded, max: usize) -> Result<Vec<u8>, FileError> {
             rt_http::reason(&e)
         })
     };
-    let request = g.client.get(g.url.clone()).timeout(FILE_TIMEOUT);
+    let request = g.client.get(g.url.clone()).timeout(pace.total(max));
     let res = request.send().await.map_err(failed)?;
     match res.status() {
         StatusCode::NOT_FOUND | StatusCode::GONE => return Err(FileError::Gone),

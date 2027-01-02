@@ -5,7 +5,9 @@
 //! only notify, and an update that needs more waits for each user.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use rt_ext::catalog::sha256;
 use rt_ext::manifest::MAX_SERVER_BYTES;
@@ -13,11 +15,41 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::ext_catalog::{Catalog, watch_once};
+use crate::net::Pace;
+
+/// Sends a file in pieces, with a pause before each.
+#[derive(Clone, Copy)]
+struct Drip {
+    piece: usize,
+    pause: Duration,
+    /// Then it sends nothing more, and keeps the connection open.
+    stops_after: usize,
+}
+
+impl Drip {
+    fn body(self, file: Vec<u8>) -> Body {
+        Body::from_stream(futures_util::stream::unfold(0, move |sent| {
+            let end = file.len().min(sent + self.piece);
+            let piece = axum::body::Bytes::copy_from_slice(&file[sent..end]);
+            async move {
+                if piece.is_empty() {
+                    return None;
+                }
+                if sent >= self.stops_after {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(self.pause).await;
+                Some((Ok::<_, std::io::Error>(piece), end))
+            }
+        }))
+    }
+}
 
 /// A site whose files a test can change; also counts what was asked for.
 #[derive(Clone, Default)]
 struct Site {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    slow: Arc<Mutex<BTreeMap<String, Drip>>>,
     asked: Arc<Mutex<Vec<String>>>,
     url: String,
 }
@@ -26,11 +58,19 @@ impl Site {
     async fn start() -> Site {
         let mut site = Site::default();
         let (files, asked) = (site.files.clone(), site.asked.clone());
+        let slow = site.slow.clone();
         let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
             let path = uri.path().to_string();
             asked.lock().unwrap().push(path.clone());
             let file = files.lock().unwrap().get(&path).cloned();
-            async move { file.ok_or(StatusCode::NOT_FOUND) }
+            let slow = slow.lock().unwrap().get(&path).copied();
+            async move {
+                let file = file.ok_or(StatusCode::NOT_FOUND)?;
+                Ok::<_, StatusCode>(match slow {
+                    Some(drip) => drip.body(file),
+                    None => file.into(),
+                })
+            }
         });
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         site.url = format!("http://{}", l.local_addr().unwrap());
@@ -45,6 +85,15 @@ impl Site {
     fn put_bytes(&self, path: &str, bytes: &[u8]) {
         let mut files = self.files.lock().unwrap();
         files.insert(path.into(), bytes.to_vec());
+    }
+
+    /// Sends this file slowly from now on, or at once again.
+    fn drip(&self, path: &str, drip: Option<Drip>) {
+        let mut slow = self.slow.lock().unwrap();
+        match drip {
+            Some(drip) => slow.insert(path.into(), drip),
+            None => slow.remove(path),
+        };
     }
 
     fn remove(&self, path: &str) {
@@ -75,7 +124,13 @@ impl Site {
     }
 
     async fn harness(&self, mode: AuthMode) -> Harness {
-        let catalog = Catalog::at(&format!("{}/index.json", self.url));
+        self.harness_at(mode, Pace::BY_SIZE).await
+    }
+
+    /// With other limits on the time a download may take.
+    async fn harness_at(&self, mode: AuthMode, pace: Pace) -> Harness {
+        let mut catalog = Catalog::at(&format!("{}/index.json", self.url));
+        catalog.pace = pace;
         harness_with(mode, |s| s.catalog = Arc::new(catalog)).await
     }
 }
@@ -344,6 +399,102 @@ async fn a_server_part_that_is_not_the_reviewed_one_stops_the_install() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert!(j["message"].as_str().unwrap().contains("not a WASM file"));
     assert_eq!(installed(&h).await, Value::Null);
+}
+
+/// A site may be silent for a second, and the largest server part gets this
+/// much longer in all.
+fn short(more: Duration) -> Pace {
+    let speed = MAX_SERVER_BYTES as u128 / more.as_millis() * 1000;
+    Pace {
+        silence: Duration::from_secs(1),
+        bytes_per_sec: NonZeroU32::new(speed as u32),
+    }
+}
+
+#[tokio::test]
+async fn a_slow_download_that_keeps_moving_finishes() {
+    let site = Site::start().await;
+    site.list_clock("1.0.0", GUEST, &[]);
+    let pace = short(Duration::from_secs(60));
+    let h = site.harness_at(AuthMode::Local, pace).await;
+    let pin = offered(&h).await["pin"].clone();
+    let drip = Drip {
+        piece: GUEST.len().div_ceil(12),
+        pause: Duration::from_millis(150),
+        stops_after: usize::MAX,
+    };
+    site.drip("/clock.wasm", Some(drip));
+
+    let started = Instant::now();
+    let body = install_body("op-slow-0001", json!({"catalog": "clock"}), &pin, 0);
+    let e = ok(&h, INSTALL, body).await;
+    assert_eq!(e["server"], true);
+    assert!(started.elapsed() > pace.silence, "the test was not slow");
+}
+
+#[tokio::test]
+async fn a_download_that_stops_halfway_fails_and_can_be_retried() {
+    let site = Site::start().await;
+    site.list_clock("1.0.0", GUEST, &[]);
+    let pace = short(Duration::from_secs(600));
+    let h = site.harness_at(AuthMode::Local, pace).await;
+    let pin = offered(&h).await["pin"].clone();
+    let drip = Drip {
+        piece: GUEST.len().div_ceil(4),
+        pause: Duration::ZERO,
+        stops_after: GUEST.len() / 2,
+    };
+    site.drip("/clock.wasm", Some(drip));
+
+    let body = install_body("op-slow-0001", json!({"catalog": "clock"}), &pin, 0);
+    let (s, j) = tokio::time::timeout(Duration::from_secs(60), post(&h, INSTALL, body.clone()))
+        .await
+        .expect("it ends long before the limit on the total time");
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(j["details"]["reason"], "the site stopped sending the file");
+    assert_eq!(installed(&h).await, Value::Null);
+
+    site.drip("/clock.wasm", None);
+    let e = ok(&h, INSTALL, body).await;
+    assert_eq!(installed(&h).await["rev"], e["rev"]);
+}
+
+#[tokio::test]
+async fn a_download_that_would_take_forever_ends_at_the_total_limit() {
+    let site = Site::start().await;
+    site.list_clock("1.0.0", GUEST, &[]);
+    let pace = short(Duration::from_secs(1));
+    let h = site.harness_at(AuthMode::Local, pace).await;
+    let pin = offered(&h).await["pin"].clone();
+    let drip = Drip {
+        piece: 1,
+        pause: Duration::from_millis(50),
+        stops_after: usize::MAX,
+    };
+    site.drip("/clock.wasm", Some(drip));
+
+    let started = Instant::now();
+    let body = install_body("op-slow-0001", json!({"catalog": "clock"}), &pin, 0);
+    let (s, j) = tokio::time::timeout(Duration::from_secs(60), post(&h, INSTALL, body))
+        .await
+        .expect("there is a limit on the total time");
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert_eq!(j["details"]["reason"], "it took too long");
+    assert!(
+        started.elapsed() >= Duration::from_secs(2),
+        "the size counts"
+    );
+    assert_eq!(installed(&h).await, Value::Null);
+}
+
+#[test]
+fn the_largest_server_part_arrives_at_one_megabit_per_second() {
+    let needed = Duration::from_secs(MAX_SERVER_BYTES as u64 * 8 / 1_000_000);
+    let total = Pace::BY_SIZE.total(MAX_SERVER_BYTES);
+    assert!(total > needed, "{total:?} for what needs {needed:?}");
+    assert!(total < Duration::from_secs(10 * 60), "{total:?}");
+    let small = Pace::BY_SIZE.total(rt_ext::catalog::MAX_MANIFEST_BYTES);
+    assert!(small <= Duration::from_secs(61), "{small:?}");
 }
 
 #[tokio::test]
