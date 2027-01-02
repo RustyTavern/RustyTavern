@@ -105,6 +105,7 @@ It can be at most 256 KB. One in the catalog is named in the entry (below), one 
 - **Model requests are jobs on the server.** They run behind chat replies and go on when the tab closes. Call `rt.model.list()` at the start to pick up results, and `rt.model.used(id)` when a result was dealt with. At most 4 can wait at a time.
 - **Text fields:** an `input` reports its value when the user leaves it. With `live` it also does while they pause typing, so a closed tab loses nothing. `rows` sets the height of a `multiline` one (SDK 0.1.2).
 - **`rt.model.estimateTokens(text)`** is a quick estimate made in the browser, not the count of the user's model (SDK 0.1.2).
+- **A message has its text twice.** Draw `message.shown` (SDK 0.1.4): the names are filled in, as in the chat. Use it to count, search or ask a model too. `message.text` is the text as stored, with `{{user}}` and `{{char}}`. Start from that one for `rt.chat.edit`, or the names are written into the message for good. Other macros, such as `{{random}}`, stay as written in both.
 - **Chats:** an extension works on chats that are on screen, or on the one used last while its panel covers it.
 - **Limits:** 50 calls at once, then 100 per second; three toasts in five seconds; 2000 nodes in a panel. Storage limits are in [extension-storage.md](extension-storage.md). An extension that does not answer for 3 seconds is stopped, so split long work up.
 - **Full access** extensions get the same `rt` and the page as well. The page's own code is not an API and changes without notice.
@@ -127,7 +128,7 @@ A message renderer (SDK 0.1.1, needs `ui:message-renderer` and `chat:read`) show
 ```js
 await rt.ui.messageRenderer({
   id: 'length',
-  mount: (slot) => slot.render([{ type: 'badge', text: `${slot.message.text.length} characters` }]),
+  mount: (slot) => slot.render([{ type: 'badge', text: `${slot.message.shown.length} characters` }]),
 });
 ```
 
@@ -136,7 +137,7 @@ A chat can be thousands of messages long, and only the rows near the screen exis
 | Call | When | What to do |
 |---|---|---|
 | `mount(slot)` | The message came into view | Draw it, or draw nothing |
-| `update(slot)` | It was edited, hidden, shows another alternate reply, or is being written | Draw it again. Left out: `mount` is called again |
+| `update(slot)` | It was edited, hidden, shows another alternate reply, is being written, or the persona was renamed or switched | Draw it again. Left out: `mount` is called again |
 | `unmount(slot)` | It left view | Stop timers, forget the slot |
 
 What the app promises:

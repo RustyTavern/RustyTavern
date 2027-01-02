@@ -132,6 +132,10 @@ export class ChatState {
   private shown = new Set<string>();
   private loaded = false;
   private nameAsked = 0;
+  /** The newest load, for those who wait for it. */
+  private load: Promise<void> = Promise.resolve();
+  /** The names last told to `namesListeners`, as one value to compare. */
+  private named: string | null = null;
   private reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(id: number) {
@@ -142,13 +146,17 @@ export class ChatState {
     return `chat:${this.id}`;
   }
 
-  /** Loads the newest page the first time the chat is shown. */
+  /** Loads the newest page the first time the chat is needed. Asked twice at once, both wait for it. */
   async ensureLoaded(): Promise<void> {
-    if (this.loaded || this.loading) return;
-    await this.reload();
+    if (this.loaded) return;
+    await (this.loading ? this.load : this.reload());
   }
 
-  async reload(): Promise<void> {
+  reload(): Promise<void> {
+    return (this.load = this.fetchNewest());
+  }
+
+  private async fetchNewest(): Promise<void> {
     this.loading = true;
     try {
       let v: ChatView;
@@ -165,6 +173,8 @@ export class ChatState {
       this.error = null;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
+      // Who asked meanwhile got no names, so they are news when they come.
+      this.named ??= '';
     } finally {
       this.loading = false;
     }
@@ -261,6 +271,7 @@ export class ChatState {
     this.messages = v.messages;
     this.hasMore = v.has_more;
     void this.countEarlier();
+    this.tellNames();
   }
 
   /** A `chat` sync event for this chat. */
@@ -349,13 +360,22 @@ export class ChatState {
     return fillNames(text, char, this.userName);
   }
 
+  /** A renamed persona or character changes what messages say, with no event of the chat. */
+  private tellNames(): void {
+    const before = this.named;
+    this.named = JSON.stringify([this.userName, this.activeMembers[0]?.name]);
+    if (before !== null && before !== this.named) for (const fn of namesListeners) fn(this.id);
+  }
+
   /** The persona of this chat may have changed. */
   async refreshUserName(): Promise<void> {
     if (!this.loaded) return;
     const asked = ++this.nameAsked;
     try {
       const p = await http.get<{ name: string } | null>(`/api/chats/${this.id}/persona`);
-      if (asked === this.nameAsked) this.userName = p?.name ?? 'You';
+      if (asked !== this.nameAsked) return;
+      this.userName = p?.name ?? 'You';
+      this.tellNames();
     } catch {
       // The next load of the chat brings it.
     }
@@ -827,6 +847,13 @@ export class ChatState {
 }
 
 const open = new Map<number, ChatState>();
+
+const namesListeners = new Set<(chatId: number) => void>();
+
+/** Calls `fn` when the names shown in an open chat's messages changed. */
+export function onNamesChange(fn: (chatId: number) => void): void {
+  namesListeners.add(fn);
+}
 
 /** Open chats with this character as a member: a card edit changes their "newer version" notice. */
 export function chatsWithCharacter(characterId: number): ChatState[] {

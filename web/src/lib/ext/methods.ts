@@ -6,7 +6,7 @@
 import { app } from '../app.svelte';
 import { ApiError, NetworkError, http, newOpId, qs } from '../api/http';
 import type { CardFields, Entry, ExtDoc, ExtDocPage, ExtHit, Extension, Generation, HistoryPage, Message } from '../api/types';
-import { knownChat, textOf } from '../chat/chat.svelte';
+import { chatState, knownChat, textOf } from '../chat/chat.svelte';
 import { findCommand } from '../chat/commands';
 import { t } from '../i18n/index.svelte';
 import { type Connection, type Method, method } from './connection';
@@ -98,12 +98,16 @@ function chatFor(chatId: number | undefined): number {
 /** A message in the SDK's words. */
 export function message(c: Context, m: Message) {
   c.seen.set(m.id, m.chat_id);
+  const chat = knownChat(m.chat_id);
+  const text = textOf(m);
   return {
     id: m.id,
     rev: m.rev,
     author: m.author_kind,
     name: m.author_name,
-    text: textOf(m),
+    text,
+    // A chat that could not be loaded has no names, and would leave holes.
+    shown: chat?.userName ? chat.shownText(m) : text,
     hidden: m.hidden,
     writing: m.status === 'queued' || m.status === 'streaming',
   };
@@ -256,7 +260,10 @@ export const METHODS = new Map<string, Method<Context>>([
   [
     'chat.history',
     method('chat:read', obj({}, { chatId: int(1), from: int(1), dir: oneOf('before', 'after'), limit: int(1, 200) }), async (c: Context, p) => {
-      const page = await http.get<HistoryPage>(`${base(c)}/chats/${chatFor(p.chatId)}/history${qs({ from: p.from, dir: p.dir, limit: p.limit })}`);
+      const chat = chatFor(p.chatId);
+      const page = await http.get<HistoryPage>(`${base(c)}/chats/${chat}/history${qs({ from: p.from, dir: p.dir, limit: p.limit })}`);
+      // An extension can start before the page has the names.
+      await chatState(chat).ensureLoaded();
       return { messages: page.messages.map((m) => message(c, m)), prev: page.prev, next: page.next };
     }),
   ],

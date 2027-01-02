@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http } from '../api/http';
 import type { Changed, ChatEventPayload, ChatView, Message } from '../api/types';
 import { outbox } from '../sync/outbox';
-import { ChatState } from './chat.svelte';
+import { ChatState, onNamesChange } from './chat.svelte';
 
 const msg = (id: number, parent_id: number | null, text = `m${id}`, rev = 1): Message =>
   ({
@@ -153,5 +153,40 @@ describe('the numbers of messages', () => {
     const c = await loaded(gets, view(5, [msg(13, 12)], true));
     gets.get.mockRejectedValue(new Error('offline'));
     await expect(c.numbered(1, 1)).rejects.toThrow('could not be loaded');
+  });
+});
+
+describe('the names in a chat', () => {
+  const named = (user_name: string) => ({ ...view(1, []), user_name });
+
+  it('are there for everyone who waited for the first load', async () => {
+    const gets = heldGets();
+    const c = new ChatState(1);
+    void c.reload();
+    const waited = c.ensureLoaded().then(() => c.userName);
+    gets.answer(named('Rin'));
+    expect(await waited).toBe('Rin');
+    expect(gets.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('are told when they change, and when they come after a load that failed', async () => {
+    const told: number[] = [];
+    onNamesChange((id) => told.push(id));
+    const get = vi.spyOn(http, 'get');
+    const c = new ChatState(1);
+    get.mockResolvedValue(named('Rin'));
+    await c.reload();
+    await c.reload();
+    expect(told).toEqual([]);
+    get.mockResolvedValue({ name: 'Robin' });
+    await c.refreshUserName();
+    expect(told).toEqual([1]);
+
+    const late = new ChatState(2);
+    get.mockRejectedValueOnce(new Error('offline'));
+    await late.reload();
+    get.mockResolvedValue(named('Rin'));
+    await late.reload();
+    expect(told).toEqual([1, 2]);
   });
 });

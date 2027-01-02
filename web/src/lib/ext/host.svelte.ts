@@ -6,7 +6,7 @@
 import { app, errText } from '../app.svelte';
 import { http } from '../api/http';
 import type { ChatEventPayload, ExtDocsEvent, ExtStateEvent, Extension, ExtensionCode, Generation, GenerationEvent } from '../api/types';
-import { knownChat } from '../chat/chat.svelte';
+import { knownChat, onNamesChange } from '../chat/chat.svelte';
 import { setExtraCommands } from '../chat/commands';
 import { t } from '../i18n/index.svelte';
 import { Connection } from './connection';
@@ -72,7 +72,7 @@ class Host {
           break;
         case 'chat': {
           const { chat_id: chatId } = e.payload as ChatEventPayload;
-          if (chatsInReach().includes(chatId)) this.tell('chat:read', 'chat.change', { chatId });
+          this.chatChanged(chatId);
           break;
         }
         case 'ext_state': {
@@ -92,6 +92,7 @@ class Host {
         }
       }
     });
+    onNamesChange((chatId) => this.chatChanged(chatId));
     app.onReload(() => {
       void this.load();
       for (const r of this.running.values()) void this.missedJobs(r);
@@ -217,6 +218,10 @@ class Host {
     if (!m) return null;
     c.seen.set(m.id, m.chat_id);
     return may(c.extension, 'chat:read') ? message(c, m) : null;
+  }
+
+  private chatChanged(chatId: number): void {
+    if (chatsInReach().includes(chatId)) this.tell('chat:read', 'chat.change', { chatId });
   }
 
   private tell(permission: string, event: string, data: unknown): void {

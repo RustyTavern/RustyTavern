@@ -13,5 +13,5 @@
 </script>
 
 {#each registry.renderers as r (`${r.extension} ${r.id}`)}
-  <MessageView renderer={r} m={row.m} {inReach} />
+  <MessageView renderer={r} m={row.m} chat={row.chat} {inReach} />
 {/each}
