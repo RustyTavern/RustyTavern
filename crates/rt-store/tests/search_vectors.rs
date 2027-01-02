@@ -782,3 +782,31 @@ async fn a_failed_reply_is_indexed_when_the_model_has_nothing_to_add() {
     })
     .await;
 }
+
+/// From before the notes: all were out, and a job that wrote nothing tells
+/// nothing new.
+#[tokio::test]
+async fn nothing_comes_in_when_it_is_not_known_which_one_failed_and_continuing_gets_no_text() {
+    for how in NO_TEXT {
+        alternates(move |c, user| {
+            fail(c, user, "half");
+            c.execute("UPDATE messages SET failed_swipes = NULL", [])
+                .unwrap();
+            continue_without_text(c, user, how);
+            assert_eq!(to_index(c, user), Vec::<String>::new(), "{how:?}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_reply_the_model_had_nothing_to_add_to_stays_whole_when_an_edit_is_undone() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        write(c, user, GenKind::Continue, End::Done, "");
+        edit(c, user, &new_text("other"));
+        edit(c, user, &new_text("half"));
+        assert_eq!(to_index(c, user), ["good", "half"]);
+    })
+    .await;
+}
