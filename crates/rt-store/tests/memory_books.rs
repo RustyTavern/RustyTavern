@@ -1442,6 +1442,42 @@ async fn copy_takes_a_memory_whose_range_was_cut_up_to_the_last_message_it_cover
     .await;
 }
 
+/// All it covered was deleted, and it is set to cover what is right before.
+#[tokio::test]
+async fn copy_takes_a_memory_moved_to_the_messages_before_the_deleted_ones() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids[2..]);
+        delete(c, u, chat, &ids[2..]);
+        cover(c, u, &m, covers(ids[0], ids[1]));
+        let scene = pairs(&[("scene", true)]);
+        assert_eq!(held(c, u, chat, ids[1]).1, scene);
+        c.execute(
+            "UPDATE messages SET deleted_at = NULL WHERE id IN (?1, ?2)",
+            params![ids[2], ids[3]],
+        )?;
+        assert_eq!(held(c, u, chat, ids[1]).1, scene, "restored");
+        Ok(())
+    })
+    .await;
+}
+
+/// With a live message in between, the deleted one comes after the end of the
+/// copy, as for any memory that tells of it (#1165, #1238).
+#[tokio::test]
+async fn copy_leaves_a_memory_behind_whose_cut_off_message_comes_later() {
+    with(|c, u, _, _, chat| {
+        let ids = ["One", "Two", "Three", "Four"].map(|t| say(c, u, chat, t));
+        let m = scene(c, u, chat, &ids);
+        delete(c, u, chat, &ids[3..]);
+        cover(c, u, &m, covers(ids[0], ids[1]));
+        assert_eq!(held(c, u, chat, ids[1]).1, []);
+        assert_eq!(held(c, u, chat, ids[2]).1, pairs(&[("scene", true)]));
+        Ok(())
+    })
+    .await;
+}
+
 /// What a source tells of can reach into what another source covers. The arc
 /// still tells of all that the one left behind does.
 #[tokio::test]
