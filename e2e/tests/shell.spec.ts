@@ -178,7 +178,7 @@ test('Ctrl+Tab steps through tabs, Ctrl+W closes one, Ctrl+Shift+W closes all', 
   await openChat(page, 0);
   await openChat(page, 1);
   await openChat(page, 2);
-  const tabs = page.locator('[role="tablist"] [role="tab"]');
+  const tabs = page.locator('.bar [role="tab"]');
   await expect(tabs).toHaveCount(3);
   const selected = () => tabs.evaluateAll((els) => els.findIndex((e) => e.getAttribute('aria-selected') === 'true'));
   const start = await selected();

@@ -8,7 +8,7 @@
   import { trashChat } from '../lib/chat/trashChat';
   import { unread } from '../lib/chat/unread.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { closable } from '../lib/ui/back.svelte';
+  import { menu } from '../lib/ui/arrowKeys';
   import ChatBulkBar from './ChatBulkBar.svelte';
   import ChatShelves from './ChatShelves.svelte';
   import NewChat from './NewChat.svelte';
@@ -48,11 +48,8 @@
   let newGroup = $state(false);
   let newChat = $state(false);
   let plus = $state(false);
-  let plusButton = $state<HTMLButtonElement>();
-  // The menu item is gone once it is chosen; the dialog gives focus back to the + button.
   function choose(open: () => void) {
     plus = false;
-    plusButton?.focus();
     open();
   }
   let shelves = $state(false);
@@ -113,9 +110,9 @@
 <div class="head">
   <input type="search" placeholder={t('shell.chats.search')} bind:value={q} aria-label={t('shell.chats.search')} />
   <div class="plus">
-    <button class="icon" bind:this={plusButton} title={t('shell.chats.new')} aria-label={t('shell.chats.new')} aria-haspopup="menu" aria-expanded={plus} onclick={() => (plus = !plus)}>+</button>
+    <button class="icon" title={t('shell.chats.new')} aria-label={t('shell.chats.new')} aria-haspopup="menu" aria-expanded={plus} onclick={() => (plus = !plus)}>+</button>
     {#if plus}
-      <div class="menu" role="menu" {@attach closable(() => (plus = false))}>
+      <div class="menu" role="menu" {@attach menu(() => (plus = false))}>
         <button role="menuitem" onclick={() => choose(() => (newChat = true))}>{t('shell.chats.newChat')}</button>
         <button role="menuitem" onclick={() => choose(() => (newGroup = true))}>{t('shell.chats.newGroup')}</button>
       </div>

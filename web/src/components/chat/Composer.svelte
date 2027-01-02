@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script lang="ts">
   import ExpandBox from '../ui/ExpandBox.svelte';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { menu as menuKeys } from '../../lib/ui/arrowKeys';
   import { onMount } from 'svelte';
   import { clearDraft, loadDraft, saveDraft } from '../../lib/chat/drafts';
   import { completion, findCommand, isCommand, suggest, type CommandSpec } from '../../lib/chat/commands';
@@ -292,9 +292,9 @@
     <div class="commands none muted" role="status">{t('chat.composer.noMatch', { text })}</div>
   {/if}
   <div class="menu-wrap">
-    <button class="icon" aria-label={t('chat.composer.more')} aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" /></button>
+    <button class="icon" aria-label={t('chat.composer.more')} aria-haspopup="menu" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" /></button>
     {#if menu}
-      <div class="menu" role="menu" {@attach closable(() => (menu = false))}>
+      <div class="menu" role="menu" {@attach menuKeys(() => (menu = false))}>
         <button role="menuitem" disabled={!addable} onclick={() => ((menu = false), add())}>{t('chat.composer.addOnly')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('continue'))}>{t('chat.composer.continue')}</button>
         <button role="menuitem" onclick={() => ((menu = false), ongenerate('impersonate'))}>{t('chat.composer.impersonate')}</button>

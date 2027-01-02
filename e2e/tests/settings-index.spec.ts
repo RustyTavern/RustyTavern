@@ -162,7 +162,7 @@ test('closing Settings asks about unsaved changes on a page that is not in front
   await page.getByRole('textbox', { name: 'Custom CSS' }).fill('body { color: red; }');
   if (phone()) await page.getByRole('button', { name: 'All settings' }).click();
   await indexRow(page, 'Keyboard').click();
-  await tabs(page).nth(0).getByRole('button', { name: /close/i }).click();
+  await page.locator('.bar .tab').nth(0).getByRole('button', { name: /close/i }).click();
   const ask = page.getByRole('alertdialog').or(page.getByRole('dialog'));
   await expect(ask).toContainText('Custom CSS');
   await ask.getByRole('button', { name: /discard/i }).click();

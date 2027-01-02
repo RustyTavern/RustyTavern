@@ -4,7 +4,7 @@
 <script lang="ts">
   import Select from '../ui/Select.svelte';
   import { askConfirm, askText } from '../../lib/ui/dialog.svelte';
-  import { closable } from '../../lib/ui/back.svelte';
+  import { menu } from '../../lib/ui/arrowKeys';
   import { app, errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
   import type { ChatState } from '../../lib/chat/chat.svelte';
@@ -134,7 +134,7 @@
 <div class="wrap">
   <button class="icon" aria-label={menuLabel} title={attention || memories ? menuLabel : undefined} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" />{#if attention || memories}<span class="dot corner" data-testid="summary-dot"></span>{/if}</button>
   {#if open}
-    <div class="menu" role="menu" {@attach closable(() => (open = false))}>
+    <div class="menu" role="menu" {@attach menu(() => (open = false))}>
       <button role="menuitem" onclick={() => ((open = false), search.open({ kind: 'chat', id: chat.id, title: app.chatTitle(chat.id) }))}>{t('chat.menu.search')}</button>
       <button role="menuitem" onclick={rename}>{t('chat.menu.rename')}</button>
       <button role="menuitem" onclick={duplicate}>{t('chat.menu.copy')}</button>
