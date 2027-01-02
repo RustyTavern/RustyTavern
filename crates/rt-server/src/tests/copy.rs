@@ -386,11 +386,9 @@ async fn a_memory_in_the_trash_there_is_not_counted_as_added() {
     let (id, rev): (i64, i64) = b
         .store
         .read(|c| {
-            Ok(
-                c.query_row("SELECT id, rev FROM memory_entries", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?,
-            )
+            Ok(c.query_row("SELECT id, rev FROM memory_entries", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?)
         })
         .await
         .unwrap();
