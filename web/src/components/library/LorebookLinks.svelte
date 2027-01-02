@@ -222,7 +222,7 @@
   .small { font-size: var(--text-sm); margin: 0; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; border-radius: var(--radius-sm); background: var(--bg-2); font-size: var(--text-md); }
-  li.off .name { text-decoration: line-through; opacity: 0.6; }
+  li.off .name { color: var(--muted); text-decoration: line-through; }
   .name { flex: 1; min-width: 8em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
   .chip { font-size: var(--text-xs); padding: 1px 8px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
   .prio { width: 5em; text-align: right; }

@@ -122,7 +122,7 @@
   .entry { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px; display: grid; gap: 6px; }
   .book { display: contents; }
   .entry.lit { outline: 2px solid var(--accent); }
-  .entry.off { opacity: 0.6; }
+  .entry.off :is(input, textarea) { color: var(--muted); }
   .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: var(--text-md); }
   .title { flex: 1; min-width: 140px; font-weight: 600; }
   .opts { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--text-md); align-items: center; }
