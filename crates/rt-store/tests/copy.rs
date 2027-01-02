@@ -2976,3 +2976,147 @@ async fn who_hears_a_message_goes_along() {
     };
     assert_eq!((own(mira), own(borin)), (false, true));
 }
+
+/// Moves the chat on the other server to the trash and, on the sender,
+/// writes a message with a scene about it.
+async fn a_new_scene_for_a_chat_in_the_trash() -> Twice {
+    let t = Twice::new().await;
+    let (chat, there) = (t.a.chat, t.there);
+    t.b.w(move |c, u| {
+        let rev = conv::chat_rev(c, u, there)?;
+        trash::delete(c, u, Kind::Chat, there, rev)
+    })
+    .await;
+    t.a.server.w(move |c, u| Ok(new_scene(c, u, chat))).await;
+    t
+}
+
+/// A new message, and "Scene 3." that covers it.
+fn new_scene(c: &Connection, user: i64, chat: i64) -> i64 {
+    let said = say(c, user, chat, "We sailed.", None);
+    let book = memory_books::in_scope(c, user, SettingScope::Chat(chat)).unwrap()[0].id;
+    let covers = Range {
+        first: said,
+        last: said,
+    };
+    memory(c, user, book, "Scene 3.", &[covers])
+}
+
+#[tokio::test]
+async fn a_chat_in_the_trash_gets_no_memories() {
+    let t = a_new_scene_for_a_chat_in_the_trash().await;
+    let before = t.b.count("memory_entries").await;
+    for _ in 0..2 {
+        let sent = t.a.server.send(t.a.one_chat()).await;
+        let report = t.b.receive(sent).await.unwrap();
+        assert_eq!(
+            (report.in_trash, report.messages, report.memories),
+            (1, 0, 0)
+        );
+        assert_eq!(t.b.count("memory_entries").await, before);
+    }
+}
+
+#[tokio::test]
+async fn a_memory_that_waited_for_a_chat_in_the_trash_comes_with_its_messages() {
+    let t = a_new_scene_for_a_chat_in_the_trash().await;
+    let there = t.there;
+    t.again().await;
+    t.b.w(move |c, u| trash::restore(c, u, Kind::Chat, there))
+        .await;
+    let sent = t.a.server.send(t.a.one_chat()).await;
+    let report = t.b.receive(sent).await.unwrap();
+    assert_eq!((report.messages, report.memories), (1, 1));
+    let head = t.b.head(there).await;
+    assert_eq!(head.1, "We sailed.");
+    let m = t.b.w(|c, u| Ok(with_text(c, u, "Scene 3."))).await;
+    let covers = Range {
+        first: head.0,
+        last: head.0,
+    };
+    assert_eq!((m.chat_id, m.ranges), (Some(there), vec![covers]));
+}
+
+/// The book is about that chat at the sender, so its new memories are too.
+#[tokio::test]
+async fn a_book_moved_away_from_a_chat_in_the_trash_gets_none_of_its_memories() {
+    let t = a_new_scene_for_a_chat_in_the_trash().await;
+    let there = t.there;
+    t.b.w(move |c, u| {
+        let (book, rev, who) = c.query_row(
+            "SELECT b.id, b.rev, m.character_id FROM memory_books b
+             JOIN chat_members m ON m.chat_id = b.scope_id
+             WHERE b.scope_kind = 'chat' AND b.scope_id = ?1",
+            [there],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let patch = memory_books::BookPatch {
+            scope: Some(SettingScope::Character(who)),
+            ..memory_books::BookPatch::default()
+        };
+        memory_books::update(c, u, book, rev, &patch)
+    })
+    .await;
+    let before = t.b.count("memory_entries").await;
+    t.again().await;
+    assert_eq!(t.b.count("memory_entries").await, before);
+}
+
+#[tokio::test]
+async fn a_book_moved_to_a_chat_in_the_trash_gets_no_memories() {
+    let t = Twice::new().await;
+    let (chat, there) = (t.a.chat, t.there);
+    t.b.w(move |c, u| {
+        let book = memory_books::in_scope(c, u, SettingScope::Chat(there))?.remove(0);
+        let who = c.query_row(
+            "SELECT character_id FROM chat_members WHERE chat_id = ?1",
+            [there],
+            |r| r.get(0),
+        )?;
+        let other = conv::create_chat(c, u, who, None)?.chat_id;
+        let patch = memory_books::BookPatch {
+            scope: Some(SettingScope::Chat(other)),
+            ..memory_books::BookPatch::default()
+        };
+        memory_books::update(c, u, book.id, book.rev, &patch)?;
+        let rev = conv::chat_rev(c, u, other)?;
+        trash::delete(c, u, Kind::Chat, other, rev)
+    })
+    .await;
+    t.a.server.w(move |c, u| Ok(new_scene(c, u, chat))).await;
+    let before = t.b.count("memory_entries").await;
+    t.again().await;
+    assert_eq!(t.b.count("memory_entries").await, before);
+}
+
+/// Her book gets the arc, which still knows that it was made from a scene in
+/// the book of the chat.
+#[tokio::test]
+async fn an_arc_in_her_book_finds_its_scene_of_a_chat_in_the_trash() {
+    let t = a_new_scene_for_a_chat_in_the_trash().await;
+    let (chat, mira, scenes) = (t.a.chat, t.a.mira, t.scenes);
+    t.a.server
+        .w(move |c, u| {
+            let arc = combine(c, u, chat, &scenes, "Arc.");
+            let own = memories::memory(c, u, arc)?.book_id;
+            let hers = memory_books::in_scope(c, u, SettingScope::Character(mira))?[0].id;
+            let move_to = |id, book| {
+                let patch = MemoryPatch {
+                    book_id: Some(book),
+                    ..MemoryPatch::default()
+                };
+                let rev = memories::memory(c, u, id)?.rev;
+                memories::update(c, u, id, rev, &patch)
+            };
+            // The scenes go along with the arc. One can go back while the
+            // arc is in the trash.
+            move_to(arc, hers)?;
+            delete(c, u, "Arc.");
+            move_to(scenes[0], own)?;
+            trash::restore(c, u, Kind::Memory, arc)
+        })
+        .await;
+    t.again().await;
+    let arc = t.b.w(|c, u| Ok(with_text(c, u, "Arc."))).await;
+    assert_eq!(arc.made_from.len(), 2);
+}

@@ -34,7 +34,7 @@ Nothing on the receiving server is changed or replaced. A copy adds what is miss
 - A tracker that is already there keeps its fields and its switch in each chat. New messages bring their states, and a state changed on the receiving server stays.
 - A combined memory that is new there turns off the memories it was made from, as it did on the sending side. If one of those was changed on the receiving server or is in another book there, or another memory there already stands for it, they all stay as they are and the combined memory arrives turned off. So it does when it is about messages of a chat that is not in the copy and they still cover those messages there. A memory it was made from that is in the trash on the sending side does not come along, so its part of the story is only in the combined memory then.
 - A record that was edited since the last copy is counted in the result and kept as it is here.
-- A character or chat in the trash stays there. One deleted for good is copied again.
+- A character or chat in the trash stays there. New memories in the book of a chat in the trash wait with its messages, and come along with the next copy after it is restored. One deleted for good is copied again.
 - The receiving server's tag rules apply, as in any import.
 
 Before anything is added the database is backed up (`before-copy` in the backups list), and everything is added in one step. A copy that breaks off, is stopped or turns out damaged adds nothing and can be run again. Images that were already unpacked stay in the image store, where the next try finds them.
