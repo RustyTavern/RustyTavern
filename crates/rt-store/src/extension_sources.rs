@@ -48,6 +48,7 @@ pub struct Watched {
     pub user_id: Option<i64>,
     pub version: String,
     pub needs: Vec<String>,
+    pub every_minutes: Option<i64>,
 }
 
 /// The version a source offers.
@@ -125,7 +126,8 @@ pub(crate) fn view(
 /// ago first.
 pub fn due(conn: &Connection, age_secs: i64) -> Result<Vec<Watched>> {
     let mut st = conn.prepare_cached(
-        "SELECT s.extension, s.kind, s.url, s.sha256, s.user_id, e.version, e.needs
+        "SELECT s.extension, s.kind, s.url, s.sha256, s.user_id, e.version, e.needs,
+                e.every_minutes
          FROM extension_sources s JOIN extensions e ON e.id = s.extension
          WHERE s.checked_at <= ?1 ORDER BY s.checked_at, s.extension",
     )?;
@@ -140,6 +142,7 @@ pub fn due(conn: &Connection, age_secs: i64) -> Result<Vec<Watched>> {
             user_id: r.get(4)?,
             version: r.get(5)?,
             needs: extensions::list(&r.get::<_, String>(6)?),
+            every_minutes: r.get(7)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

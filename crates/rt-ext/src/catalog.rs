@@ -716,6 +716,7 @@ mod tests {
             user_id: None,
             version: version.into(),
             needs: needs.iter().map(|n| n.to_string()).collect(),
+            every_minutes: None,
         };
         let update = |w: &Watched| matches!(p.compare(w), Checked::Update(_));
         assert!(!update(&installed("1.2.0", b"code", &["storage"])));
@@ -724,6 +725,30 @@ mod tests {
         assert!(update(&installed("1.2.0", b"old", &["storage"])));
         assert!(update(&installed("1.2.0", b"code", &[])));
         assert!(!update(&installed("2.0.0", b"new", &[])));
+    }
+
+    #[test]
+    fn another_interval_is_an_update_unless_the_version_is_older() {
+        let every = |minutes: i64| {
+            let mut e = clock(json!({}));
+            e["manifest"]["server"]["every_minutes"] = json!(minutes);
+            e["manifest"]["permissions"] = json!(["hook:schedule"]);
+            index(json!([e])).remove(0).package.unwrap()
+        };
+        let p = every(1440);
+        let installed = |version: &str| Watched {
+            id: "clock".into(),
+            origin: rt_store::extension_sources::Origin::Catalog,
+            sha256: p.sha256(),
+            user_id: None,
+            version: version.into(),
+            needs: p.about.needs.clone(),
+            every_minutes: Some(1440),
+        };
+        assert_eq!(p.compare(&installed("1.2.0")), Checked::Current);
+        let found = every(5).compare(&installed("1.2.0"));
+        assert!(matches!(found, Checked::Update(_)), "{found:?}");
+        assert_eq!(every(5).compare(&installed("2.0.0")), Checked::Current);
     }
 
     #[test]

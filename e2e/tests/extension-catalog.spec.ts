@@ -12,6 +12,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { type TestExtension, clockDir, extension, find, uninstall } from '../lib/extensions.ts';
 import { type Env, seededServer } from '../lib/fixtures.ts';
 import { cleanScratch } from '../lib/server.ts';
+import { And, Given, scenario, Then, When } from '../lib/scenario.ts';
 import { indexRow, openSettings } from '../lib/settings.ts';
 
 let env: Env;
@@ -216,4 +217,79 @@ test('one with a server part, from the catalog and from an address', { tag: '@ph
   await consent.getByRole('button', { name: 'Cancel' }).click();
   await expect(card(page, 'Story clock')).toContainText(`From ${origin}/clock/manifest.json`);
   expect(await find(env.api, 'story-clock')).toMatchObject({ server: true, enabled: false });
+});
+
+/** Lists the Story clock with work that runs every so many minutes. Only that differs. */
+function listClock(every_minutes: number) {
+  const read = (name: string) => readFileSync(join(clockDir, name));
+  const manifest = JSON.parse(String(read('manifest.json')));
+  manifest.server.every_minutes = every_minutes;
+  manifest.permissions.push('hook:schedule');
+  list({ manifest, code: String(read('main.js')), server: read('server.wasm').toString('base64') });
+}
+
+/** The server fetches the catalog again, and answers what it offers. */
+const freshOffer = async () => (await env.api.get<any>('/api/extension-catalog?fresh=true')).offers[0];
+
+async function lookAtClock(page: Page) {
+  await openExtensions(page);
+  await page.getByRole('button', { name: 'Browse the catalog…' }).click();
+  await page.getByRole('button', { name: 'Look at Story clock' }).click();
+}
+
+scenario('the install dialog says how often an extension runs by itself', { tag: '@phone' }, async ({ page }) => {
+  await Given('a catalog extension that runs every 24 hours', async () => {
+    listClock(1440);
+    await freshOffer();
+  });
+  await When('an admin looks at it', () => lookAtClock(page));
+  await Then('the dialog says that it runs by itself every 24 hours', () =>
+    expect(page.getByRole('dialog', { name: 'Install Story clock?' })).toContainText('Runs by itself every 24 hours.'),
+  );
+});
+
+scenario('an update that only changes the interval is reported and says so', { tag: '@phone' }, async ({ page }) => {
+  await Given('an installed extension that runs every 24 hours', async () => {
+    listClock(1440);
+    const { pin } = await freshOffer();
+    await env.api.post('/api/extension-offers/install', { from: { catalog: 'story-clock' }, pin, base_rev: 0 });
+  });
+  await And('a catalog with the same version and files that runs every 5 minutes', () => listClock(5));
+  await When('the admin checks for updates', async () => {
+    await openExtensions(page);
+    await page.getByRole('button', { name: 'Check for updates' }).click();
+  });
+  const dialog = page.getByRole('dialog', { name: /Story clock/ });
+  await Then('an update is reported', () => expect(card(page, 'Story clock')).toContainText('Version 1.0.0 is available.'));
+  await And('its dialog says every 5 minutes', async () => {
+    await card(page, 'Story clock').getByRole('button', { name: 'Look at the update of Story clock' }).click();
+    await expect(dialog).toContainText('Runs by itself every 5 minutes.');
+  });
+  await And('once it is installed the next check finds nothing', async () => {
+    await dialog.getByRole('button', { name: 'Replace' }).click();
+    await expect.poll(async () => (await find(env.api, 'story-clock')).every_minutes).toBe(5);
+    await page.getByRole('dialog', { name: 'Turn on Story clock?' }).getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Check for updates' }).click();
+    await expect(page.getByText('No updates found')).toBeVisible();
+  });
+});
+
+scenario('an interval that changes while the dialog is open is shown before installing', async ({ page }) => {
+  const dialog = page.getByRole('dialog', { name: 'Install Story clock?' });
+  await Given('a dialog for an extension that runs every 24 hours', async () => {
+    listClock(1440);
+    await freshOffer();
+    await lookAtClock(page);
+    await expect(dialog).toBeVisible();
+  });
+  await And('a source that now has every 5 minutes', async () => {
+    listClock(5);
+    await freshOffer();
+  });
+  await When('the admin presses Install', () => dialog.getByRole('button', { name: 'Install' }).click());
+  await Then('the dialog says that it changed, and every 5 minutes', async () => {
+    await expect(dialog.getByRole('alert')).toContainText('changed while you were reading');
+    await expect(dialog).toContainText('Runs by itself every 5 minutes.');
+  });
+  await And('nothing is installed', async () => expect(await find(env.api, 'story-clock')).toBeUndefined());
 });
