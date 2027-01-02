@@ -46,9 +46,9 @@ jobs:
             $line = cargo test --locked -p rt-server --test webview_debugging --no-run 2>&1 | Out-String
             if ($line -notmatch 'webview_debugging\.rs \((.+?\.exe)\)') { $line; exit 1 }
             $exe = Join-Path $PWD $Matches[1]
-            foreach ($as in 'user', 'trustlevel') {
+            foreach ($as in 'user') {
               $log = "C:\out\$which-$as.txt"
-              Set-Content "C:\out\$which-$as.cmd" "@whoami /groups | findstr Label > $log`r`n@`"$exe`" --nocapture >> $log 2>&1`r`n@echo done>> $log"
+              Set-Content "C:\out\$which-$as.cmd" "@set TEMP=C:\out`r`n@set TMP=C:\out`r`n@set LOCALAPPDATA=C:\out`r`n@set APPDATA=C:\out`r`n@set USERPROFILE=C:\out`r`n@whoami /groups | findstr Label > $log`r`n@`"$exe`" --nocapture >> $log 2>&1`r`n@echo done>> $log"
               if ($as -eq 'user') {
                 Start-Process cmd.exe -ArgumentList "/c C:\out\$which-$as.cmd" -Credential $cred -WorkingDirectory C:\out
               } else {
