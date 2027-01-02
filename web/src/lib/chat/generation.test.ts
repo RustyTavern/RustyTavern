@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http } from '../api/http';
 import type { Generation } from '../api/types';
 import { GenQueue, isReply } from './generation.svelte';
@@ -43,5 +43,56 @@ describe('the answer to a request for a reply', () => {
     vi.spyOn(http, 'post').mockResolvedValueOnce(job({ id: 8, status: 'queued' }));
     await q.generate(1, 'new');
     expect(q.forChat(1)?.id).toBe(8);
+  });
+});
+
+describe('the order while a reply starts', () => {
+  const a = job({ id: 1, status: 'queued', position: 1, starting: true });
+  const b = job({ id: 2, chat_id: 2, status: 'queued', position: 2 });
+  const c = job({ id: 3, chat_id: 3, status: 'queued', position: 3 });
+  const moved = { ...c, position: 0, rev: 2 };
+  const ids = (q: GenQueue) => q.items.map((g) => g.id);
+
+  afterEach(() => void vi.restoreAllMocks());
+
+  async function loaded(...items: Generation[]) {
+    const q = new GenQueue();
+    vi.spyOn(http, 'get').mockResolvedValueOnce(items);
+    await q.load();
+    return q;
+  }
+
+  it('a started job stays first when news about others and itself comes in', async () => {
+    const q = await loaded(a, b, c);
+    vi.spyOn(http, 'get').mockRejectedValueOnce(new Error('offline'));
+    q.apply({ op: 'moved', generation: moved });
+    // News from the database does not know that the job has started.
+    q.apply({ op: 'progress', generation: { ...a, starting: false } });
+    expect(ids(q)).toEqual([1, 3, 2]);
+  });
+
+  it('a move asks the server which jobs have started', async () => {
+    const q = await loaded({ ...a, starting: false }, b, c);
+    vi.spyOn(http, 'get').mockResolvedValueOnce([a, moved, b]);
+    q.apply({ op: 'moved', generation: moved });
+    await vi.waitFor(() => expect(ids(q)).toEqual([1, 3, 2]));
+  });
+
+  it('an answer older than the news about a job does not count', async () => {
+    const q = await loaded({ ...a, starting: false }, b, c);
+    let answer!: (g: Generation[]) => void;
+    vi.spyOn(http, 'get').mockReturnValueOnce(new Promise((done) => (answer = done)));
+    q.apply({ op: 'moved', generation: moved });
+    q.apply({ op: 'requeued', generation: { ...a, starting: false, rev: 5 } });
+    answer([a, moved, b]);
+    await new Promise((done) => setTimeout(done));
+    expect(ids(q)).toEqual([3, 1, 2]);
+  });
+
+  it('a job that goes back to the queue waits like the others', async () => {
+    const q = await loaded(a, { ...b, priority: 1 });
+    expect(ids(q)).toEqual([1, 2]);
+    q.apply({ op: 'requeued', generation: { ...a, starting: false, rev: 2 } });
+    expect(ids(q)).toEqual([2, 1]);
   });
 });
