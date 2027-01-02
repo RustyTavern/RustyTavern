@@ -12,6 +12,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+/// WebKitGTK offers the page to other programs at the address in these.
+const INSPECTOR: [&str; 2] = ["WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER"];
+
 const LIMIT: Duration = Duration::from_secs(20);
 
 /// Ends the process even when the test fails.
@@ -60,8 +63,20 @@ fn answer(mut stream: TcpStream, visits: &std::sync::mpsc::Sender<Option<String>
 
 /// Opens the window until the page asked for `url`, then quits it.
 fn visit(url: &str, profile: &Path, visits: &Receiver<Option<String>>) -> Option<String> {
+    visit_with(&[], url, profile, visits, || {})
+}
+
+/// The same with these variables set, and `meanwhile` while the page is open.
+fn visit_with(
+    variables: &[(&str, &str)],
+    url: &str,
+    profile: &Path,
+    visits: &Receiver<Option<String>>,
+    meanwhile: impl FnOnce(),
+) -> Option<String> {
     let mut window = Window(
         Command::new(env!("CARGO_BIN_EXE_rustytavern-webview"))
+            .envs(variables.iter().copied())
             .args(["--url", url, "--no-focus", "--hide-on-close"])
             .arg("--profile-dir")
             .arg(profile)
@@ -77,6 +92,7 @@ fn visit(url: &str, profile: &Path, visits: &Receiver<Option<String>>) -> Option
     let cookie = visits.recv_timeout(LIMIT).expect("the page never loaded");
     // The answer has to reach the engine before the window goes.
     std::thread::sleep(Duration::from_secs(1));
+    meanwhile();
 
     writeln!(window.0.stdin.as_mut().unwrap(), "quit").unwrap();
     let (tx, rx) = channel();
@@ -98,6 +114,89 @@ fn a_sign_in_survives_closing_the_window() {
     assert_eq!(visit(&url, profile.path(), &visits), None);
     let again = visit(&url, profile.path(), &visits);
     assert_eq!(again.as_deref(), Some("signed=in"));
+}
+
+/// Whoever connects there controls a page that is signed in (#1110).
+fn nobody_can_inspect_the_page_through(variable: &str) {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = port.local_addr().unwrap().to_string();
+    drop(port);
+    let profile = tempfile::tempdir().unwrap();
+    let (url, visits) = site();
+    let set = [(variable, address.as_str())];
+    visit_with(&set, &url, profile.path(), &visits, || {
+        assert!(
+            TcpStream::connect(&address).is_err(),
+            "{variable} opened the page to other programs"
+        );
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn nobody_can_inspect_the_page_through_webkits_server() {
+    nobody_can_inspect_the_page_through(INSPECTOR[0]);
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn nobody_can_inspect_the_page_through_webkits_http_server() {
+    nobody_can_inspect_the_page_through(INSPECTOR[1]);
+}
+
+/// Needs no display: `rustytavern` is a script that says what it was given.
+#[test]
+fn opened_by_hand_it_drops_webkits_variables() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    let window = lib.join("rustytavern-webview");
+    std::fs::copy(env!("CARGO_BIN_EXE_rustytavern-webview"), &window).unwrap();
+    let app = dir.path().join("rustytavern");
+    std::fs::write(
+        &app,
+        "#!/bin/sh\nenv | grep -E '^(WEBKIT_INSPECTOR|RT_TEST)'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let out = Command::new(&window)
+        .envs(INSPECTOR.map(|v| (v, "127.0.0.1:1")))
+        .env("RT_TEST_KEPT", "yes")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(said.contains("RT_TEST_KEPT=yes"), "{said}");
+    assert!(!said.contains("WEBKIT_INSPECTOR"), "{said}");
+}
+
+/// Replaced by an update between its start and now, for example.
+#[test]
+fn opens_no_window_when_it_cannot_drop_them() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_rustytavern-webview"),
+        dir.path().join("window"),
+    )
+    .unwrap();
+    let out = Command::new("sh")
+        .args([
+            "-c",
+            "exec 3<window; rm window; exec /proc/self/fd/3 \"$@\"",
+        ])
+        .args(["sh", "--url", "http://127.0.0.1:1/", "--profile-dir", "p"])
+        .current_dir(dir.path())
+        .env(INSPECTOR[0], "127.0.0.1:1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        said.starts_with("failed could not start again without WEBKIT_INSPECTOR_SERVER: "),
+        "{said}"
+    );
+    assert!(!out.status.success());
 }
 
 #[test]
