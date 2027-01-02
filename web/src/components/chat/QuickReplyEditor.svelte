@@ -3,6 +3,7 @@
      is saved by itself, so editing one never overwrites another that was
      changed in a different tab. -->
 <script lang="ts">
+  import { tabKeys } from '../../lib/ui/arrowKeys';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { app, errText } from '../../lib/app.svelte';
   import type { QuickReply } from '../../lib/api/types';
@@ -100,9 +101,9 @@
     </header>
     <p class="muted small">{t('chat.quickReplies.intro')}</p>
 
-    <div class="levels" role="tablist" aria-label={t('chat.quickReplies.levels')}>
+    <div class="levels" role="tablist" {@attach tabKeys()} aria-label={t('chat.quickReplies.levels')}>
       {#each levels as l (l.level)}
-        <button role="tab" aria-selected={l.level === info.level} class={{ on: l.level === info.level }} onclick={() => ((level = l.level), (editing = null))}>
+        <button role="tab" aria-selected={l.level === info.level} tabindex={l.level === info.level ? 0 : -1} class={{ on: l.level === info.level }} onclick={() => ((level = l.level), (editing = null))}>
           {l.title} <span class="muted">{replies.of(l.level).length}</span>
         </button>
       {/each}

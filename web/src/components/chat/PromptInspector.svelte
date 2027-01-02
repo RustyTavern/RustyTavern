@@ -4,6 +4,7 @@
      shows the requests the chat already sent, read from the stored
      generations, and marks what changed since the one before (PRM-15). -->
 <script lang="ts">
+  import { tabKeys } from '../../lib/ui/arrowKeys';
   import Select from '../ui/Select.svelte';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { askConfirm } from '../../lib/ui/dialog.svelte';
@@ -220,12 +221,12 @@
         <p class="muted small left-out">{t('chat.prompt.firstCalls', { calls: preview.first_calls.map((c) => `${c.label} (${c.tool})`).join(', ') })}</p>
       {/if}
 
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={view === 'parts'} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>{t('chat.prompt.parts')}</button>
-        <button role="tab" aria-selected={view === 'text'} class={{ on: view === 'text' }} onclick={() => (view = 'text')}>
+      <div class="tabs" role="tablist" {@attach tabKeys()}>
+        <button role="tab" aria-selected={view === 'parts'} tabindex={view === 'parts' ? 0 : -1} class={{ on: view === 'parts' }} onclick={() => (view = 'parts')}>{t('chat.prompt.parts')}</button>
+        <button role="tab" aria-selected={view === 'text'} tabindex={view === 'text' ? 0 : -1} class={{ on: view === 'text' }} onclick={() => (view = 'text')}>
           {messages ? t('chat.prompt.messages') : which !== 'next' ? t('chat.prompt.textTab') : edited !== null ? t('chat.prompt.editChanged') : t('chat.prompt.edit')}
         </button>
-        <button role="tab" aria-selected={view === 'body'} class={{ on: view === 'body' }} onclick={() => (view = 'body')}>{t('chat.prompt.request')}</button>
+        <button role="tab" aria-selected={view === 'body'} tabindex={view === 'body' ? 0 : -1} class={{ on: view === 'body' }} onclick={() => (view = 'body')}>{t('chat.prompt.request')}</button>
       </div>
 
       <div class="body">

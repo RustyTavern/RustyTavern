@@ -134,7 +134,7 @@ test('a private note is kept, shown on the card and not exported', { tag: '@phon
 test('closing the editor asks before an unsaved note is lost', async ({ page }) => {
   await openLibrary(page);
   await (await openEditor(page, 'Di')).fill('Do not lose me');
-  await page.getByRole('tab', { name: /Di/ }).getByRole('button', { name: 'Close' }).click();
+  await page.locator('.bar .tab', { hasText: 'Di' }).getByRole('button', { name: 'Close' }).click();
   await page.getByRole('alertdialog').or(page.getByRole('dialog')).last().getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('tab', { name: /Di/ })).toHaveCount(0);
   expect((await note('Di')).text).toBe('Do not lose me');

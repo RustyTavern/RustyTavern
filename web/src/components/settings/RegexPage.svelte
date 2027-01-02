@@ -4,6 +4,7 @@
      script in the form on sample text through the server, with the same
      bounds a chat uses. -->
 <script lang="ts">
+  import { tabKeys } from '../../lib/ui/arrowKeys';
   import ExpandBox from '../ui/ExpandBox.svelte';
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -200,9 +201,9 @@
   <h1>{t('settings.index.page.regex')}</h1>
   <p class="muted small">{t('settings.regex.intro')}</p>
 
-  <div class="levels" data-setting="regex.levels" role="tablist" aria-label={t('settings.regex.levels')}>
-    <button role="tab" aria-selected={level === 'global'} class={{ on: level === 'global' }} onclick={() => ((level = 'global'), (editing = null))}>{t('settings.regex.global')}</button>
-    <button role="tab" aria-selected={level === 'character'} class={{ on: level === 'character' }} onclick={() => ((level = 'character'), (editing = null), (picking = !character))}>{character ? character.name : t('settings.regex.character')}</button>
+  <div class="levels" data-setting="regex.levels" role="tablist" {@attach tabKeys()} aria-label={t('settings.regex.levels')}>
+    <button role="tab" aria-selected={level === 'global'} tabindex={level === 'global' ? 0 : -1} class={{ on: level === 'global' }} onclick={() => ((level = 'global'), (editing = null))}>{t('settings.regex.global')}</button>
+    <button role="tab" aria-selected={level === 'character'} tabindex={level === 'character' ? 0 : -1} class={{ on: level === 'character' }} onclick={() => ((level = 'character'), (editing = null), (picking = !character))}>{character ? character.name : t('settings.regex.character')}</button>
   </div>
 
   {#if level === 'character' && (picking || !character)}
