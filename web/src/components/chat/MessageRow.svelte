@@ -159,7 +159,7 @@
   /* While picking, a click anywhere on the row toggles it, so links and buttons inside step aside. */
   .msg.selecting { cursor: pointer; user-select: none; }
   .msg.selecting .main { pointer-events: none; }
-  .msg.picked { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .msg.picked { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .pick { flex: none; width: 20px; height: 20px; margin: 8px 0 0; accent-color: var(--accent); cursor: pointer; }
   .name.link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
   .name.link:hover { text-decoration: underline; }
