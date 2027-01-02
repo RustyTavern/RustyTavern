@@ -2,9 +2,9 @@
 
 // Icons in the Servo desktop window (#1102). Servo draws an icon without
 // knowing its text color, so the window runs
-// crates/rt-servo-host/src/icons.js and icons.css in every page, which write
-// the color into the icon. This runs them the way the window does, on the real
-// app. What Servo then draws is covered by crates/rt-servo-host/tests/icons.rs.
+// crates/rt-servo-host/src/icons.js in every page, which writes the color into
+// the icon. This runs it the way the window does, on the real app. What Servo
+// then draws is covered by crates/rt-servo-host/tests/icons.rs.
 
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
@@ -12,7 +12,7 @@ import { type Env, seededServer } from '../lib/fixtures.ts';
 import { And, Given, scenario, Then, When } from '../lib/scenario.ts';
 import { cleanScratch } from '../lib/server.ts';
 
-const file = (name: string) => readFileSync(new URL(`../../crates/rt-servo-host/src/${name}`, import.meta.url), 'utf8');
+const ICONS = readFileSync(new URL('../../crates/rt-servo-host/src/icons.js', import.meta.url), 'utf8');
 
 let env: Env;
 
@@ -25,11 +25,10 @@ test.afterAll(async () => {
   cleanScratch();
 });
 
-/** Opens the app as the Servo window does, with its script and style sheet. */
+/** Opens the app as the Servo window does, with its script. */
 async function open(page: Page) {
-  await page.addInitScript(file('icons.js'));
+  await page.addInitScript(ICONS);
   await page.goto(env.server.url);
-  await page.addStyleTag({ content: file('icons.css') });
   await expect(page.locator('svg[data-icon]:visible').first()).toBeVisible();
 }
 
@@ -50,15 +49,13 @@ scenario('every icon in the app carries its text color', async ({ page }) => {
 });
 
 scenario('icons follow a change of theme', async ({ page }) => {
-  await Given('the app in the Servo window, with a dark theme', () => open(page));
-  const before = await page.locator('svg[data-icon]:visible').first().getAttribute('stroke');
-  await When('the text color changes', () =>
-    page.evaluate(() => {
-      const root = document.documentElement.style;
-      for (const name of ['--text', '--muted']) root.setProperty(name, 'rgb(1, 2, 3)');
-    }));
-  await Then('the icons carry the new color', () => expect.poll(() => wrong(page)).toEqual([]));
-  await And('it is not the old one', async () => {
-    expect(await page.locator('svg[data-icon]:visible').first().getAttribute('stroke')).not.toBe(before);
+  const first = page.locator('svg[data-icon]:visible').first();
+  const before = await Given('the app in the Servo window, in the dark theme', async () => {
+    await open(page);
+    await expect.poll(() => wrong(page)).toEqual([]);
+    return (await first.getAttribute('stroke'))!;
   });
+  await When('the theme becomes light', () => page.evaluate(() => { document.documentElement.dataset.theme = 'light'; }));
+  await Then('the icons no longer carry the old color', () => expect(first).not.toHaveAttribute('stroke', before));
+  await And('each has its new text color', () => expect.poll(() => wrong(page)).toEqual([]));
 });
