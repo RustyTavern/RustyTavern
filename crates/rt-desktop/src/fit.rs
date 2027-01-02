@@ -31,8 +31,17 @@ pub(crate) const KEPT_FREE: Size = if cfg!(target_os = "macos") {
 /// The size to open at, given every connected screen. Before the window is
 /// shown nobody can say which screen it opens on, so it has to fit them all.
 pub(crate) fn size_for(screens: impl Iterator<Item = Size>) -> Size {
-    let _ = screens;
-    USUAL
+    screens
+        // A screen that is just being unplugged can report no size.
+        .filter(|s| s.width > 0.0 && s.height > 0.0)
+        .fold(USUAL, |size, screen| Size {
+            width: size
+                .width
+                .min((screen.width - KEPT_FREE.width).max(SMALLEST.width)),
+            height: size
+                .height
+                .min((screen.height - KEPT_FREE.height).max(SMALLEST.height)),
+        })
 }
 
 #[cfg(test)]
@@ -40,7 +49,10 @@ mod tests {
     use super::{KEPT_FREE, Size, size_for};
 
     fn size(screens: &[(f64, f64)]) -> (f64, f64) {
-        let s = size_for(screens.iter().map(|&(w, h)| Size { width: w, height: h }));
+        let s = size_for(screens.iter().map(|&(w, h)| Size {
+            width: w,
+            height: h,
+        }));
         (s.width, s.height)
     }
 

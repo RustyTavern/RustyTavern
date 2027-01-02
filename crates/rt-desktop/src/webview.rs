@@ -45,7 +45,7 @@ impl WebWindow {
         let icon = Icon::from_rgba(icon::rgba(), icon::SIZE, icon::SIZE).ok();
         let window = WindowBuilder::new()
             .with_title(spec.title)
-            .with_inner_size(LogicalSize::new(1280.0, 860.0))
+            .with_inner_size(opening_size(target))
             .with_min_inner_size(LogicalSize::new(360.0, 480.0))
             .with_window_icon(icon)
             .with_visible(false)
@@ -106,6 +106,29 @@ impl WebWindow {
 
     pub(crate) fn hide(&self) {
         self.window.set_visible(false);
+    }
+}
+
+/// The size to open at. Windows and macOS place a window without looking at
+/// its size, so on a small screen the bottom row would be out of reach
+/// (#1174). WebKitGTK's window manager already fits it, so Linux keeps the
+/// usual size.
+fn opening_size<E>(target: &EventLoopWindowTarget<E>) -> LogicalSize<f64> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let size = crate::fit::size_for(target.available_monitors().map(|m| {
+            let s = m.size().to_logical::<f64>(m.scale_factor());
+            crate::fit::Size {
+                width: s.width,
+                height: s.height,
+            }
+        }));
+        LogicalSize::new(size.width, size.height)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = target;
+        LogicalSize::new(1280.0, 860.0)
     }
 }
 
