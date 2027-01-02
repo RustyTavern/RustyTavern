@@ -414,6 +414,15 @@ pub fn purge(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<boo
             kind.label()
         )));
     }
+    if kind == Kind::Memory {
+        crate::memory::combine::before_purge(conn, &[id])?;
+    }
+    remove(conn, user_id, kind, id)
+}
+
+/// [`purge`] for a record known to be in the trash. For a memory,
+/// `combine::before_purge` comes first.
+fn remove(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<bool> {
     // Before the check below: deleting a connection forever must drop its key
     // even when the record itself has to stay.
     let server = match kind {
@@ -616,8 +625,13 @@ pub fn purge_expired(conn: &Connection, retention_secs: i64) -> Result<(Vec<i64>
             .prepare(&sql)?
             .query_map(params![cutoff], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
+        if kind == Kind::Memory && !due.is_empty() {
+            // All at once: it reads every combined memory (#1267).
+            let ids: Vec<i64> = due.iter().map(|d| d.0).collect();
+            crate::memory::combine::before_purge(conn, &ids)?;
+        }
         for (id, user_id) in due {
-            if purge(conn, user_id, kind, id)? {
+            if remove(conn, user_id, kind, id)? {
                 purged += 1;
                 if !users.contains(&user_id) {
                     users.push(user_id);

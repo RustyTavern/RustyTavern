@@ -1589,6 +1589,42 @@ async fn a_memory_combined_later_does_not_tell_of_a_chat_deleted_for_good_since(
     .await;
 }
 
+/// The cleanup pass takes every memory that is due at once (#1267). `between`
+/// goes too, and was the way from `top` to what `all` told of.
+#[tokio::test]
+async fn copy_leaves_an_arc_behind_when_its_sources_expired_in_the_trash_together() {
+    for between_too in [false, true] {
+        with(move |c, u, _, _, chat| {
+            let (ids, all, between) = arc_of_first_and_all(c, u, chat);
+            let plain = with_told(c, u, chat, "plain", &[]);
+            let top = combined(c, u, chat, "top", &[between, plain], covers(ids[0], ids[0]));
+            // An arc inside another one cannot be deleted alone.
+            bin(c, u, top);
+            bin(c, u, between);
+            bin(c, u, plain);
+            bin(c, u, all);
+            let back: &[i64] = if between_too { &[top] } else { &[between, top] };
+            for &id in back {
+                trash::restore(c, u, Kind::Memory, id)?;
+            }
+            c.execute(
+                "UPDATE memory_entries SET deleted_at = 1 WHERE deleted_at IS NOT NULL",
+                [],
+            )?;
+            let gone = trash::purge_expired(c, 1000)?.1;
+            assert_eq!(gone, if between_too { 3 } else { 2 });
+            let has = |upto| {
+                let (_, memories) = held(c, u, chat, upto);
+                memories.iter().any(|(text, _)| text == "top")
+            };
+            assert!(!has(ids[0]), "between too: {between_too}");
+            assert!(has(ids[2]), "between too: {between_too}");
+            Ok(())
+        })
+        .await;
+    }
+}
+
 #[tokio::test]
 async fn copy_leaves_an_arc_behind_with_a_source_whose_book_was_deleted_for_good() {
     with(|c, u, _, _, chat| {
