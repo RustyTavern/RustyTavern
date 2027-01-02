@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use rt_core::knowledge::History;
 use rt_gen::{Kind, TextRequest};
+use rt_store::hearing::Telling;
 use rt_store::lore_uses::LoreUse;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,6 +26,8 @@ pub struct Job {
     /// The messages of the chat whose words it may not have (#1155), as the
     /// lists were when the prompt was built.
     pub unheard: HashSet<i64>,
+    /// What its memories tell of, in any chat, and who heard that (#1250).
+    pub telling: Telling,
     pub built: rt_prompt::Built,
     /// The lore entries in the prompt; `None` when the prompt was edited by
     /// hand, since nothing says which entries the edit kept.

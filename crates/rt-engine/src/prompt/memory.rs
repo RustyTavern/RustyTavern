@@ -10,6 +10,7 @@ use rt_core::facts;
 use rt_core::knowledge::History;
 use rt_prompt::lore::{Entry, Place};
 use rt_prompt::{Input, Role};
+use rt_store::hearing::Telling;
 use rt_store::memory::entries::{self, Mode, Voice};
 use rt_store::memory::{ForPrompt, books_for_prompt};
 use rt_store::presence;
@@ -28,6 +29,8 @@ pub(super) struct Loaded {
     held: HashMap<i64, Vec<MemoryLeftOut>>,
     /// Those that tell of a message the speaker did not hear, in any chat.
     unheard: HashSet<i64>,
+    /// What each tells of, by its id, when it matters who heard that.
+    telling: HashMap<i64, Telling>,
 }
 
 /// A memory that applied but is not in the prompt, for the inspector. One
@@ -66,14 +69,12 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
         left_out: Vec::new(),
         held: HashMap::new(),
         unheard: HashSet::new(),
+        telling: HashMap::new(),
     };
     if let Hears::Each(who) = &cx.hears {
-        if who.is_empty() {
-            find_unheard(c, None, &loaded.memories, &mut loaded.unheard)?;
-        }
-        for id in who {
-            find_unheard(c, Some(*id), &loaded.memories, &mut loaded.unheard)?;
-        }
+        find_telling(c, &loaded.memories, &mut loaded.telling)?;
+        let unheard = loaded.telling.iter().filter(|(_, t)| t.unheard_by_any(who));
+        loaded.unheard = unheard.map(|(id, _)| *id).collect();
     }
     if let Some(id) = cx.speaker.id.filter(|_| limited) {
         // An item has a stricter rule than [`Loaded::limit`]: what came before
@@ -94,17 +95,14 @@ pub(super) fn load(c: &Connection, cx: &JobContext) -> rt_store::Result<Loaded> 
     Ok(loaded)
 }
 
-fn find_unheard(
+fn find_telling(
     c: &Connection,
-    who: Option<i64>,
     list: &[ForPrompt],
-    found: &mut HashSet<i64>,
+    found: &mut HashMap<i64, Telling>,
 ) -> rt_store::Result<()> {
     for f in list {
-        if rt_store::memory::tells_unheard(c, who, &f.memory)? {
-            found.insert(f.memory.id);
-        }
-        find_unheard(c, who, &f.instead, found)?;
+        found.insert(f.memory.id, Telling::of(c, &f.memory)?);
+        find_telling(c, &f.instead, found)?;
     }
     Ok(())
 }
@@ -218,6 +216,15 @@ impl Loaded {
         self.sift(Some(MemoryLeftOutWhy::Budget), |f| {
             !ids.contains(&f.memory.id)
         });
+    }
+
+    /// What the memories in the prompt tell of. `used` holds their ids.
+    pub(super) fn take_telling(&mut self, used: &HashSet<i64>) -> Telling {
+        let mut all = Telling::default();
+        for id in used {
+            all.add(self.telling.remove(id).unwrap_or_default());
+        }
+        all
     }
 
     /// Notes the memories the lore budget had no room for, by id.

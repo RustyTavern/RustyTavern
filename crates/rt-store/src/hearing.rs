@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
-use crate::memory::Range;
+use crate::memory::{self, Range, Told};
 
 /// The characters picked for a message, in id order; empty for everybody.
 pub fn of(conn: &Connection, message_id: i64) -> Result<Vec<i64>> {
@@ -65,8 +65,9 @@ pub(crate) fn pick(conn: &Connection, chat_id: i64, message_id: i64, who: &[i64]
 }
 
 /// Stores a new list for a message that is there. A reply that is not
-/// finished and has its words already (#1252) can repeat them, so it is then
-/// only for those who still hear the message. Like [`narrow`], this never adds
+/// finished and has its words already (#1252), also from a memory and in
+/// another chat (#1250), can repeat them, so it is then only for those who
+/// still hear the message. Like [`narrow`], this never adds
 /// anybody, also when the message is opened again.
 pub(crate) fn change(
     conn: &Connection,
@@ -76,16 +77,18 @@ pub(crate) fn change(
     who: &[i64],
 ) -> Result<()> {
     let mut told = Vec::new();
-    for reply in crate::generations::replies_with_words(conn, chat_id)? {
+    for r in crate::generations::replies_with_words(conn, user_id)? {
+        let reply = r.message_id;
         // Its history has nothing that came after it, and no words that
         // somebody it was made for did not hear. A reply that is private
         // already can have the words of a message its speaker is no longer
         // on the list of, so for that one every change counts.
-        if message_id < reply
+        let in_history = r.chat_id == chat_id
+            && message_id < reply
             && (audience(conn, reply)?.is_some()
-                || !unheard_by_any(conn, &readers(conn, reply)?, chat_id)?.contains(&message_id))
-        {
-            told.push(reply);
+                || !unheard_by_any(conn, &readers(conn, reply)?, chat_id)?.contains(&message_id));
+        if in_history || memory::tells_of(conn, &r.told, chat_id, message_id)? {
+            told.push((r.chat_id, reply));
         }
     }
     let before = audience(conn, message_id)?;
@@ -96,16 +99,29 @@ pub(crate) fn change(
     if before.is_some_and(|b| b.iter().all(|c| now.contains(c))) {
         return Ok(());
     }
-    for reply in told {
-        keep_to(conn, user_id, chat_id, reply, &now)?;
+    for (chat, reply) in told {
+        keep_to(conn, user_id, chat, reply, &now)?;
     }
     Ok(())
 }
 
 /// Takes everybody off a reply's list but those in `now`, and whoever says it.
+/// `now` can be of another chat. A solo chat has no lists: nobody else is there.
 fn keep_to(conn: &Connection, user_id: i64, chat_id: i64, reply: i64, now: &[i64]) -> Result<()> {
+    let group: bool = conn
+        .prepare_cached("SELECT kind = 'group' FROM chats WHERE id = ?1")?
+        .query_row(params![chat_id], |r| r.get(0))?;
+    if !group {
+        return Ok(());
+    }
     let had = audience(conn, reply)?;
-    let mut left = had.clone().unwrap_or_else(|| now.to_vec());
+    let mut left = match &had {
+        Some(had) => had.clone(),
+        None => {
+            let members = conv::members(conn, chat_id)?;
+            members.iter().map(|m| m.character_id).collect()
+        }
+    };
     left.retain(|c| now.contains(c));
     // Whoever says it hears it.
     left.extend(crate::presence::author(conn, reply)?);
@@ -113,7 +129,11 @@ fn keep_to(conn: &Connection, user_id: i64, chat_id: i64, reply: i64, now: &[i64
     left.sort_unstable();
     left.dedup();
     // Nobody can be left for a text of the user. An empty list would open
-    // it to everybody, so it keeps the one it has.
+    // it to everybody, so it keeps the one it has, or else names those who are
+    // not in this chat.
+    if left.is_empty() && had.is_none() {
+        left = now.to_vec();
+    }
     if left.is_empty() || had.as_ref() == Some(&left) {
         return Ok(());
     }
@@ -134,8 +154,12 @@ pub struct PromptHeard {
     pub readers: Vec<i64>,
     /// The newest message there was, on any branch. Later ones are not in it.
     pub last: i64,
-    /// The messages that not everybody heard.
+    /// The messages that not everybody heard, also those of other chats that
+    /// `told` has.
     pub private: Vec<HeardMessage>,
+    /// What the memories in the prompt tell of (#1250).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub told: Vec<Told>,
 }
 
 /// A private message and whom it reached, its author too.
@@ -167,8 +191,82 @@ impl PromptHeard {
             readers,
             last,
             private,
+            told: Vec::new(),
         })
     }
+
+    /// Adds what the prompt's memories tell of. In the chat itself `private`
+    /// stays as it was read before the prompt was built.
+    pub fn with(mut self, telling: Telling, chat_id: i64) -> PromptHeard {
+        let others = telling.private.into_iter().filter(|p| p.0 != chat_id);
+        self.private.extend(others.map(|p| p.1));
+        self.told = telling.told;
+        self
+    }
+}
+
+/// What the memories in a prompt tell of, and who heard it when the prompt was
+/// built (#1250).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Telling {
+    pub told: Vec<Told>,
+    /// Those of the messages that not everybody heard, each with its chat.
+    private: Vec<(i64, HeardMessage)>,
+}
+
+impl Telling {
+    pub fn of(conn: &Connection, m: &memory::entries::Memory) -> Result<Telling> {
+        let told = memory::told_by(m);
+        Ok(Telling {
+            private: private_told(conn, &told)?,
+            told,
+        })
+    }
+
+    /// Whether one of `who` did not hear all of it; with nobody in `who`,
+    /// whether not everybody did.
+    pub fn unheard_by_any(&self, who: &[i64]) -> bool {
+        self.private
+            .iter()
+            .any(|(_, m)| who.is_empty() || who.iter().any(|c| !m.heard_by.contains(c)))
+    }
+
+    /// Whether who heard it is no longer the same.
+    pub fn is_stale(&self, conn: &Connection) -> Result<bool> {
+        Ok(private_told(conn, &self.told)? != self.private)
+    }
+
+    pub fn add(&mut self, other: Telling) {
+        self.told = memory::joined(&self.told, other.told);
+        self.private.extend(other.private);
+        sort(&mut self.private);
+    }
+}
+
+/// The messages that `told` has and not everybody heard, with their chats.
+fn private_told(conn: &Connection, told: &[Told]) -> Result<Vec<(i64, HeardMessage)>> {
+    let mut found = Vec::new();
+    for t in told {
+        for message_id in memory::private_in(conn, t)? {
+            if let Some(heard_by) = audience(conn, message_id)? {
+                found.push((
+                    t.chat_id,
+                    HeardMessage {
+                        message_id,
+                        heard_by,
+                    },
+                ));
+            }
+        }
+    }
+    sort(&mut found);
+    Ok(found)
+}
+
+/// Two texts can tell of the same message.
+fn sort(found: &mut Vec<(i64, HeardMessage)>) {
+    found.sort_unstable_by_key(|(_, m)| m.message_id);
+    found.dedup_by_key(|(_, m)| m.message_id);
 }
 
 /// The messages of a chat that not everybody hears, oldest first.
@@ -211,6 +309,25 @@ pub fn keep_to_heard(
             }
         }
         keep_to(conn, user_id, chat_id, reply, &now)?;
+    }
+    // The client says which these are, so only the user's own count.
+    let mut told = Vec::new();
+    for t in &heard.told {
+        let own: bool = conn
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM chats WHERE id = ?1 AND user_id = ?2)")?
+            .query_row(params![t.chat_id, user_id], |r| r.get(0))?;
+        if own {
+            told.push(*t);
+        }
+    }
+    for (_, m) in private_told(conn, &told)? {
+        let before = then.get(&m.message_id);
+        if !before.is_some_and(|b| b.iter().all(|c| m.heard_by.contains(c))) {
+            keep_to(conn, user_id, chat_id, reply, &m.heard_by)?;
+        }
+    }
+    if let Some(job) = crate::generations::writing(conn, reply)? {
+        crate::generations::keep_told(conn, job, &told)?;
     }
     Ok(())
 }
