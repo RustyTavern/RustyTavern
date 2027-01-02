@@ -360,7 +360,9 @@ pub fn characters(conn: &Connection, user_id: i64) -> Result<Vec<CharacterFindin
             .max_by(|a, b| a.chats.cmp(&b.chats).then(b.id.cmp(&a.id)))
             .expect("non-empty set")
     }
-    let mut exact: HashMap<(&str, Option<&str>, Option<i64>), Vec<&Row>> = HashMap::new();
+    /// Card, image and files.
+    type Content<'a> = (&'a str, Option<&'a str>, Option<i64>);
+    let mut exact: HashMap<Content, Vec<&Row>> = HashMap::new();
     for r in &rows {
         exact
             .entry((r.card_hash.as_str(), r.image_hash.as_deref(), r.assets))
