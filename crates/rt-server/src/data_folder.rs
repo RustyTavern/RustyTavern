@@ -36,7 +36,8 @@ impl Chosen {
         if let Some(skipped) = &self.skipped {
             tracing::warn!(
                 "{} holds no RustyTavern library and is not used; \
-                 to use it, or if its drive is not mounted, name it with --data-dir",
+                 if a drive belongs there, mount it and start again, \
+                 and to start a library there, name it with --data-dir",
                 skipped.display()
             );
         }

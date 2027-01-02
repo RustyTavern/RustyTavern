@@ -295,5 +295,8 @@ fn the_log_says_when_a_data_folder_in_the_start_folder_is_not_used() {
     let warned = log
         .lines()
         .find(|l| l.contains("WARN") && l.contains(data.to_str().unwrap()));
-    assert!(warned.is_some_and(|l| l.contains("--data-dir")), "{log}");
+    assert!(
+        warned.is_some_and(|l| l.contains("mount it and start again") && l.contains("--data-dir")),
+        "{log}"
+    );
 }
