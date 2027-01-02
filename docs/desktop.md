@@ -135,6 +135,8 @@ The log names the folder at every start, and so does Settings, Server. Commands 
 
 When `data` in the start folder cannot be read, or is a link to a drive that is not there, RustyTavern stops and says so instead of opening an empty library. When it is there but holds no library, the log says that it is not used. An empty `data` folder can mean that a drive is not mounted.
 
+Only one server can use a data folder at a time. Starting a second one, on another port too, stops with a message that names the folder. Open the one that runs in a browser or from its tray icon, or give the second one its own folder with `--data-dir`. Commands such as `rustytavern user passwd` work while the server runs. Versions up to 0.6.0 do not check this, so quit an old version before you start a newer one. On a network drive that cannot lock files the log says so, and you have to take care of it yourself.
+
 **Moving an old library.** RustyTavern never moves one by itself. To use yours from anywhere:
 
 1. Quit RustyTavern from the tray icon, or stop the server.
