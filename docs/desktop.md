@@ -23,6 +23,8 @@ If the window crashes later, the server keeps running. The tray icon opens the w
 
 **Where the programs are.** A release folder has one program to open, `rustytavern`, and the window programs in `lib/`. Opening a window program by hand starts `rustytavern`. Without a `lib` folder, `rustytavern` looks for the window programs next to itself, which is how the AUR package and releases up to 0.4 are laid out. With one it looks only there, so a `rustytavern-servo` left at the top by an update is never used and can be deleted. The rules are in `crates/rt-desktop/src/layout.rs`, shared by all of them.
 
+**Variables the system webview ignores.** WebKitGTK and WebView2 let other programs read and control a page when certain environment variables are set, even with developer tools off. Whoever does that acts as the signed-in user, so the window takes them out before the webview starts: `WEBKIT_INSPECTOR_SERVER`, `WEBKIT_INSPECTOR_HTTP_SERVER` and any other `WEBKIT_INSPECTOR_` variable on Linux; `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, `WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER` and `WEBVIEW2_WAIT_FOR_SCRIPT_DEBUGGER` on Windows.
+
 ## What Linux needs
 
 The archives need glibc 2.35 or later (Ubuntu 22.04, Debian 12 or later). There is no build for musl systems; use [Docker](docker.md) there.

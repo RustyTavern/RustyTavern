@@ -65,7 +65,40 @@ enum Wake {
     Quit,
 }
 
+/// With `WEBKIT_INSPECTOR_SERVER` or `WEBKIT_INSPECTOR_HTTP_SERVER` set,
+/// WebKitGTK lets other programs read and control the page, which is signed
+/// in, even when developer tools are off. Changing the own environment is
+/// unsafe code, so the program starts itself again without them, as the same
+/// process. Debug builds do it too: the tests run those.
+fn drop_inspector_variables() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let found: Vec<_> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| name.to_string_lossy().starts_with("WEBKIT_INSPECTOR_"))
+        .collect();
+    let Some(first) = found.first() else {
+        return Ok(());
+    };
+    let me = std::env::current_exe().map_err(|e| format!("could not find its own file: {e}"))?;
+    let mut again = std::process::Command::new(me);
+    again.args(std::env::args_os().skip(1));
+    for name in &found {
+        again.env_remove(name);
+    }
+    // Only returns when it failed.
+    let why = again.exec();
+    Err(format!(
+        "could not start again without {}: {why}",
+        first.to_string_lossy()
+    ))
+}
+
 pub(crate) fn main() {
+    // Before anything of WebKit runs.
+    if let Err(why) = drop_inspector_variables() {
+        send(&format!("failed {why}"));
+        std::process::exit(1);
+    }
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
