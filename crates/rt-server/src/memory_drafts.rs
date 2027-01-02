@@ -647,6 +647,7 @@ pub async fn save(
                     sources,
                     covers,
                     ranges,
+                    told,
                 },
                 book,
             ) => {
@@ -672,6 +673,7 @@ pub async fn save(
                     &combine::Read {
                         sources: &sources,
                         covers: covers.map(|chat| (chat, ranges)),
+                        told: &told,
                         at: g.created_at,
                         changed,
                     },

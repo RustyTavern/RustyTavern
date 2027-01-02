@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::entries::{
@@ -33,6 +34,16 @@ pub struct ToRead {
     pub memories: Vec<Memory>,
     pub covers: Option<i64>,
     pub ranges: Vec<Range>,
+    pub told: Vec<SourceTold>,
+}
+
+/// What a memory told of besides the messages it covers, when it was read to
+/// be combined. It can be gone for good when the text is saved (#1086).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceTold {
+    pub id: i64,
+    /// Marked [`Told::apart`] where that holds once nothing leads to it.
+    pub tells_of: Vec<Told>,
 }
 
 /// [`in_book`], for memories that are about to be combined: refuses what
@@ -65,6 +76,7 @@ pub fn to_read(conn: &Connection, user_id: i64, book_id: i64, ids: &[i64]) -> Re
         memories: found,
         covers,
         ranges,
+        told: Vec::new(),
     })
 }
 
@@ -229,6 +241,8 @@ pub struct Read<'a> {
     pub sources: &'a [MadeFrom],
     /// The chat and messages the sources covered then.
     pub covers: Option<(i64, Vec<Range>)>,
+    /// What they told of besides that.
+    pub told: &'a [SourceTold],
     /// When they were read, in unix seconds.
     pub at: i64,
     /// One of them says something else by now, or is gone.

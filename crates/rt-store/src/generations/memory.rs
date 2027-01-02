@@ -15,6 +15,7 @@ use serde_json::json;
 use super::{COLUMNS, GenKind, GenView, OWNER_MEMORY, emit, get, load, mark_used, row};
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
+use crate::memory::combine::SourceTold;
 use crate::memory::entries::{MadeFrom, MemoryKind};
 use crate::memory::{Range, Told};
 
@@ -33,6 +34,9 @@ pub enum About {
         /// The chat and messages they covered together when they were read.
         covers: Option<i64>,
         ranges: Vec<Range>,
+        /// What they told of besides that. Empty in jobs from before #1086.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        told: Vec<SourceTold>,
     },
     Topic(Topic),
     Facts(Facts),
