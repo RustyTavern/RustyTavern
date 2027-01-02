@@ -947,6 +947,12 @@ target?: number, connection_id?: number,
  */
 prompt?: string, 
 /**
+ * With `prompt`: the `heard` of the preview it was edited from. When a
+ * message was made private since then, the reply is only for those who
+ * still hear it.
+ */
+heard?: PromptHeard, 
+/**
  * What this one reply should do. Used once: it is kept with the job,
  * never as a message or a setting.
  */
@@ -1169,7 +1175,29 @@ first_calls?: Array<FirstCall>,
  * Why this prompt is not sent: it has no room for the newest message.
  * Only in a preview.
  */
-does_not_fit?: string, };
+does_not_fit?: string, 
+/**
+ * Who heard what this prompt was made from, to send back with an edited
+ * one. Only in a preview of a reply.
+ */
+heard?: PromptHeard, };
+
+export type PromptHeard = { 
+/**
+ * The characters the prompt was made for: it has the words of what each
+ * of them heard. With none, of what everybody did.
+ */
+readers: Array<number>, 
+/**
+ * The newest message there was.
+ */
+last: number, 
+/**
+ * The messages that not everybody heard.
+ */
+private: Array<HeardMessage>, };
+
+export type HeardMessage = { message_id: number, heard_by: Array<number>, };
 
 export type RecalledMessage = { message_id: number, 
 /**

@@ -42,6 +42,12 @@ pub struct GenerateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
+    /// With `prompt`: the `heard` of the preview it was edited from. When a
+    /// message was made private since then, the reply is only for those who
+    /// still hear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub heard: Option<PromptHeard>,
     /// What this one reply should do. Used once: it is kept with the job,
     /// never as a message or a setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -410,6 +416,30 @@ pub struct PromptPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub does_not_fit: Option<String>,
+    /// Who heard what this prompt was made from, to send back with an edited
+    /// one. Only in a preview of a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub heard: Option<PromptHeard>,
+}
+
+/// Who heard the messages of a chat when a prompt was built.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PromptHeard {
+    /// The characters the prompt was made for: it has the words of what each
+    /// of them heard. With none, of what everybody did.
+    pub readers: Vec<i64>,
+    /// The newest message there was.
+    pub last: i64,
+    /// The messages that not everybody heard.
+    pub private: Vec<HeardMessage>,
+}
+
+/// A private message and the characters it reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct HeardMessage {
+    pub message_id: i64,
+    pub heard_by: Vec<i64>,
 }
 
 /// An earlier message in the prompt as an excerpt.
@@ -588,5 +618,5 @@ pub struct RestoreMessageVersion {
 
 #[cfg(test)]
 pub(crate) fn decls(cfg: &ts_rs::Config) -> Vec<String> {
-    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, FixGrammar, Repair, HeldFix, AcceptFix, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, RecalledMessage, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
+    crate::typescript::decls![cfg; GenerateKind, GenerateRequest, GenerationStatus, Generation, GenerationOp, GenerationEvent, GenerationText, CancelGeneration, FixGrammar, Repair, HeldFix, AcceptFix, UseGeneration, MoveGeneration, PreviewRequest, Segment, PromptMessage, PromptRole, PromptPreview, PromptHeard, HeardMessage, RecalledMessage, LeftOut, FirstCall, LoreWhy, LoreUse, MessageLore, MessageVersion, VersionKind, MessageVersions, RestoreMessageVersion, SegmentChange, SegmentDiff, SentSummary, SentRequest, DraftStatus, SummaryCatchUp, AutoFinish, ServiceProgress]
 }

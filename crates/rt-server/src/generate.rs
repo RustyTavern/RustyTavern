@@ -9,6 +9,7 @@ use axum::http::HeaderMap;
 use rt_gen::Kind;
 use rt_prompt::Format;
 use rt_store::generations::{self as gens, Enqueue, GenKind, GenView};
+use rt_store::hearing::{self, PromptHeard};
 use rt_store::lore_uses::LoreUse;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -47,6 +48,9 @@ pub struct GenerateBody {
     pub connection_id: Option<i64>,
     /// Send this prompt instead of building one (edited in the inspector).
     pub prompt: Option<String>,
+    /// With `prompt`: the `heard` of the preview it was edited from, so that
+    /// words made private since then stay private (#1263).
+    pub heard: Option<PromptHeard>,
     /// What this one reply should do (AST-01). Kept with the job, never as
     /// a message or a setting. An edited `prompt` is sent as written, so
     /// the instruction is not added to it again.
@@ -165,6 +169,10 @@ pub struct Preview {
     /// Only in a preview.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub does_not_fit: Option<String>,
+    /// Who heard what this prompt was made from, to send back with an edited
+    /// one. Only in a preview of a reply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heard: Option<PromptHeard>,
 }
 
 impl Preview {
@@ -196,6 +204,7 @@ impl Preview {
             recalled: sent.recalled,
             first_calls: Vec::new(),
             does_not_fit: None,
+            heard: None,
         })
     }
 }
@@ -217,7 +226,7 @@ pub async fn preview(
     if b.revise {
         check_revise(b.kind, instruction.as_deref())?;
     }
-    let g = state
+    let (g, heard) = state
         .store
         .read(move |c| {
             let speaker = match b.kind {
@@ -275,12 +284,21 @@ pub async fn preview(
                     )
                 }
             };
-            Ok(GenView {
+            let heard = match message_id {
+                // That text goes to the user, who hears everything.
+                _ if b.kind == GenKind::Impersonate => None,
+                Some(m) => Some(hearing::readers(c, m)?),
+                None => Some(speaker.into_iter().collect()),
+            }
+            .map(|readers| PromptHeard::now(c, chat_id, readers))
+            .transpose()?;
+            let g = GenView {
                 message_id,
                 prefix,
                 instruction,
                 ..GenView::unqueued(uid, chat_id, connection_id, b.kind, request)
-            })
+            };
+            Ok((g, heard))
         })
         .await?;
     let (job, refusal) = crate::engine::of(&state).preview(&g).await?;
@@ -307,6 +325,7 @@ pub async fn preview(
     let mut preview = Preview::new(job.sent(g.connection_id), exact_tokens, previous.as_ref())?;
     preview.first_calls = job.first_calls();
     preview.does_not_fit = refusal.map(|e| e.message());
+    preview.heard = heard;
     Ok(Json(preview))
 }
 
@@ -417,6 +436,9 @@ pub async fn generate(
                     detail: serde_json::Value::Null,
                 },
             )?;
+            if let (Some(_), Some(heard), Some(reply)) = (&b.prompt, &b.heard, g.message_id) {
+                hearing::keep_to_heard(tx, uid, chat_id, reply, heard)?;
+            }
             let rev = g.rev;
             Ok((g, Some(rev)))
         },

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A message is made private after a reply that is not finished got its
-//! words (#1252). That reply is then not for those who did not hear it.
+//! words (#1252). That reply is then not for those who did not hear it. The
+//! same goes for a prompt that is still being edited when that happens (#1263).
 
 use rt_core::group::GroupGreeting;
 use rt_store::chats::AuthorKind;
@@ -9,6 +10,7 @@ use rt_store::connections::{self, NewConnection};
 use rt_store::conversation as conv;
 use rt_store::generations::{self as gens, Answer, Enqueue, GenKind, GenView, NewStep, StepState};
 use rt_store::groups;
+use rt_store::hearing::{self, PromptHeard};
 use rt_store::rusqlite::Transaction;
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Result, Store};
@@ -116,6 +118,18 @@ impl<'a> Told<'a> {
         assert_eq!(g.status, "waiting");
         let step = gens::steps(self.tx, g.id)?[0].id;
         Ok((g, step))
+    }
+
+    /// What goes along with Bo's prompt when the user opens it to edit it.
+    fn opened(&self) -> Result<PromptHeard> {
+        PromptHeard::now(self.tx, self.chat, vec![self.bo])
+    }
+
+    /// The user sends the prompt they opened and edited.
+    fn send(&self, heard: &PromptHeard) -> Result<GenView> {
+        let g = self.edited()?;
+        hearing::keep_to_heard(self.tx, self.user, self.chat, g.message_id.unwrap(), heard)?;
+        Ok(g)
     }
 
     fn hears(&self, message: i64, who: &[i64]) -> Result<()> {
@@ -312,6 +326,118 @@ async fn a_message_after_the_reply_and_a_finished_reply_change_nothing() {
         gens::finish(t.tx, g.id, gens::End::Done, "Aye.", None)?;
         t.hears(t.secret, &[t.mira])?;
         assert!(t.heard_by(&g)?.is_empty());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_prompt_opened_before_a_message_was_made_private_keeps_the_reply_private() {
+    given(|t| {
+        // However long ago it was said: the words are in the prompt.
+        t.say("It rains.", Some(t.bo), &[])?;
+        let heard = t.opened()?;
+        t.hears(t.secret, &[t.mira])?;
+        let g = t.send(&heard)?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo]);
+        // One more change while it waits still counts.
+        t.hears(t.secret, &[t.cleo])?;
+        assert_eq!(t.heard_by(&g)?, [t.bo]);
+        assert!(gens::start(t.tx, g.id, None, None)?);
+        assert_eq!(t.heard_by(&g)?, [t.bo]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_private_message_heard_by_fewer_while_the_prompt_is_open_counts() {
+    given(|t| {
+        let whisper = t.say("The bell is cracked.", None, &[t.mira, t.bo, t.cleo])?;
+        t.say("It rains.", Some(t.bo), &[])?;
+        let heard = t.opened()?;
+        t.hears(whisper, &[t.mira, t.bo])?;
+        let g = t.send(&heard)?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn two_messages_changed_while_the_prompt_is_open_leave_those_who_hear_both() {
+    given(|t| {
+        let other = t.say("The bell is cracked.", None, &[])?;
+        let heard = t.opened()?;
+        t.hears(t.secret, &[t.mira])?;
+        // Changed twice: only where it ends counts.
+        t.hears(t.secret, &[t.mira, t.cleo])?;
+        t.hears(other, &[t.cleo])?;
+        let g = t.send(&heard)?;
+        assert_eq!(t.heard_by(&g)?, [t.bo, t.cleo]);
+        Ok(())
+    })
+    .await;
+}
+
+/// The model continues a text of the user, so no speaker has to stay on it.
+#[tokio::test]
+async fn a_message_of_the_user_continued_from_an_edited_prompt_is_never_opened() {
+    given(|t| {
+        let other = t.say("The bell is cracked.", None, &[])?;
+        let last = t.say("And then", None, &[])?;
+        let heard = PromptHeard::now(t.tx, t.chat, hearing::readers(t.tx, last)?)?;
+        t.hears(t.secret, &[t.mira])?;
+        t.hears(other, &[t.cleo])?;
+        let prompt = Some("Ann: The locket opens the crypt.\nAnn: And then");
+        let g = t.queue(GenKind::Continue, Some(last), prompt)?;
+        hearing::keep_to_heard(t.tx, t.user, t.chat, last, &heard)?;
+        // Nobody heard both. An empty list would be everybody.
+        assert_eq!(t.heard_by(&g)?, [t.mira]);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_that_hides_nothing_in_the_prompt_leaves_the_reply_open() {
+    given(|t| {
+        let whisper = t.say("The bell is cracked.", None, &[t.mira, t.cleo])?;
+        let shared = t.say("The key is bent.", None, &[t.bo])?;
+        t.say("It rains.", Some(t.bo), &[])?;
+        let heard = t.opened()?;
+        // Bo never heard the first, and one more hears the second.
+        t.hears(whisper, &[t.mira])?;
+        t.hears(shared, &[t.bo, t.mira])?;
+        // Made private and opened again.
+        t.hears(t.secret, &[t.mira])?;
+        t.hears(t.secret, &[])?;
+        // Not there when the prompt was made.
+        t.say("The well is dry.", None, &[t.mira])?;
+        let g = t.send(&heard)?;
+        assert!(t.heard_by(&g)?.is_empty());
+        // The same lists as when it was opened.
+        gens::cancel_queued(t.tx, g.id)?;
+        let g = t.send(&t.opened()?)?;
+        assert!(t.heard_by(&g)?.is_empty());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_message_after_the_reply_that_is_written_again_changes_nothing() {
+    given(|t| {
+        let reply = t.say("It rains.", Some(t.bo), &[])?;
+        let later = t.say("The bell is cracked.", None, &[])?;
+        let heard = t.opened()?;
+        t.hears(later, &[t.mira])?;
+        let g = t.queue(GenKind::Swipe, Some(reply), Some("Ann: Hi\nBo:"))?;
+        hearing::keep_to_heard(t.tx, t.user, t.chat, reply, &heard)?;
+        assert!(t.heard_by(&g)?.is_empty());
+        t.hears(t.secret, &[t.mira])?;
+        hearing::keep_to_heard(t.tx, t.user, t.chat, reply, &heard)?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo]);
         Ok(())
     })
     .await;
