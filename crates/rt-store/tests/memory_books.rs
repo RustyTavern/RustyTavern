@@ -680,6 +680,7 @@ async fn an_arc_and_a_topic_tell_of_what_their_sources_do() {
         let read = combine::Read {
             sources: &sources,
             covers: Some((chat, covers(ids[0], ids[1]))),
+            told: &[],
             at: i64::MAX,
             changed: true,
         };
@@ -1057,6 +1058,7 @@ async fn copy_keeps_what_an_arc_left_behind_was_made_from_in_reach_of_the_one_ab
             let read = combine::Read {
                 sources: &sources,
                 covers,
+                told: &[],
                 at: i64::MAX,
                 changed: false,
             };
@@ -1114,6 +1116,7 @@ fn combined(
     let read = combine::Read {
         sources: &sources,
         covers: Some((chat, ranges)),
+        told: &[],
         at: i64::MAX,
         changed: false,
     };
@@ -1467,6 +1470,123 @@ async fn copy_leaves_an_arc_behind_when_sources_of_two_tiers_were_deleted_for_go
         })
         .await;
     }
+}
+
+/// Combines memories as a draft does that waits while `meanwhile` happens.
+fn combined_later(
+    c: &Connection,
+    u: i64,
+    of: &[i64],
+    meanwhile: impl FnOnce(),
+) -> rt_store::Result<Memory> {
+    let book = entries::memory(c, u, of[0])?.book_id;
+    let read = combine::to_read(c, u, book, of)?;
+    let sources: Vec<_> = read
+        .memories
+        .iter()
+        .map(|m| MadeFrom {
+            id: m.id,
+            rev: m.rev,
+            turned_off: false,
+        })
+        .collect();
+    meanwhile();
+    let read = combine::Read {
+        sources: &sources,
+        covers: read.covers.map(|chat| (chat, read.ranges)),
+        told: &read.told,
+        at: i64::MAX,
+        changed: true,
+    };
+    combine::create(c, u, book, &read, text("later", vec![]))
+}
+
+/// What a source told of is known after it is gone, also where it belonged in
+/// the chat, and also when it was a combined memory itself (#1086).
+#[tokio::test]
+async fn a_memory_combined_from_one_gone_since_still_says_what_that_told_of() {
+    for (tiers, for_good) in [(1, false), (1, true), (2, false), (2, true)] {
+        with(move |c, u, _, _, chat| {
+            let (ids, all, arc) = arc_of_first_and_all(c, u, chat);
+            let book = entries::memory(c, u, all)?.book_id;
+            let source = if tiers == 2 {
+                arc
+            } else {
+                bin(c, u, arc);
+                all
+            };
+            let here = entries::create(c, u, book, &text("here", covers(ids[0], ids[0])))?.id;
+            let later = combined_later(c, u, &[here, source], || {
+                bin(c, u, source);
+                if for_good {
+                    assert!(trash::purge(c, u, Kind::Memory, source).unwrap());
+                }
+            })?;
+            let case = format!("{tiers} tiers, for good: {for_good}");
+            let told: Vec<_> = later.tells_of.iter().map(|t| (t.range, t.apart)).collect();
+            let range = Range {
+                first: ids[0],
+                last: ids[2],
+            };
+            assert_eq!(told, [(range, true)], "{case}");
+            let (_, memories) = held(c, u, chat, ids[0]);
+            assert!(memories.contains(&("here".into(), true)), "{case}");
+            assert!(!memories.iter().any(|m| m.0 == "later"), "{case}");
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// One that is still there says itself where it belongs, and can change.
+#[tokio::test]
+async fn a_memory_combined_later_leaves_it_to_its_sources_where_they_belong() {
+    with(|c, u, _, _, chat| {
+        let (ids, all, arc) = arc_of_first_and_all(c, u, chat);
+        bin(c, u, arc);
+        let first = with_told(c, u, chat, "here", &[(ids[1], ids[1])]);
+        let later = combined_later(c, u, &[first, all], || {})?;
+        assert_eq!(later.tells_of.len(), 2);
+        assert!(later.tells_of.iter().all(|t| !t.apart));
+        Ok(())
+    })
+    .await;
+}
+
+/// The id of a chat that was deleted for good can be given out again.
+#[tokio::test]
+async fn a_memory_combined_later_does_not_tell_of_a_chat_deleted_for_good_since() {
+    with(|c, u, _, sera, chat| {
+        let other = conv::create_chat(c, u, sera, None)?.chat_id;
+        let line = say(c, u, other, "Elsewhere");
+        let book = books::create(c, u, "Hers", Scope::Character(sera), 0)?.id;
+        let told = |chat_id, id| Told {
+            chat_id,
+            range: Range {
+                first: id,
+                last: id,
+            },
+            source: false,
+            apart: false,
+        };
+        let here = say(c, u, chat, "Here");
+        let mut both = text("both", vec![]);
+        both.tells_of = vec![told(other, line), told(chat, here)];
+        let both = entries::create(c, u, book, &both)?.id;
+        let plain = entries::create(c, u, book, &text("plain", vec![]))?.id;
+        let later = combined_later(c, u, &[both, plain], || {
+            purge(c, u, both);
+            let rev = c
+                .query_row("SELECT rev FROM chats WHERE id = ?1", [other], |r| r.get(0))
+                .unwrap();
+            trash::delete(c, u, Kind::Chat, other, rev).unwrap();
+            assert!(trash::purge(c, u, Kind::Chat, other).unwrap());
+        })?;
+        let chats: Vec<_> = later.tells_of.iter().map(|t| t.chat_id).collect();
+        assert_eq!(chats, [chat]);
+        Ok(())
+    })
+    .await;
 }
 
 #[tokio::test]
