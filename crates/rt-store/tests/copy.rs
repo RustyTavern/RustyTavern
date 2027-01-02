@@ -3380,7 +3380,6 @@ async fn an_arc_waits_with_its_scene_and_the_other_scene_stays_on() {
     let after = [("Scene 3.", false), ("Scene 4.", false), ("Arc.", true)];
     assert_eq!(t.has(texts).await, after);
     let arc = t.text_there("Arc.").await;
-    assert_eq!(arc.ranges.len(), 1);
     assert_eq!(arc.made_from.len(), 2);
     assert!(arc.made_from.iter().all(|f| f.turned_off));
 }

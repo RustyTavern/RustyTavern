@@ -238,7 +238,7 @@ impl Apply<'_> {
 
     /// Whether the messages of a chat were read; not those of one that is
     /// in the trash here.
-    fn has_messages(&self, c: &Chat) -> bool {
+    pub(super) fn has_messages(&self, c: &Chat) -> bool {
         c.messages
             .iter()
             .all(|m| self.ids.contains_key(&(MESSAGE, m.id)))
