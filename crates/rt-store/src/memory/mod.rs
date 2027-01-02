@@ -128,7 +128,7 @@ fn up_to(conn: &Connection, id: i64, first: i64) -> Result<Vec<i64>> {
 }
 
 /// `more` added to `before`, each once.
-fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
+pub(crate) fn joined(before: &[Told], more: impl IntoIterator<Item = Told>) -> Vec<Told> {
     let mut all = before.to_vec();
     for t in more {
         if !all.contains(&t) {
@@ -175,6 +175,48 @@ pub fn tells_unheard(conn: &Connection, who: Option<i64>, m: &entries::Memory) -
         }
     }
     Ok(false)
+}
+
+/// What a memory tells of, in any chat: the messages it covers and the others.
+pub(crate) fn told_by(m: &entries::Memory) -> Vec<Told> {
+    let covered = m.chat_id.into_iter().flat_map(|chat_id| {
+        m.ranges.iter().map(move |&range| Told {
+            chat_id,
+            range,
+            source: false,
+        })
+    });
+    let others = m.tells_of.iter().map(|&t| Told { source: false, ..t });
+    joined(&[], covered.chain(others))
+}
+
+/// Whether a text that tells of `told` tells of this message.
+pub(crate) fn tells_of(
+    conn: &Connection,
+    told: &[Told],
+    chat_id: i64,
+    message_id: i64,
+) -> Result<bool> {
+    for t in told {
+        if t.chat_id == chat_id
+            && t.range.holds(message_id)
+            && up_to(conn, t.range.last, t.range.first)?.contains(&message_id)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The messages of one chat that a text tells of and that not everybody heard.
+pub(crate) fn private_in(conn: &Connection, t: &Told) -> Result<Vec<i64>> {
+    let mut found = crate::hearing::unheard(conn, None, t.chat_id, t.range)?;
+    if !found.is_empty() {
+        // One in between can be on another branch.
+        let path = up_to(conn, t.range.last, t.range.first)?;
+        found.retain(|id| path.contains(id));
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// Whether a memory in a book of `scope` tells of a message that a character

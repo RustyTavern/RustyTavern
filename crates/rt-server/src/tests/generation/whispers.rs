@@ -750,3 +750,25 @@ async fn an_edited_prompt_says_what_it_was_made_from_once() {
     let again = send("op-ed-send3", &["prompt", "heard"]).await;
     assert_eq!(again, reply);
 }
+
+/// #1250: the words come from a memory of a message in another chat.
+#[tokio::test]
+async fn an_edited_prompt_says_which_messages_its_memories_tell_of() {
+    let t = Told::new().await;
+    let secret = say_in(&t.g, t.g.chat, "op-em-say01", SECRET).await;
+    let book = t.book("op-em-book1", &format!("character:{}", t.ann)).await;
+    let body = json!({"op_id": "op-em-note1", "content": "CRYPT-NOTE",
+                      "ranges": [{"first": secret, "last": secret}]});
+    ok(&t.g, &format!("/api/memory/books/{book}/memories"), body).await;
+    let chat = other_group(&t).await;
+    // The copy has the message too, under another id.
+    let opened = preview_for(&t.g, chat, t.ann).await;
+    assert!(opened["prompt"].as_str().unwrap().contains("CRYPT-NOTE"));
+    t.hears("op-em-hear1", secret, &[t.sera]).await;
+    let body = json!({"op_id": "op-em-send1", "kind": "new", "target": t.ann,
+                      "prompt": opened["prompt"], "heard": opened["heard"]});
+    let job = ok(&t.g, &format!("/api/chats/{chat}/generate"), body).await;
+    let job = t.g.finished(job["id"].as_i64().unwrap()).await;
+    let reply = t.g.message(job["message_id"].as_i64().unwrap()).await;
+    assert_eq!(reply["heard_by"], json!([t.sera, t.ann]));
+}

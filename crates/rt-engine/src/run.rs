@@ -98,18 +98,22 @@ pub(crate) async fn run(engine: &Engine, g: GenView, mut stop: watch::Receiver<S
     let range = job.summary.take();
     let made_for = g.chat_id.zip(g.message_id);
     let unheard = std::mem::take(&mut job.unheard);
+    let telling = std::mem::take(&mut job.telling);
     match engine
         .store
         .write(Durability::Full, move |tx| {
             // Who hears a message changed since the prompt was built (#1181).
             if let Some((chat, m)) = made_for
-                && hearing::prompt_is_stale(tx, chat, m, &unheard)?
+                && (hearing::prompt_is_stale(tx, chat, m, &unheard)? || telling.is_stale(tx)?)
             {
                 return Ok(false);
             }
             let started = gens::start(tx, id, Some(tokens), lore.as_deref())?;
             if started && !sent.is_empty() {
                 gens::save_request(tx, id, &sent)?;
+            }
+            if started && made_for.is_some() {
+                gens::keep_told(tx, id, &telling.told)?;
             }
             if let (true, Some(r)) = (started, range) {
                 gens::set_summary_range(tx, id, r.to, r.left, r.rev, &r.read)?;
