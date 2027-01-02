@@ -30,6 +30,12 @@ ls -R "$folder"
 [[ -x "$folder/lib/rustytavern-servo$exe" ]] || { echo "::error::lib/rustytavern-servo$exe is missing"; exit 1; }
 # It allows Microsoft's files in the Windows archive and says whose they are.
 [[ -s "$folder/NOTICE" ]] || { echo "::error::NOTICE is missing"; exit 1; }
+# The web client's libraries ask for their license texts to go with copies (#1325).
+# Svelte is a development dependency that ships, the case a list taken from the
+# lock file misses; markdown-it is one that ships as a dependency.
+for lib in svelte markdown-it; do
+  grep -q "^$lib [0-9]" "$folder/THIRD-PARTY-LICENSES.txt" || { echo "::error::THIRD-PARTY-LICENSES.txt has no text for $lib"; exit 1; }
+done
 # This runner has the Visual C++ runtime, so a program that starts here may not
 # start on a new Windows (#1168).
 if [[ "$name" == *windows* ]]; then node scripts/windows-libraries.mjs check "$folder"; fi

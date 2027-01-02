@@ -47,6 +47,8 @@ RUN cargo build --release --locked -p rt-server --no-default-features \
 # is the multi-architecture index; Dependabot proposes the next one.
 FROM cgr.dev/chainguard/static@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 COPY --from=build /rustytavern /usr/local/bin/rustytavern
+# The web client's libraries ask for their license texts to go with copies.
+COPY --from=web /web/dist/THIRD-PARTY-LICENSES.txt /licenses/THIRD-PARTY-LICENSES.txt
 # A named volume mounted here starts out owned by the image's nonroot user.
 COPY --from=build --chown=65532:65532 /data /data
 ENV RUSTYTAVERN_HOST=0.0.0.0 \

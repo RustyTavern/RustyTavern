@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Plugin, build } from 'vite';
+import { distDir } from '../dist-dir.ts';
+import { bundledPackages } from '../bundled-packages.ts';
 import { MODULES, standIn } from './modules.ts';
 
 export const stHost = (target: string[]): Plugin => ({
@@ -18,6 +20,7 @@ export const stHost = (target: string[]): Plugin => ({
       logLevel: 'warn',
       publicDir: false,
       plugins: [
+        bundledPackages('st-host'),
         {
           name: 'st-host-stand-ins',
           generateBundle() {
@@ -28,7 +31,7 @@ export const stHost = (target: string[]): Plugin => ({
         },
       ],
       build: {
-        outDir: join(src, '../../dist/st-host'),
+        outDir: join(distDir, 'st-host'),
         emptyOutDir: true,
         target,
         modulePreload: false,
