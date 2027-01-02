@@ -34,7 +34,7 @@ Two more modes change nothing that lasts:
 | `x86_64-unknown-linux-gnu.tar.gz` | ubuntu-22.04 |
 | `aarch64-unknown-linux-gnu.tar.gz` | ubuntu-22.04-arm |
 
-Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license, `NOTICE` and the docs. On Windows `lib/` also holds `libEGL.dll` and `libGLESv2.dll`, which that window draws with, and their license. The Windows archive also has the files of Microsoft's Visual C++ runtime that the programs need, next to each program. Windows Update does not update these copies, so a security fix in them needs a release. The release workflow checks that `rustytavern` is the only program at the top.
+Each archive holds `rustytavern`, the `rustytavern-servo` window program in `lib/`, the license, `NOTICE`, `THIRD-PARTY-LICENSES.txt` (the license texts of the libraries in the web client, made by `web/scripts/licenses.mjs` from what the web build bundles) and the docs. On Windows `lib/` also holds `libEGL.dll` and `libGLESv2.dll`, which that window draws with, and their license. The Windows archive also has the files of Microsoft's Visual C++ runtime that the programs need, next to each program. Windows Update does not update these copies, so a security fix in them needs a release. The release workflow checks that `rustytavern` is the only program at the top.
 
 ### Patches
 

@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { packageOf } from './bundled-packages.ts';
 
 const script = join(import.meta.dirname, '..', 'scripts', 'licenses.mjs');
 const web = join(import.meta.dirname, '..');
@@ -32,6 +33,19 @@ function fixture(
   }
   return dir;
 }
+
+describe('packageOf', () => {
+  it('names the package folder of a module, helpers the build adds included', () => {
+    const at = (p: string) => join(web, p);
+    expect(packageOf(at('node_modules/svelte/src/index.js'))).toBe('node_modules/svelte');
+    expect(packageOf(at('node_modules/@popperjs/core/lib/x.js?commonjs'))).toBe('node_modules/@popperjs/core');
+    expect(packageOf(at('node_modules/a/node_modules/b/i.js'))).toBe('node_modules/a/node_modules/b');
+    expect(packageOf('\0vite/preload-helper.js')).toBe('node_modules/vite');
+    expect(packageOf('\0rolldown/runtime.js')).toBe('node_modules/rolldown');
+    expect(packageOf('\0@oxc-project+runtime@0.164.0/helpers/esm/get.js')).toBe('node_modules/rolldown');
+    expect(packageOf(at('src/app.svelte.ts'))).toBeUndefined();
+  });
+});
 
 describe('web library licenses', () => {
   it('prints the license of each bundled package, dev-only or not, and nothing that was not bundled', () => {
