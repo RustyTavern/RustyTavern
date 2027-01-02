@@ -28,6 +28,8 @@ pub struct CopySize {
     pub presets: i64,
     pub memory_books: i64,
     pub memories: i64,
+    /// Files of CHARX cards, without those that are also an image.
+    pub card_files: i64,
     /// Close, not exact.
     pub bytes: i64,
 }
@@ -98,6 +100,7 @@ pub struct CopyReport {
     /// Characters and chats that are in the trash here, and stay there.
     pub in_trash: i64,
     pub missing_images: i64,
+    pub missing_files: i64,
 }
 
 /// `GET /api/copy/status`: the copy coming in, or the last one.

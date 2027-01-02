@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The file a copy travels in: a zip with `bundle.json` (what it is),
-//! `records.json` and one `blobs/<hash>` per image. The same bytes are
+//! `records.json` and one `blobs/<hash>` per image or card file. The same bytes are
 //! saved as a file or sent straight to the other server.
 
 use std::collections::HashMap;
@@ -32,6 +32,8 @@ const MAX_RECORDS: u64 = 512 << 20;
 const MAX_MANIFEST: u64 = 64 << 10;
 /// Largest image, the same as for a card file.
 const MAX_IMAGE: u64 = crate::characters::MAX_CARD_BYTES as u64;
+/// Largest file of a CHARX card: all of one card together stay below it.
+const MAX_CARD_FILE: u64 = rt_core::card::MAX_CHARX_TOTAL;
 const CHUNK: usize = 64 << 10;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -142,7 +144,8 @@ fn write(
     zip.finish()?.into_inner().flush()
 }
 
-/// A copy that was read and checked, with its images in the blob store.
+/// A copy that was read and checked, with its images and card files in the
+/// blob store.
 pub struct Received {
     pub server: String,
     pub records: Records,
@@ -189,21 +192,27 @@ pub fn read(store: &Store, path: &Path, stopped: impl Fn() -> bool) -> ApiResult
     };
     let blobs = store.blobs();
     let mut images = HashMap::new();
-    for name in records.images() {
+    let card_files = records.card_files();
+    for name in records.images().union(&card_files) {
         if stopped() {
             return Ok(None);
         }
+        let largest = if card_files.contains(name) {
+            MAX_CARD_FILE
+        } else {
+            MAX_IMAGE
+        };
         let hash: BlobHash = name.parse().map_err(|_| bad())?;
         let mut bytes = Vec::new();
         match zip.by_name(&format!("blobs/{name}")) {
             Ok(entry) => entry
-                .take(MAX_IMAGE + 1)
+                .take(largest + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| bad())?,
             Err(zip::result::ZipError::FileNotFound) => continue,
             Err(_) => return Err(bad()),
         };
-        if bytes.len() as u64 > MAX_IMAGE || BlobHash::of(&bytes) != hash {
+        if bytes.len() as u64 > largest || BlobHash::of(&bytes) != hash {
             return Err(bad());
         }
         let put = blobs.put(&bytes)?;

@@ -177,6 +177,7 @@
       {#if r.different}<p>{t('copy.receive.different', { count: r.different })}</p>{/if}
       {#if r.in_trash}<p>{t('copy.receive.inTrash', { count: r.in_trash })}</p>{/if}
       {#if r.missing_images}<p>{t('copy.receive.missingImages', { count: r.missing_images })}</p>{/if}
+      {#if r.missing_files}<p>{t('copy.receive.missingFiles', { count: r.missing_files })}</p>{/if}
     {/if}
   </div>
 </section>

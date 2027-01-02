@@ -715,6 +715,10 @@ async fn a_copied_character_has_every_file_of_its_charx() {
     let mut files = files(&picture(2));
     files.push(("video.bin".into(), vec![7; (64 << 20) + 1]));
     let id = import_card(&a, "import-charx-1", charx("A bard.", &files)).await;
+    let offer = ok(&a, "/api/copy/offers", json!({"characters": [id]})).await;
+    // The icon is the character's image, so it is not counted again.
+    assert_eq!(offer["size"]["images"], 1, "{offer}");
+    assert_eq!(offer["size"]["card_files"], 5, "{offer}");
     let b = harness(AuthMode::Local).await;
     let (status, v) = import(&b, "import-copy-1", offered_file(&a, id).await).await;
     assert_eq!(status, StatusCode::OK, "{v}");

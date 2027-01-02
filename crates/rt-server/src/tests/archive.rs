@@ -43,6 +43,7 @@ async fn with_new_image(
                     card_json:
                         br#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Iris"}}"#,
                     v2_companion: None,
+                    assets: None,
                     source_ref: None,
                     reason: "test",
                 }

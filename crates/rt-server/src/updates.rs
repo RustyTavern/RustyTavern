@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
-use crate::characters::{avatar_png, bad_image};
+use crate::characters::{avatar_png, bad_image, store_files};
 use crate::chats::op;
 use crate::error::{ApiError, ApiResult, ErrorCode};
 use crate::net;
@@ -148,8 +148,8 @@ pub async fn check_one(state: &AppState, uid: i64, character_id: i64) -> ApiResu
         return Ok(Outcome::Unchanged);
     }
     let blob_store = state.store.blobs();
-    let (imported, put) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
-        let imported = card::import(&bytes).map_err(|e| {
+    let (imported, put, files) = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        let mut imported = card::import(&bytes).map_err(|e| {
             ApiError::new(
                 axum::http::StatusCode::BAD_GATEWAY,
                 ErrorCode::SourceNotACard,
@@ -164,7 +164,8 @@ pub async fn check_one(state: &AppState, uid: i64, character_id: i64) -> ApiResu
             }
             None => None,
         };
-        Ok((imported, put))
+        let files = store_files(&blob_store, &mut imported)?;
+        Ok((imported, put, files))
     })
     .await
     .map_err(ApiError::internal)??;
@@ -172,15 +173,18 @@ pub async fn check_one(state: &AppState, uid: i64, character_id: i64) -> ApiResu
     let outcome = state
         .store
         .write(Durability::Full, move |tx| {
+            let current = library::current_version(tx, character_id)?;
+            let assets = files.record(tx)?;
+            // A card without files of its own leaves those there are.
+            let other_files = assets.is_some() && assets != current.as_ref().and_then(|v| v.assets);
             let base = match &sync.remote_card {
                 Some(b) => Some((b.clone(), sync.remote_image.clone())),
-                None => {
-                    library::current_version(tx, character_id)?.map(|v| (v.card_json, v.image_hash))
-                }
+                None => current.map(|v| (v.card_json, v.image_hash)),
             };
             let new = &imported.card;
             let same = base.as_ref().is_some_and(|(json, img)| {
-                *img == image
+                !other_files
+                    && *img == image
                     && CardJson::parse(json.clone())
                         .is_ok_and(|old| diff_fields(old.fields(), new.fields()).is_empty())
             });
@@ -204,6 +208,7 @@ pub async fn check_one(state: &AppState, uid: i64, character_id: i64) -> ApiResu
                     image_animated: imported.animated,
                     card_json: new.raw(),
                     v2_companion: imported.v2_companion.as_ref().map(CardJson::raw),
+                    assets,
                     remote_hash: &file_hash,
                     etag: etag.as_deref(),
                     remote_updated: remote_updated.as_deref(),

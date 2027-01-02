@@ -8,7 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use rt_core::card::{self, CardJson};
-use rt_store::blobs;
+use rt_store::blobs::{self, BlobStore};
+use rt_store::card_assets;
 use rt_store::library::{self, CharacterView, ListEntry, TagView};
 use rt_store::rusqlite::Connection;
 use rt_store::server_extensions;
@@ -392,20 +393,35 @@ pub struct ImportSource {
     pub remote_updated: Option<String>,
 }
 
-/// A card file that was read, with its picture stored.
+/// A card file that was read, with its picture and files stored.
 pub(crate) struct ReadCard {
     imported: card::ImportedCard,
     put: Option<blobs::Put>,
+    assets: card_assets::Stored,
     /// Hash of the whole file.
     hash: String,
 }
 
-/// Reads a card file and stores its picture, ready for a transaction.
+/// Stores the files that came with a card. They leave `imported`, since a
+/// big card would otherwise stay in memory until it is saved.
+pub(crate) fn store_files(
+    blobs: &BlobStore,
+    imported: &mut card::ImportedCard,
+) -> rt_store::Result<card_assets::Stored> {
+    let files = std::mem::take(&mut imported.assets);
+    card_assets::store(
+        blobs,
+        files.iter().map(|f| (f.path.as_str(), f.bytes.as_slice())),
+    )
+}
+
+/// Reads a card file and stores its picture and files, ready for a
+/// transaction.
 pub(crate) async fn read_card(state: &AppState, body: Vec<u8>) -> ApiResult<ReadCard> {
     let blob_store = state.store.blobs();
     tokio::task::spawn_blocking(move || {
         let hash = blake3::hash(&body).to_hex().to_string();
-        let imported = card::import(&body).map_err(|e| {
+        let mut imported = card::import(&body).map_err(|e| {
             ApiError::bad_request(format!(
                 "This file is not a character card ({e}). Send a PNG card, card JSON or CHARX file."
             ))
@@ -417,9 +433,11 @@ pub(crate) async fn read_card(state: &AppState, body: Vec<u8>) -> ApiResult<Read
             }
             None => None,
         };
+        let assets = store_files(&blob_store, &mut imported)?;
         Ok(ReadCard {
             imported,
             put,
+            assets,
             hash,
         })
     })
@@ -460,6 +478,7 @@ impl ReadCard {
                 image_animated: self.imported.animated,
                 card_json: c.raw(),
                 v2_companion: self.imported.v2_companion.as_ref().map(CardJson::raw),
+                assets: self.assets.record(tx)?,
                 source_ref: source.map(|s| s.url.as_str()),
                 reason,
             },

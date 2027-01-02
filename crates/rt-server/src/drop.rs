@@ -23,7 +23,7 @@ use rt_store::{Durability, blobs, inbox, library};
 use serde_json::Value;
 
 use crate::AppState;
-use crate::characters::{ImportSource, MAX_CARD_BYTES, avatar_png, import_card};
+use crate::characters::{ImportSource, MAX_CARD_BYTES, avatar_png, import_card, store_files};
 use crate::sources::existing;
 
 /// The inbox `kind` of a dropped file.
@@ -189,7 +189,7 @@ pub async fn import(state: &AppState, job: inbox::Job) -> (String, Option<i64>, 
     let blob_store = state.store.blobs();
     let parse_bytes = bytes.clone();
     let parsed = tokio::task::spawn_blocking(move || {
-        let imported = card::import(&parse_bytes).map_err(|e| {
+        let mut imported = card::import(&parse_bytes).map_err(|e| {
             format!(
                 "this file is not a character card ({e}); drop a PNG card, card JSON or CHARX file"
             )
@@ -201,10 +201,11 @@ pub async fn import(state: &AppState, job: inbox::Job) -> (String, Option<i64>, 
             }
             None => None,
         };
-        Ok::<_, String>((imported, put))
+        let files = store_files(&blob_store, &mut imported).map_err(|e| e.to_string())?;
+        Ok::<_, String>((imported, put, files))
     })
     .await;
-    let (imported, put) = match parsed {
+    let (imported, put, files) = match parsed {
         Ok(Ok(p)) => p,
         Ok(Err(m)) => return failed(m),
         Err(e) => return failed(e.to_string()),
@@ -268,8 +269,11 @@ pub async fn import(state: &AppState, job: inbox::Job) -> (String, Option<i64>, 
         .store
         .write(Durability::Full, move |tx| {
             let current = library::current_version(tx, character_id)?;
+            let assets = files.record(tx)?;
             let same = current.as_ref().is_some_and(|v| {
-                v.image_hash == image
+                // A card without files of its own leaves those there are.
+                (assets.is_none() || assets == v.assets)
+                    && v.image_hash == image
                     && CardJson::parse(v.card_json.clone()).is_ok_and(|old| {
                         diff_fields(old.fields(), imported.card.fields()).is_empty()
                     })
@@ -293,6 +297,7 @@ pub async fn import(state: &AppState, job: inbox::Job) -> (String, Option<i64>, 
                     image_animated: imported.animated,
                     card_json: new.raw(),
                     v2_companion: imported.v2_companion.as_ref().map(CardJson::raw),
+                    assets,
                     remote_hash: &file_hash,
                     etag: None,
                     remote_updated: None,

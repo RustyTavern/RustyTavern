@@ -217,6 +217,8 @@ pub struct NewUpdate<'a> {
     pub image_animated: bool,
     pub card_json: &'a [u8],
     pub v2_companion: Option<&'a [u8]>,
+    /// The list of files it came with ([`crate::card_assets`]).
+    pub assets: Option<i64>,
     pub remote_hash: &'a str,
     pub etag: Option<&'a str>,
     pub remote_updated: Option<&'a str>,
@@ -237,8 +239,9 @@ pub fn add_update(
     )?;
     conn.execute(
         "INSERT INTO card_updates (character_id, spec, name, creator, image_hash, image_animated,
-            card_json, v2_companion, remote_hash, etag, remote_updated, found_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            card_json, v2_companion, remote_hash, etag, remote_updated, found_at,
+            asset_list_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             character_id,
             u.spec,
@@ -251,7 +254,8 @@ pub fn add_update(
             u.remote_hash,
             u.etag,
             u.remote_updated,
-            now
+            now,
+            u.assets
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -276,6 +280,7 @@ pub struct StoredUpdate {
     pub image_animated: bool,
     pub card_json: Vec<u8>,
     pub v2_companion: Option<Vec<u8>>,
+    pub assets: Option<i64>,
     pub remote_hash: String,
     pub etag: Option<String>,
     pub remote_updated: Option<String>,
@@ -287,7 +292,7 @@ pub fn pending(conn: &Connection, user_id: i64, character_id: i64) -> Result<Opt
     let row = conn
         .query_row(
             "SELECT u.id, u.image_hash, u.image_animated, u.card_json, u.v2_companion,
-                    u.remote_hash, u.etag, u.remote_updated, u.found_at
+                    u.remote_hash, u.etag, u.remote_updated, u.found_at, u.asset_list_id
              FROM card_updates u JOIN characters c ON c.id = u.character_id
              WHERE u.character_id = ?1 AND c.user_id = ?2 AND u.status = 'pending'",
             params![character_id, user_id],
@@ -302,6 +307,7 @@ pub fn pending(conn: &Connection, user_id: i64, character_id: i64) -> Result<Opt
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, Option<String>>(7)?,
                     r.get::<_, i64>(8)?,
+                    r.get::<_, Option<i64>>(9)?,
                 ))
             },
         )
@@ -316,6 +322,7 @@ pub fn pending(conn: &Connection, user_id: i64, character_id: i64) -> Result<Opt
         etag,
         remote_updated,
         found_at,
+        assets,
     )) = row
     else {
         return Ok(None);
@@ -327,6 +334,7 @@ pub fn pending(conn: &Connection, user_id: i64, character_id: i64) -> Result<Opt
         image_animated,
         card_json: decompress(&json)?,
         v2_companion: companion.as_deref().map(decompress).transpose()?,
+        assets,
         remote_hash,
         etag,
         remote_updated,
@@ -385,6 +393,14 @@ pub fn accept(
     } else {
         (u.image_hash.clone(), u.image_animated)
     };
+    // A PNG or JSON file has no files of its own, which does not mean that
+    // those of the card are gone. The `assets` field names files by path, so
+    // whoever keeps theirs keeps the files it names.
+    let assets = if keep.iter().any(|f| f == "assets") {
+        current.assets.or(u.assets)
+    } else {
+        u.assets.or(current.assets)
+    };
     // A card dropped into the drop folder can update a character that
     // has no source.
     let url: Option<String> = conn
@@ -409,6 +425,7 @@ pub fn accept(
             } else {
                 None
             },
+            assets,
             source_ref: url.as_deref(),
             reason: "update",
         },

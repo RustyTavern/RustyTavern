@@ -36,6 +36,8 @@ pub struct NewVersion<'a> {
     pub image_animated: bool,
     pub card_json: &'a [u8],
     pub v2_companion: Option<&'a [u8]>,
+    /// The list of files it came with ([`crate::card_assets`]).
+    pub assets: Option<i64>,
     pub source_ref: Option<&'a str>,
     pub reason: &'a str,
 }
@@ -79,8 +81,8 @@ pub fn add_version(conn: &Connection, character_id: i64, v: &NewVersion<'_>) -> 
     conn.execute(
         "INSERT INTO card_versions (character_id, parent_version_id, spec, name, creator,
             image_hash, image_animated, card_json, card_hash, v2_companion, source_ref, reason,
-            created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            created_at, asset_list_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             character_id,
             parent,
@@ -95,6 +97,7 @@ pub fn add_version(conn: &Connection, character_id: i64, v: &NewVersion<'_>) -> 
             v.source_ref,
             v.reason,
             now_secs(),
+            v.assets,
         ],
     )?;
     let version_id = conn.last_insert_rowid();
@@ -114,6 +117,8 @@ pub struct StoredVersion {
     pub image_hash: Option<String>,
     pub card_json: Vec<u8>,
     pub v2_companion: Option<Vec<u8>>,
+    /// The list of files it came with ([`crate::card_assets`]).
+    pub assets: Option<i64>,
 }
 
 pub fn current_version(conn: &Connection, character_id: i64) -> Result<Option<StoredVersion>> {
@@ -134,7 +139,7 @@ fn load_version(conn: &Connection, from: &str, id: i64) -> Result<Option<StoredV
         .query_row(
             &format!(
                 "SELECT v.id, v.character_id, v.parent_version_id, v.name, v.image_hash,
-                        v.card_json, v.v2_companion {from}"
+                        v.card_json, v.v2_companion, v.asset_list_id {from}"
             ),
             params![id],
             |r| {
@@ -146,11 +151,14 @@ fn load_version(conn: &Connection, from: &str, id: i64) -> Result<Option<StoredV
                     r.get::<_, Option<String>>(4)?,
                     r.get::<_, Vec<u8>>(5)?,
                     r.get::<_, Option<Vec<u8>>>(6)?,
+                    r.get::<_, Option<i64>>(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((id, character_id, parent_version_id, name, image_hash, json, companion)) = row else {
+    let Some((id, character_id, parent_version_id, name, image_hash, json, companion, assets)) =
+        row
+    else {
         return Ok(None);
     };
     Ok(Some(StoredVersion {
@@ -161,6 +169,7 @@ fn load_version(conn: &Connection, from: &str, id: i64) -> Result<Option<StoredV
         image_hash,
         card_json: decompress(&json)?,
         v2_companion: companion.as_deref().map(decompress).transpose()?,
+        assets,
     }))
 }
 
@@ -588,6 +597,7 @@ pub fn emit_character(conn: &Connection, user_id: i64, id: i64, op: &str) -> Res
     Ok(rev)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn store_card(
     conn: &Connection,
     character_id: i64,
@@ -595,6 +605,7 @@ fn store_card(
     image_hash: Option<&str>,
     animated: bool,
     companion: Option<&[u8]>,
+    assets: Option<i64>,
     reason: &str,
 ) -> Result<i64> {
     add_version(
@@ -608,6 +619,7 @@ fn store_card(
             image_animated: animated,
             card_json: card.raw(),
             v2_companion: companion,
+            assets,
             source_ref: None,
             reason,
         },
@@ -641,7 +653,7 @@ pub fn create_blank(
         params![user_id, now_secs()],
     )?;
     let id = conn.last_insert_rowid();
-    store_card(conn, id, &card, None, false, None, "create")?;
+    store_card(conn, id, &card, None, false, None, None, "create")?;
     Ok((id, emit_character(conn, user_id, id, "created")?))
 }
 
@@ -708,6 +720,7 @@ pub fn edit_because(
         v.image_hash.as_deref(),
         animated,
         None,
+        v.assets,
         reason,
     )?;
     emit_character(conn, user_id, id, "edited")
@@ -740,6 +753,7 @@ pub fn restore_version(
         old.image_hash.as_deref(),
         animated,
         old.v2_companion.as_deref(),
+        old.assets,
         "restore",
     )?;
     emit_character(conn, user_id, id, "edited")
@@ -770,6 +784,7 @@ pub fn set_image(
         Some(image_hash),
         animated,
         v.v2_companion.as_deref(),
+        v.assets,
         "image",
     )?;
     emit_character(conn, user_id, id, "edited")

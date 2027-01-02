@@ -23,7 +23,8 @@ pub struct Filter {
     pub character_id: Option<i64>,
 }
 
-/// Images not in use and not yet archived: `(hash, size)`, largest first.
+/// Images not in use and not yet archived: `(hash, size)`, largest first. An
+/// old image can also be one of the files of a card that is in use.
 pub fn candidates(conn: &Connection, f: &Filter) -> Result<Vec<(String, i64)>> {
     let cutoff = f.older_than_secs.map_or(i64::MAX, |s| now_secs() - s);
     let mut st = conn.prepare(
@@ -45,6 +46,16 @@ pub fn candidates(conn: &Connection, f: &Filter) -> Result<Vec<(String, i64)>> {
                            JOIN chats ch ON ch.id = m.chat_id AND ch.deleted_at IS NULL
                            JOIN card_versions v ON v.id = m.card_version_id
                            WHERE v.image_hash = b.hash)
+           AND NOT EXISTS (SELECT 1 FROM card_assets f WHERE f.hash = b.hash AND (
+                   EXISTS (SELECT 1 FROM card_versions v
+                           JOIN characters c ON c.current_version_id = v.id
+                           WHERE v.asset_list_id = f.list_id)
+                   OR EXISTS (SELECT 1 FROM card_updates u WHERE u.asset_list_id = f.list_id
+                              AND u.status = 'pending')
+                   OR EXISTS (SELECT 1 FROM card_versions v
+                              JOIN chat_members m ON m.card_version_id = v.id
+                              JOIN chats ch ON ch.id = m.chat_id AND ch.deleted_at IS NULL
+                              WHERE v.asset_list_id = f.list_id)))
          ORDER BY b.size DESC",
     )?;
     let rows = st.query_map(

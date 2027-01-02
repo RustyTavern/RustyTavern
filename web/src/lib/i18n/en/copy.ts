@@ -67,6 +67,10 @@ export const copy = {
       one: '{count} image was missing on the other server.',
       other: '{count} images were missing on the other server.',
     },
+    missingFiles: {
+      one: '{count} file of a card was missing on the other server.',
+      other: '{count} files of cards were missing on the other server.',
+    },
   },
   count: {
     characters: { one: '{count} character', other: '{count} characters' },
@@ -74,6 +78,7 @@ export const copy = {
     chats: { one: '{count} chat', other: '{count} chats' },
     messages: { one: '{count} message', other: '{count} messages' },
     images: { one: '{count} image', other: '{count} images' },
+    cardFiles: { one: '{count} card file', other: '{count} card files' },
     lorebooks: { one: '{count} lorebook', other: '{count} lorebooks' },
     personas: { one: '{count} persona', other: '{count} personas' },
     presets: { one: '{count} preset', other: '{count} presets' },

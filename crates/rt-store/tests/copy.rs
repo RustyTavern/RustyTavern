@@ -155,6 +155,7 @@ fn version(c: &Connection, user: i64, name: &str, image: Option<&str>, of: Optio
         image_animated: false,
         card_json: json.as_bytes(),
         v2_companion: Some(b"\xff\x00raw"),
+        assets: None,
         source_ref: None,
         reason: "test",
     };

@@ -8,6 +8,8 @@ Snapshots live in `<data dir>/backups/`. [Where your data is](desktop.md#where-y
 
 Retention and the size cap count the files as stored, so compressed snapshots fit more history under the same cap.
 
+A snapshot is the database only. Images, attachments and the files of CHARX cards are in `<data dir>/blobs/` (archived images in `archive/`), and the database names each by its hash. They are never deleted, so an older snapshot still finds its files. To keep a copy on another disk, copy the whole data dir while RustyTavern is stopped.
+
 ## Restore
 
 1. Stop RustyTavern.

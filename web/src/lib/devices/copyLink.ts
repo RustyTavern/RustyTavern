@@ -24,6 +24,7 @@ const PARTS = [
   ['chats', 'copy.count.chats'],
   ['messages', 'copy.count.messages'],
   ['images', 'copy.count.images'],
+  ['card_files', 'copy.count.cardFiles'],
   ['lorebooks', 'copy.count.lorebooks'],
   ['personas', 'copy.count.personas'],
   ['presets', 'copy.count.presets'],

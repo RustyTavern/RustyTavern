@@ -39,6 +39,7 @@ async fn world() -> World {
                     image_animated: false,
                     card_json: CARD.as_bytes(),
                     v2_companion: None,
+                    assets: None,
                     source_ref: None,
                     reason: "test",
                 },

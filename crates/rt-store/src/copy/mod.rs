@@ -63,6 +63,10 @@ pub struct Size {
     pub memory_books: usize,
     #[serde(default)]
     pub memories: usize,
+    /// Files of CHARX cards, without those that are also an image. Left out
+    /// by a server from before they were kept (#807).
+    #[serde(default)]
+    pub card_files: usize,
     pub bytes: u64,
 }
 
@@ -97,6 +101,10 @@ pub struct Report {
     pub in_trash: usize,
     /// Images the copy names but does not hold.
     pub missing_images: usize,
+    /// Files of CHARX cards the copy names but does not hold. Not in a
+    /// result stored before they were kept (#807).
+    #[serde(default)]
+    pub missing_files: usize,
 }
 
 /// Exact bytes. As text when they are UTF-8, which card JSON is.
@@ -189,6 +197,14 @@ impl Records {
         }
         out
     }
+
+    /// The hashes of every file that came with a card. One of them can be
+    /// an image too.
+    pub fn card_files(&self) -> BTreeSet<&str> {
+        let versions = self.characters.iter().flat_map(|c| &c.versions);
+        let files = versions.flat_map(|v| &v.assets);
+        files.map(|a| a.hash.as_str()).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -235,9 +251,20 @@ pub struct Version {
     pub animated: bool,
     pub card: Raw,
     pub v2_companion: Option<Raw>,
+    /// The files it came with. Left out by a server from before they were
+    /// kept (#807).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<CardFile>,
     pub source_ref: Option<String>,
     pub reason: String,
     pub created_at: i64,
+}
+
+/// A file of a CHARX card, by its path in the archive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardFile {
+    pub path: String,
+    pub hash: String,
 }
 
 /// Where a character was downloaded from.

@@ -196,6 +196,41 @@ async fn rerun_skips_unchanged_and_versions_changed_cards() {
     assert_eq!(with_parent, 1);
 }
 
+/// The character got files from a CHARX card since (#807). SillyTavern's PNG
+/// cannot hold any, so a change there says nothing about them.
+#[tokio::test]
+async fn a_changed_card_keeps_the_files_of_the_character() {
+    let (st, _data, store, user) = setup().await;
+    let folder = StFolder::locate(st.path()).unwrap();
+    import_characters(&store, user, &folder).await.unwrap();
+    let files =
+        rt_store::card_assets::store(&store.blobs(), [("module.risum", &b"module"[..])]).unwrap();
+    store
+        .write(rt_store::Durability::Full, move |tx| {
+            let list = files.record(tx)?;
+            tx.execute("UPDATE card_versions SET asset_list_id = ?1", [list])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    std::fs::write(
+        st.path().join("characters").join("Ada.png"),
+        card("Ada v2", true, b"art-a"),
+    )
+    .unwrap();
+    import_characters(&store, user, &folder).await.unwrap();
+    let files = store
+        .read(|c| {
+            let newest = c.query_row("SELECT max(id) FROM card_versions", [], |r| r.get(0))?;
+            rt_store::card_assets::of_version(c, newest)
+        })
+        .await
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "module.risum");
+}
+
 #[tokio::test]
 async fn st_folder_is_never_written() {
     let (st, _data, store, user) = setup().await;
