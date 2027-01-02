@@ -380,6 +380,10 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
         if let Some(m) = g.message_id {
             mark_covering(conn, &g, &g.output)?;
             set_message_status(conn, m, "interrupted")?;
+            if let Some(s) = g.swipe_index {
+                // It has all the text it will ever have.
+                conv::failed_swipes::ended(conn, m, s, false)?;
+            }
             message_changed(conn, g.user_id, g.chat()?, m)?;
         }
         let g = load(conn, id)?;

@@ -172,10 +172,10 @@ pub fn duplicate(
         let parent = tree.up(*id).skip(1).find_map(|p| map.get(&p).copied());
         let new_id: i64 = conn.query_row(
             "INSERT INTO messages (chat_id, parent_id, author_kind, author_id, author_name, hidden,
-                status, active_swipe, extra, created_at, deleted_at)
+                status, failed_swipes, active_swipe, extra, created_at, deleted_at)
              SELECT ?2, ?3, author_kind, author_id, author_name, hidden,
                 CASE WHEN status IN ('queued', 'streaming') THEN 'interrupted' ELSE status END,
-                active_swipe, extra, created_at,
+                failed_swipes, active_swipe, extra, created_at,
                 CASE WHEN ?4 THEN coalesce(deleted_at, ?5) ELSE deleted_at END
              FROM messages WHERE id = ?1 RETURNING id",
             params![id, new_chat, parent, aside.contains(id), now],

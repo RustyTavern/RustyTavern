@@ -916,8 +916,9 @@ impl Apply<'_> {
             self.conn
                 .prepare_cached(
                     "INSERT INTO messages (chat_id, parent_id, author_kind, author_id, author_name,
-                        hidden, status, active_swipe, extra, import_raw, rev, created_at, deleted_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                        hidden, status, active_swipe, extra, import_raw, rev, created_at, deleted_at,
+                        failed_swipes)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 )?
                 .execute(params![
                     chat,
@@ -932,7 +933,8 @@ impl Apply<'_> {
                     m.import_raw,
                     m.rev,
                     m.created_at,
-                    m.deleted_at
+                    m.deleted_at,
+                    m.failed_swipes.as_ref().map(|s| json!(s).to_string())
                 ])?;
             let id = self.note(MESSAGE, m.id, &m.uid, m.rev)?;
             self.message_rows(id, m)?;

@@ -382,9 +382,14 @@ pub struct Unembedded {
 /// The text parts search by meaning looks at: of finished messages in live
 /// chats. Of those it indexes the ones that [`HAS_TEXT`]. What is left to do
 /// and every count of it use both, or the index never looks complete (#1140).
+/// An alternate reply that failed is left out, and not the others of its
+/// message (#1290), unless nobody knows which one failed.
 pub(crate) const FINISHED_TEXTS: &str = "search_map m
      JOIN messages msg ON msg.id = m.message_id AND msg.deleted_at IS NULL
-       AND msg.status IN ('complete', 'interrupted')
+       AND (msg.status IN ('complete', 'interrupted')
+            OR (msg.status = 'error' AND msg.failed_swipes IS NOT NULL))
+       AND (msg.failed_swipes IS NULL
+            OR m.swipe_index NOT IN (SELECT value FROM json_each(msg.failed_swipes)))
      JOIN chats c ON c.id = msg.chat_id AND c.deleted_at IS NULL";
 
 /// Reading the text is the slow part of a count in a large library, so ask

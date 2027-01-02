@@ -10,6 +10,7 @@
 //! touching its children, so a delete can always be undone.
 
 mod create;
+pub(crate) mod failed_swipes;
 mod history;
 mod list;
 mod messages;
