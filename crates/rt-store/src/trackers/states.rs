@@ -182,11 +182,13 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     })
 }
 
+pub(super) fn by_id_sql() -> String {
+    format!("SELECT {COLUMNS} FROM tracker_states s WHERE s.id = ?1")
+}
+
 pub(super) fn by_id(conn: &Connection, id: i64) -> Result<Option<Row>> {
     Ok(conn
-        .prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM tracker_states s WHERE s.id = ?1"
-        ))?
+        .prepare_cached(&by_id_sql())?
         .query_row([id], row)
         .optional()?)
 }
