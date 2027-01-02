@@ -10,6 +10,7 @@
   import type { ChatState } from '../../lib/chat/chat.svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { isChanged, levelName, RECALL_LEVELS, recallLevel, ROWS, toStore, typedCount, type CountKey, type LongChatKey, type LongChats } from '../../lib/settings/longChats';
+  import { saveBox } from '../../lib/settings/typed';
 
   let { setting, now, connections, chat }: { setting: LongChatKey; now: LongChats; connections: Connection[]; chat?: ChatState } = $props();
 
@@ -40,22 +41,24 @@
   const boxed = () => (canBeOff && value === 0 ? '' : String(value));
 
   // After a save each control shows the value in use. It may be the one from
-  // before, which redraws nothing. Anything typed meanwhile stays.
+  // before, which redraws nothing.
   async function saveSwitch(el: HTMLInputElement) {
     const sent = el.checked;
     await save(sent);
     if (el.checked === sent) el.checked = value as boolean;
   }
 
-  async function saveCount(el: HTMLInputElement) {
+  function saveCount(el: HTMLInputElement) {
     const sent = el.value;
-    // Something that is no number reads as an empty box, and must not count as one.
-    if (!el.validity.badInput) {
+    const saveSent = async () => {
+      // Something that is no number reads as an empty box, and must not count as one.
+      if (el.validity.badInput) return true;
       // How many messages always go is empty in a chat that follows all chats.
       if (chat && setting === 'history_keep_newest' && !sent) await store(null);
       else await save(typedCount(setting as CountKey, sent));
-    }
-    if (el.value === sent) el.value = boxed();
+      return true;
+    };
+    return saveBox(el, saveSent, boxed);
   }
 
   /** A lone "-" reads as an empty box, so leaving it is no change and "" would not clear it. */
@@ -65,10 +68,13 @@
     el.value = boxed();
   }
 
-  async function saveText(el: HTMLInputElement | HTMLTextAreaElement) {
+  function saveText(el: HTMLInputElement | HTMLTextAreaElement) {
     const sent = el.value;
-    await save(sent.trim() ? sent : '');
-    if (el.value === sent) el.value = value as string;
+    const saveSent = async () => {
+      await save(sent.trim() ? sent : '');
+      return true;
+    };
+    return saveBox(el, saveSent, () => value as string);
   }
 </script>
 

@@ -112,23 +112,25 @@ scenario('a part moves at once, and its button keeps the focus', { tag: '@phone'
 });
 
 scenario('an order changed elsewhere takes the place of a move that was not saved yet', { tag: '@phone' }, async ({ page }) => {
+  let theirs: (string | undefined)[] = [];
   const saves = await Given('a move that is shown and still being saved', async () => {
     await openOrder(page);
     const saves = await hold(page, 'POST');
+    theirs = (await parts(page)).reverse();
     await up(page).click();
     await expect.poll(async () => (await parts(page)).indexOf('summary')).toBe(9);
     return saves;
   });
 
   await When('the order was changed elsewhere before the save arrives', async () => {
-    await env.api.setUserSetting('prompt_parts_order', [{ part: 'summary', on: true }, { part: 'world_info_before', on: true }]);
+    await env.api.setUserSetting('prompt_parts_order', theirs.map((part) => ({ part, on: true })));
     saves.release();
   });
 
   await Then('the page says so and shows the order from elsewhere', async () => {
     await expect(toast(page)).toBeVisible();
-    await expect.poll(async () => (await parts(page)).slice(0, 2)).toEqual(['summary', 'world_info_before']);
-    expect((await storedParts())[0]).toBe('summary');
+    await expect.poll(() => parts(page)).toEqual(theirs);
+    expect(await storedParts()).toEqual(theirs);
   });
 });
 
