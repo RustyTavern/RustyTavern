@@ -172,25 +172,21 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    // Counted before the database opens, so a start that fails there
-    // still counts toward safe mode. Commands are not starts.
-    let safe = if args.command.is_none() {
-        rt_server::safemode::SafeMode::begin(&data_dir, args.safe_mode)
-    } else {
-        Default::default()
-    };
-    let store = Store::open(&data_dir)
-        .with_context(|| format!("could not open the database in {}", data_dir.display()))?;
-
-    match args.command {
-        Some(Command::User(cmd)) => rt.block_on(user_command(&store, cmd)),
-        Some(Command::ImportSt { path, user }) => rt.block_on(import_st(&store, &path, &user)),
-        None => rt.block_on(async {
+    let Some(command) = args.command else {
+        let (store, safe) = rt_server::serve::open(&data_dir, args.safe_mode)?;
+        return rt.block_on(async {
             // Before the port opens, so a stop asked right after is not lost.
             let stop = stop_signal()?;
             let server = Server::bind(store, &listen, window, safe).await?;
             server.serve(stop).await
-        }),
+        });
+    };
+    // Works next to a running server too.
+    let store = Store::open(&data_dir)
+        .with_context(|| format!("could not open the database in {}", data_dir.display()))?;
+    match command {
+        Command::User(cmd) => rt.block_on(user_command(&store, cmd)),
+        Command::ImportSt { path, user } => rt.block_on(import_st(&store, &path, &user)),
     }
 }
 

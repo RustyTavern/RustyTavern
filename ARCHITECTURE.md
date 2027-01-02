@@ -118,6 +118,7 @@ Why not JSONL as an equal primary: two primaries that can each take writes will 
 ```
 data/
   rustytavern.db          SQLite, WAL mode
+  server.lock             held by the one server that uses this folder
   blobs/ab/cd/<blake3>    card images and attachments, content-addressed
   thumbs/<blake3>.webp    thumbnails, keyed by image hash
   archive/                archived old image versions (11.4)
@@ -130,6 +131,8 @@ config.toml
 ```
 
 `data/` stands for the data folder. `--data-dir` wins, then `RUSTYTAVERN_DATA_DIR`. Without them it is `data` in the start folder when that holds a library, which is where versions up to 0.6.0 put it, and otherwise a folder per user: `%LOCALAPPDATA%\RustyTavern`, `~/Library/Application Support/RustyTavern`, or `$XDG_DATA_HOME/rustytavern` (`~/.local/share/rustytavern`). So starting from another folder never looks like lost chats (#1311). An old library is never moved by itself. If `./data` cannot be read, the start fails instead of opening an empty library, and one that is there without a library is named in the log. Docker and the Android app name their own folder.
+
+One server uses a data folder at a time (#1321): a starting server takes every running job for a leftover of a crash, so a second one would cut off the first one's replies. A server locks `server.lock` before it counts the start or opens the database, and keeps the lock until its database is closed. The system drops it when the process dies. A start waits up to 7 seconds for a server that is still stopping, and then fails and names the folder. Commands such as `user` and `import-st` do not take the lock. A drive without locks gets a warning in the log, not a failed start.
 
 ### 4.4 Core tables (sketch)
 

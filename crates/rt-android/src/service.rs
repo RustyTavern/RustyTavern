@@ -8,9 +8,8 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard, Once};
 use std::time::Duration;
 
-use rt_server::safemode::SafeMode;
 use rt_server::serve::{Listen, Server};
-use rt_store::Store;
+use rt_store::StoreError;
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -79,8 +78,7 @@ fn launch(data_dir: &Path, port: u16) -> anyhow::Result<Running> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let safe = SafeMode::begin(data_dir, false);
-    let store = Store::open(data_dir)?;
+    let (store, safe) = rt_server::serve::open(data_dir, false)?;
     let listen = Listen {
         host: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port,
@@ -122,7 +120,10 @@ fn explain(e: &anyhow::Error, port: u16) -> String {
         c.downcast_ref::<std::io::Error>()
             .is_some_and(|io| io.kind() == std::io::ErrorKind::AddrInUse)
     });
-    if in_use {
+    if let Some(StoreError::InUse(_)) = e.downcast_ref() {
+        // Only this app can open its folder.
+        "RustyTavern is still stopping. Wait a moment, then tap Start.".into()
+    } else if in_use {
         format!(
             "Another app is using port {port}, maybe RustyTavern in Termux. Stop it, then tap Start."
         )
