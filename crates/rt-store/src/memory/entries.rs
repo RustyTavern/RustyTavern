@@ -7,11 +7,15 @@
 //! that can be restored. Its switches, order and place change without one.
 //! Deleting one goes through [`crate::trash`].
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Range, Source, Told, books, combine, hash, item, json_column, to_json, topic, up_to};
+use super::{
+    Range, Source, Told, books, combine, hash, item, joined, json_column, to_json, topic, up_to,
+};
 use crate::conversation::message_row;
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -209,7 +213,8 @@ pub struct Memory {
     /// that the memories it was written from covered when they were read,
     /// also once such a memory is gone. For an item, those it was learned
     /// from. For the others, those the model read when some were deleted
-    /// before the text was saved (#1063).
+    /// before the text was saved (#1063), and deleted ones that its ranges
+    /// were cut short of later (#1085).
     #[serde(skip)]
     pub tells_of: Vec<Told>,
     /// Whom an item is about; null for the other kinds, and once that
@@ -844,6 +849,48 @@ pub(super) fn current(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -
     Ok(m)
 }
 
+/// The deleted messages that `before` covers and `ranges` do not, each run of
+/// them on its own. Its text can still tell of them, and who may know it
+/// depends on that (#1085). Live ones are left out: that the memory is not
+/// about those is for the user to say. A run right after a message that stays
+/// covered starts at that one, as in a text saved after the delete, so that it
+/// says where the run belongs (see [`super::copy::near_and_far`]).
+fn cut_off(conn: &Connection, before: &Memory, ranges: &[Range]) -> Result<Vec<Told>> {
+    let Some(chat_id) = before.chat_id else {
+        return Ok(Vec::new());
+    };
+    let mut covered = HashSet::new();
+    for r in ranges {
+        covered.extend(up_to(conn, r.last, r.first)?);
+    }
+    let mut is_deleted =
+        conn.prepare_cached("SELECT deleted_at IS NOT NULL FROM messages WHERE id = ?1")?;
+    let mut cut: Vec<Told> = Vec::new();
+    for r in &before.ranges {
+        let mut above = None;
+        let mut in_run = false;
+        for id in up_to(conn, r.last, r.first)?.into_iter().rev() {
+            let gone = !covered.contains(&id) && is_deleted.query_row(params![id], |r| r.get(0))?;
+            match cut.last_mut() {
+                Some(run) if gone && in_run => run.range.last = id,
+                _ if gone => cut.push(Told {
+                    chat_id,
+                    range: Range {
+                        first: above.filter(|id| covered.contains(id)).unwrap_or(id),
+                        last: id,
+                    },
+                    source: false,
+                    apart: false,
+                }),
+                _ => {}
+            }
+            in_run = gone;
+            above = Some(id);
+        }
+    }
+    Ok(cut)
+}
+
 /// Saves a person's changes. Saving the text or the range clears the out of
 /// date mark, also when they stay the same.
 pub fn update(
@@ -881,6 +928,7 @@ pub fn update(
     if let Some(r) = p.ranges.as_ref().filter(|r| **r != m.ranges) {
         m.chat_id = covered_chat(conn, user_id, r)?;
         m.ranges.clone_from(r);
+        m.tells_of = joined(&m.tells_of, cut_off(conn, &before, r)?);
     }
     if m.kind == MemoryKind::Topic {
         if p.title.is_some() {
