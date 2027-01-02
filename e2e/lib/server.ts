@@ -57,21 +57,30 @@ export interface CliResult {
   stderr: string;
 }
 
+/** Where a program is started: what decides its data folder when none is given. */
+export interface Place {
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+const folderFlag = (dataDir: string | undefined) => (dataDir === undefined ? [] : ['--data-dir', dataDir]);
+
 /** Runs a `rustytavern` command (import-st, user passwd) to completion. */
-export function cli(dataDir: string, args: string[], input?: string): CliResult {
-  const r = spawnSync(binary(), ['--data-dir', dataDir, ...args], {
+export function cli(dataDir: string | undefined, args: string[], input?: string, place: Place = {}): CliResult {
+  const r = spawnSync(binary(), [...folderFlag(dataDir), ...args], {
     input,
     encoding: 'utf8',
-    env: { ...process.env, RUST_LOG: process.env.RUST_LOG ?? 'warn' },
+    cwd: place.cwd,
+    env: { ...process.env, RUST_LOG: process.env.RUST_LOG ?? 'warn', ...place.env },
   });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
-export interface StartOptions {
-  dataDir: string;
+export interface StartOptions extends Place {
+  /** Left out, the server picks its folder itself: give `cwd`, and a home folder in `env`. */
+  dataDir?: string;
   /** Extra command line flags, such as `--safe-mode`. */
   args?: string[];
-  env?: Record<string, string>;
   /** Reuse a port (a restart that open pages should reconnect to). */
   port?: number;
   /** The certificate given as `--tls-cert`: check health over HTTPS and trust only this one. */
@@ -82,6 +91,7 @@ export interface StartOptions {
 export interface Server {
   url: string;
   port: number;
+  /** Empty when the server picked its folder itself. */
   dataDir: string;
   pid: number;
   /** Everything the server has logged so far. */
@@ -122,8 +132,9 @@ const LISTENING = /RustyTavern listening .*?addr=\S+:(\d+)\s/;
  */
 export async function startServer(options: StartOptions): Promise<Server> {
   const host = options.host ?? '127.0.0.1';
-  const args = ['--headless', '--data-dir', options.dataDir, '--host', host, '--port', String(options.port ?? 0), ...(options.args ?? [])];
+  const args = ['--headless', ...folderFlag(options.dataDir), '--host', host, '--port', String(options.port ?? 0), ...(options.args ?? [])];
   const proc = spawn(binary(), args, {
+    cwd: options.cwd,
     env: { ...process.env, RUST_LOG: `${process.env.RUST_LOG ?? 'info'},rt_server::serve=info`, NO_COLOR: '1', ...options.env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -143,7 +154,7 @@ export async function startServer(options: StartOptions): Promise<Server> {
     // From this server's own log, so another one on the port is never taken for it.
     const port = Number(LISTENING.exec(log)?.[1]);
     if (port && (await healthy(at(port), ca))) {
-      return { url: at(port), port, dataDir: options.dataDir, pid: proc.pid!, logs: () => log, stop };
+      return { url: at(port), port, dataDir: options.dataDir ?? '', pid: proc.pid!, logs: () => log, stop };
     }
     if (Date.now() > deadline) {
       await stop();
