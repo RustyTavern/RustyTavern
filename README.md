@@ -43,7 +43,7 @@ cargo build --release -p rt-webview-host   # Linux only: the desktop window
 cargo run --release -p rt-server
 ```
 
-This opens the desktop window and serves the same UI to other browsers. `--headless` runs the server only. To bring in an existing SillyTavern install (read only, nothing in it is changed):
+This opens the desktop window and serves the same UI to other browsers. `--headless` runs the server only. Your chats and cards are in [one folder for your user](docs/desktop.md#where-your-data-is), and `--data-dir` picks another. To bring in an existing SillyTavern install (read only, nothing in it is changed):
 
 ```
 cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default-user

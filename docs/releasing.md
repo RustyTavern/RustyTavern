@@ -125,7 +125,7 @@ Windows needs Git Bash. The first Servo build takes a long time.
 - Tray, Open in browser: the same page opens in the default browser.
 - Tray, Quit: both processes exit.
 - `--webview=system`: the system webview shows the same page.
-- Open `lib/rustytavern-servo`: RustyTavern starts, and its data folder is next to `rustytavern`, not in `lib`.
+- Open `lib/rustytavern-servo`: RustyTavern starts with the same data folder as `rustytavern` itself (the log names it), and no `data` folder appears in `lib`.
 - Rename `lib/rustytavern-servo` away and start again: the system webview opens without an error.
 - Linux without WebKitGTK: the Servo window opens, and `--webview=system` says what to install and keeps serving.
 

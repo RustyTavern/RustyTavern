@@ -129,6 +129,8 @@ data/
 config.toml
 ```
 
+`data/` stands for the data folder. `--data-dir` wins, then `RUSTYTAVERN_DATA_DIR`. Without them it is `data` in the start folder when that holds a library, which is where versions up to 0.6.0 put it, and otherwise a folder per user: `%LOCALAPPDATA%\RustyTavern`, `~/Library/Application Support/RustyTavern`, or `$XDG_DATA_HOME/rustytavern` (`~/.local/share/rustytavern`). So starting from another folder never looks like lost chats (#1311). An old library is never moved by itself. If `./data` cannot be read, the start fails instead of opening an empty library, and one that is there without a library is named in the log. Docker and the Android app name their own folder.
+
 ### 4.4 Core tables (sketch)
 
 - `users` (id, handle, password_hash argon2, role)
