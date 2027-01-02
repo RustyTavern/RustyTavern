@@ -19,7 +19,7 @@ test.afterAll(async () => {
 
 const insideDialog = (page: Page) => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'));
 
-async function checkDialog(page: Page, opener: ReturnType<Page['getByRole']>, name: RegExp | string) {
+async function checkDialog(page: Page, opener: ReturnType<Page['getByRole']>, name: RegExp | string, returnsTo = opener) {
   await opener.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name })).toBeVisible();
@@ -30,10 +30,17 @@ async function checkDialog(page: Page, opener: ReturnType<Page['getByRole']>, na
   }
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name })).toHaveCount(0);
-  await expect(opener).toBeFocused();
+  await expect(returnsTo).toBeFocused();
 }
 
 test('new group chat dialog holds focus and returns it on Esc', async ({ page }) => {
   await page.goto(env.server.url);
-  await checkDialog(page, page.getByRole('button', { name: 'New group chat' }).first(), 'New group chat');
+  const plus = page.getByRole('button', { name: 'New chat or group' });
+  await plus.click();
+  await page.getByRole('menuitem', { name: 'New group chat' }).click();
+  await expect(page.getByRole('dialog', { name: 'New group chat' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(plus).toBeFocused();
+  await plus.click();
+  await checkDialog(page, page.getByRole('menuitem', { name: 'New group chat' }), 'New group chat', plus);
 });
