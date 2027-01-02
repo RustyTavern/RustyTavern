@@ -11,8 +11,8 @@
   import { onMount } from 'svelte';
   import { errText } from '../../lib/app.svelte';
   import { http } from '../../lib/api/http';
-  import type { GenerateKind, PreviewRequest, PromptPreview, SegmentChange, SegmentDiff, SentRequest, SentSummary } from '../../lib/api/types';
-  import type { ReplyKind } from '../../lib/chat/generation.svelte';
+  import type { GenerateKind, PreviewRequest, PromptHeard, PromptPreview, SegmentChange, SegmentDiff, SentRequest, SentSummary } from '../../lib/api/types';
+  import type { EditedPrompt, ReplyKind } from '../../lib/chat/generation.svelte';
   import { tabOverrides } from '../../lib/settings/tabOverrides.svelte';
   import { BACKEND_NAMES } from '../../lib/api/backends';
   import { fmt, t } from '../../lib/i18n/index.svelte';
@@ -23,7 +23,7 @@
     /** What the next reply was asked to do; '' for nothing. */
     instruction: string;
     onclose: () => void;
-    onsend: (kind: ReplyKind, prompt: string | undefined) => void;
+    onsend: (kind: ReplyKind, prompt: EditedPrompt | undefined) => void;
   }
 
   let { chatId, instruction, onclose, onsend }: Props = $props();
@@ -54,6 +54,9 @@
   let view = $state<'parts' | 'text' | 'body'>('parts');
   /** The prompt as edited; null while it matches the built one. */
   let edited = $state<string | null>(null);
+  /** Who heard what the edited text was made from. Counting the tokens loads
+      a new preview and keeps the edits, so this is the one they began with. */
+  let editedFrom: PromptHeard | undefined;
 
   const ROLES = { system: 'chat.prompt.role.system', user: 'chat.prompt.role.user', character: 'chat.prompt.role.character' } as const;
   /** Chat services get messages; editing them as one text would flatten the roles. */
@@ -116,6 +119,11 @@
       .then((l) => (sentList = l))
       .catch(() => (sentList = []));
   });
+
+  function edit(text: string) {
+    if (edited === null) editedFrom = preview?.heard;
+    edited = text === preview?.prompt ? null : text;
+  }
 
   async function choose(value: string) {
     const next = value === 'next' ? 'next' : Number(value);
@@ -269,7 +277,7 @@
           <ExpandBox label={t('chat.prompt.text')}><textarea
             aria-label={t('chat.prompt.text')}
             value={edited ?? preview.prompt}
-            oninput={(e) => (edited = e.currentTarget.value === preview?.prompt ? null : e.currentTarget.value)}
+            oninput={(e) => edit(e.currentTarget.value)}
           ></textarea></ExpandBox>
           {#if edited !== null}<button class="link" onclick={() => (edited = null)}>{t('chat.prompt.undoEdits')}</button>{/if}
         {:else}
@@ -282,7 +290,7 @@
       <span class="muted small">{edited !== null ? t('chat.prompt.editedOnce') : ''}</span>
       <button onclick={onclose}>{t('common.action.close')}</button>
       {#if which === 'next'}
-        <button class="primary" disabled={!preview || loading || !!refused} onclick={() => onsend(kind, edited ?? undefined)}>
+        <button class="primary" disabled={!preview || loading || !!refused} onclick={() => onsend(kind, edited === null ? undefined : { text: edited, heard: editedFrom })}>
           {edited !== null ? t('chat.prompt.sendEdited') : t('chat.prompt.send')}
         </button>
       {/if}

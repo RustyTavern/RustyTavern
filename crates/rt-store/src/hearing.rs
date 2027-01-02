@@ -8,9 +8,10 @@
 //! Characters can leave the chat and stay on a list. One that a list names
 //! is never purged, so a list cannot become empty and its message public.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
@@ -61,6 +62,157 @@ pub(crate) fn pick(conn: &Connection, chat_id: i64, message_id: i64, who: &[i64]
         who.extend(sent_as(conn, chat_id, message_id)?);
     }
     replace(conn, message_id, &who)
+}
+
+/// Stores a new list for a message that is there. A reply that is not
+/// finished and has its words already (#1252) can repeat them, so it is then
+/// only for those who still hear the message. Like [`narrow`], this never adds
+/// anybody, also when the message is opened again.
+pub(crate) fn change(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    message_id: i64,
+    who: &[i64],
+) -> Result<()> {
+    let mut told = Vec::new();
+    for reply in crate::generations::replies_with_words(conn, chat_id)? {
+        // Its history has nothing that came after it, and no words that
+        // somebody it was made for did not hear. A reply that is private
+        // already can have the words of a message its speaker is no longer
+        // on the list of, so for that one every change counts.
+        if message_id < reply
+            && (audience(conn, reply)?.is_some()
+                || !unheard_by_any(conn, &readers(conn, reply)?, chat_id)?.contains(&message_id))
+        {
+            told.push(reply);
+        }
+    }
+    let before = audience(conn, message_id)?;
+    pick(conn, chat_id, message_id, who)?;
+    let Some(now) = audience(conn, message_id)? else {
+        return Ok(());
+    };
+    if before.is_some_and(|b| b.iter().all(|c| now.contains(c))) {
+        return Ok(());
+    }
+    for reply in told {
+        keep_to(conn, user_id, chat_id, reply, &now)?;
+    }
+    Ok(())
+}
+
+/// Takes everybody off a reply's list but those in `now`, and whoever says it.
+fn keep_to(conn: &Connection, user_id: i64, chat_id: i64, reply: i64, now: &[i64]) -> Result<()> {
+    let had = audience(conn, reply)?;
+    let mut left = had.clone().unwrap_or_else(|| now.to_vec());
+    left.retain(|c| now.contains(c));
+    // Whoever says it hears it.
+    left.extend(crate::presence::author(conn, reply)?);
+    left.extend(sent_as(conn, chat_id, reply)?);
+    left.sort_unstable();
+    left.dedup();
+    // Nobody can be left for a text of the user. An empty list would open
+    // it to everybody, so it keeps the one it has.
+    if left.is_empty() || had.as_ref() == Some(&left) {
+        return Ok(());
+    }
+    replace(conn, reply, &left)?;
+    conn.execute(
+        "UPDATE messages SET rev = rev + 1 WHERE id = ?1",
+        params![reply],
+    )?;
+    crate::generations::message_changed(conn, user_id, chat_id, reply)
+}
+
+/// Who heard what when the user was shown a prompt to edit (#1263). The client
+/// sends it back with the edited text, so that a change in between is noticed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptHeard {
+    /// The prompt has the words of what each of them heard; with none, of what
+    /// everybody did.
+    pub readers: Vec<i64>,
+    /// The newest message there was, on any branch. Later ones are not in it.
+    pub last: i64,
+    /// The messages that not everybody heard.
+    pub private: Vec<HeardMessage>,
+}
+
+/// A private message and whom it reached, its author too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeardMessage {
+    pub message_id: i64,
+    pub heard_by: Vec<i64>,
+}
+
+impl PromptHeard {
+    /// Read this before the prompt is built: a change that falls in between
+    /// then counts as one the prompt does not know of.
+    pub fn now(conn: &Connection, chat_id: i64, readers: Vec<i64>) -> Result<PromptHeard> {
+        let last = conn.query_row(
+            "SELECT coalesce(max(id), 0) FROM messages WHERE chat_id = ?1",
+            params![chat_id],
+            |r| r.get(0),
+        )?;
+        let mut private = Vec::new();
+        for message_id in private_in(conn, chat_id)? {
+            if let Some(heard_by) = audience(conn, message_id)? {
+                private.push(HeardMessage {
+                    message_id,
+                    heard_by,
+                });
+            }
+        }
+        Ok(PromptHeard {
+            readers,
+            last,
+            private,
+        })
+    }
+}
+
+/// The messages of a chat that not everybody hears, oldest first.
+fn private_in(conn: &Connection, chat_id: i64) -> Result<Vec<i64>> {
+    let mut ids: Vec<i64> = unheard(conn, None, chat_id, Range::EVERY)?
+        .into_iter()
+        .collect();
+    ids.sort_unstable();
+    Ok(ids)
+}
+
+/// Narrows a reply that was just queued with an edited prompt to those who
+/// still hear the messages it has the words of. The same rule as [`change`],
+/// for what changed before there was a reply.
+pub fn keep_to_heard(
+    conn: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    reply: i64,
+    heard: &PromptHeard,
+) -> Result<()> {
+    let then: HashMap<i64, &[i64]> = heard
+        .private
+        .iter()
+        .map(|m| (m.message_id, m.heard_by.as_slice()))
+        .collect();
+    for id in private_in(conn, chat_id)? {
+        if id > heard.last || id >= reply {
+            break;
+        }
+        let Some(now) = audience(conn, id)? else {
+            continue;
+        };
+        // Not on it: everybody heard it then.
+        if let Some(before) = then.get(&id) {
+            let told =
+                !heard.readers.is_empty() && heard.readers.iter().all(|c| before.contains(c));
+            if !told || before.iter().all(|c| now.contains(c)) {
+                continue;
+            }
+        }
+        keep_to(conn, user_id, chat_id, reply, &now)?;
+    }
+    Ok(())
 }
 
 /// The member a message was sent as. It keeps only their name, so nobody when
