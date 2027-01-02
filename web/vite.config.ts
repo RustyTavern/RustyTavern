@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { connectPage } from './src/connect/build.ts';
 import { stHost } from './src/st-host/build.ts';
+import { distDir } from './src/dist-dir.ts';
 import { bundledPackages } from './src/bundled-packages.ts';
 import { svelteTesting } from '@testing-library/svelte/vite';
 
@@ -18,6 +19,8 @@ export default defineConfig({
   // for component tests and cleans up the DOM after each one.
   plugins: [svelte(), svelteTesting(), bundledPackages('main'), stHost(target), connectPage(target)],
   build: {
+    outDir: distDir,
+    emptyOutDir: true,
     target,
     // Mobile WebViews do badly with modulepreload (ARCHITECTURE.md 2.1).
     modulePreload: false,

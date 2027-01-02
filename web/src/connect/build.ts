@@ -6,6 +6,7 @@
 
 import { join } from 'node:path';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { distDir } from '../dist-dir.ts';
 import { bundledPackages } from '../bundled-packages.ts';
 import { type Plugin, build } from 'vite';
 
@@ -21,7 +22,7 @@ export const connectPage = (target: string[]): Plugin => ({
       publicDir: false,
       plugins: [svelte(), bundledPackages('connect')],
       build: {
-        outDir: join(root, 'dist'),
+        outDir: distDir,
         emptyOutDir: false,
         target,
         modulePreload: false,

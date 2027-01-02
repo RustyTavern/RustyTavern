@@ -7,6 +7,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { Plugin } from 'vite';
+import { distDir } from './dist-dir.ts';
 
 const web = join(import.meta.dirname, '..');
 
@@ -16,10 +17,11 @@ const web = join(import.meta.dirname, '..');
 export function packageOf(id: string): string | undefined {
   const helper = /^\0(vite|rolldown)\//.exec(id);
   if (helper) return `node_modules/${helper[1]}`;
-  // The compiler's helpers come from @oxc-project/runtime, which is not a
-  // package in the lock file: Rolldown carries it, so its license text is the
-  // one that goes with them.
-  if (id.startsWith('\0@oxc-project+runtime@')) return 'node_modules/rolldown';
+  // The compiler's helpers come from @oxc-project/runtime, which is not in the
+  // lock file: Rolldown carries it. They are Babel's, under their own
+  // copyright, so the text is kept in scripts/licenses/.
+  const inlined = /^\0(@[^+/]+)\+([^@/]+)@([^/]+)\//.exec(id);
+  if (inlined) return `virtual/${inlined[1]}/${inlined[2]}@${inlined[3]}`;
   const path = id.split('?')[0]!.replaceAll('\\', '/');
   const at = path.lastIndexOf('/node_modules/');
   if (at < 0) return undefined;
@@ -41,7 +43,7 @@ export const bundledPackages = (build: string): Plugin => ({
         if (pkg) found.add(pkg);
       }
     }
-    const dir = join(web, 'dist', '.bundled');
+    const dir = join(distDir, '.bundled');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${build}.json`), JSON.stringify([...found].sort()));
   },
