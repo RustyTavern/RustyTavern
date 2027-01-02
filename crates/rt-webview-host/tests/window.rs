@@ -144,24 +144,36 @@ fn nobody_can_inspect_the_page_through_webkits_http_server() {
     nobody_can_inspect_the_page_through(INSPECTOR[1]);
 }
 
+/// Runs `script` in `dir`, with this program as `$1`. Files that are started
+/// are made by a shell and not here: while this process has one open for
+/// writing, a child that another test starts can inherit that, and then the
+/// file cannot be started ("Text file busy").
+fn prepare(dir: &Path, script: &str) {
+    let done = Command::new("sh")
+        .args(["-ec", script, "sh"])
+        .arg(env!("CARGO_BIN_EXE_rustytavern-webview"))
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    assert!(done.success());
+}
+
 /// Needs no display: `rustytavern` is a script that says what it was given.
 #[test]
 fn opened_by_hand_it_drops_webkits_variables() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let lib = dir.path().join("lib");
-    std::fs::create_dir(&lib).unwrap();
-    let window = lib.join("rustytavern-webview");
-    std::fs::copy(env!("CARGO_BIN_EXE_rustytavern-webview"), &window).unwrap();
-    let app = dir.path().join("rustytavern");
-    std::fs::write(
-        &app,
-        "#!/bin/sh\nenv | grep -E '^(WEBKIT_INSPECTOR|RT_TEST)'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = r#"
+        mkdir lib
+        cp "$1" lib/rustytavern-webview
+        cat > rustytavern <<'END'
+#!/bin/sh
+env | grep -E '^(WEBKIT_INSPECTOR|RT_TEST)'
+END
+        chmod +x rustytavern
+    "#;
+    prepare(dir.path(), script);
 
-    let out = Command::new(&window)
+    let out = Command::new(dir.path().join("lib/rustytavern-webview"))
         .envs(INSPECTOR.map(|v| (v, "127.0.0.1:1")))
         .env("RT_TEST_KEPT", "yes")
         .output()
@@ -175,27 +187,19 @@ fn opened_by_hand_it_drops_webkits_variables() {
 #[test]
 fn opens_no_window_when_it_cannot_drop_them() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        env!("CARGO_BIN_EXE_rustytavern-webview"),
-        dir.path().join("window"),
-    )
-    .unwrap();
+    prepare(dir.path(), r#"cp "$1" window"#);
+    let start = r#"exec 3<window; rm window; exec /proc/self/fd/3 "$@""#;
     let out = Command::new("sh")
-        .args([
-            "-c",
-            "exec 3<window; rm window; exec /proc/self/fd/3 \"$@\"",
-        ])
-        .args(["sh", "--url", "http://127.0.0.1:1/", "--profile-dir", "p"])
+        .args(["-c", start, "sh"])
+        .args(["--url", "http://127.0.0.1:1/", "--profile-dir", "p"])
         .current_dir(dir.path())
         .env(INSPECTOR[0], "127.0.0.1:1")
         .stdin(Stdio::null())
         .output()
         .unwrap();
     let said = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        said.starts_with("failed could not start again without WEBKIT_INSPECTOR_SERVER: "),
-        "{said}"
-    );
+    let why = "failed could not start again without WEBKIT_INSPECTOR_SERVER: ";
+    assert!(said.starts_with(why), "{said}");
     assert!(!out.status.success());
 }
 
