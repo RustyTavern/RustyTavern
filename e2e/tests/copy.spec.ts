@@ -241,3 +241,67 @@ scenario('a memory that waited for a chat in the trash comes with its messages',
     expect(sea.ranges).toEqual([{ first: said.id, last: said.id }]);
   });
 });
+
+// Issue #1365: the same for a memory in the book of a character.
+
+/**
+ * A chat that was copied before and is in the trash on the second server. On
+ * the first one it went on, and the character's own book got a memory about
+ * the new message.
+ */
+async function herBookWentOn(page: Page, title: string) {
+  const { chat } = await chatWithBook(title);
+  const link = await linkTo(chat);
+  await openCopy(page, to.url);
+  await copyHere(page, link);
+  const copied = (await chatsOf(there)).find((c) => c.title === title)!.id;
+  const { rev } = await there.get(`/api/chats/${copied}`);
+  await there.post('/api/trash/delete', { kind: 'chat', id: copied, base_rev: rev });
+  await from.api.post(`/api/chats/${chat}/messages`, { text: 'We sailed.' });
+  const { messages } = await from.api.get(`/api/chats/${chat}`);
+  const said = messages.at(-1).id;
+  const character = (await charactersOf(from.api))[0]!.id;
+  const book = (await from.api.post<any>('/api/memory/books', { name: title, scope: `character:${character}` })).id as number;
+  await from.api.post(`/api/memory/books/${book}/memories`, { title, content: 'They sailed.', ranges: [{ first: said, last: said }] });
+  return { link, copied };
+}
+
+/** The memories with this title in all books of the second server. */
+async function memoriesThere(title: string): Promise<any[]> {
+  const books = await there.get<any[]>('/api/memory/books');
+  const all = await Promise.all(books.map((b) => there.get<any>(`/api/memory/books/${b.id}`)));
+  return all.flatMap((b) => b.memories).filter((m) => m.title === title);
+}
+
+scenario("a memory in a character's book waits for a chat in the trash", async ({ page }) => {
+  const title = 'Her book waits';
+  const { link } = await Given("a copied chat that is in the trash, and a new memory of it in the character's book", () => herBookWentOn(page, title));
+  await And('the copy page opened again', () => copyPageAgain(page));
+
+  await When('the chat is copied again', () => copyHere(page, link));
+
+  await Then('the result says that the chat was left in the trash', () => expect(page.getByText(/1 character or chat is in the trash here and was left there\./)).toBeVisible());
+  await And('it lists no added memory', () => expect(page.getByText(/Added:.*\d memor(y|ies)\b(?! book)/)).toHaveCount(0));
+  await And('the memory is not there', async () => expect(await memoriesThere(title)).toEqual([]));
+});
+
+scenario("a memory in a character's book comes with its link once the chat is restored", async ({ page }) => {
+  const title = 'Her book goes on';
+  const { link, copied } = await Given('such a chat that was copied while it was in the trash, and is restored', async () => {
+    const chat = await herBookWentOn(page, title);
+    await copyPageAgain(page);
+    await copyHere(page, chat.link);
+    await restoreThere(chat.copied);
+    return chat;
+  });
+  await And('the copy page opened again', () => copyPageAgain(page));
+
+  await When('the chat is copied once more', () => copyHere(page, link));
+
+  await Then('the result lists the message and the memory', () => expect(page.getByText(/Copy finished\. Added: .*1 message.*1 memory\b/)).toBeVisible());
+  await And('the memory covers the message', async () => {
+    const { messages } = await there.get(`/api/chats/${copied}`);
+    const said = messages.at(-1).id;
+    expect(await memoriesThere(title)).toMatchObject([{ chat_id: copied, ranges: [{ first: said, last: said }] }]);
+  });
+});
