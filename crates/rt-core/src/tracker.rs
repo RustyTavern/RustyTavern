@@ -956,16 +956,48 @@ pub fn by_name(fields: &[Field], values: &Values) -> Map<String, Value> {
         .collect()
 }
 
-/// Reads a state written by [`by_name`]. What does not fit is left out.
+/// Reads a state written by [`by_name`]. What does not fit is left out, value
+/// by value. As in [`fit`], a number outside the range stays.
 pub fn from_names(fields: &[Field], named: &Map<String, Value>) -> Values {
+    fn one(key: &str, v: impl Into<Value>) -> Map<String, Value> {
+        [(key.to_string(), v.into())].into_iter().collect()
+    }
+    let fields = without_ranges(fields);
     let mut out = Values::new();
+    let mut put = |changes: &Map<String, Value>| {
+        let next = apply(&fields, &out, changes, By::Name);
+        next.map(|next| out = next).is_ok()
+    };
     for (key, v) in named {
-        let one: Map<String, Value> = [(key.clone(), v.clone())].into_iter().collect();
-        if let Ok(next) = apply(fields, &out, &one, By::Name) {
-            out = next;
+        if put(&one(key, v.clone())) {
+            continue;
+        }
+        // In smaller parts, so that one wrong value does not take the other
+        // characters with it.
+        for (who, v) in v.as_object().into_iter().flatten() {
+            if put(&one(key, one(who, v.clone()))) {
+                continue;
+            }
+            let Some(values) = v.as_object() else {
+                continue;
+            };
+            put(&one(key, one(who, Map::new())));
+            for (name, v) in values {
+                put(&one(key, one(who, one(name, v.clone()))));
+            }
         }
     }
     out
+}
+
+fn without_ranges(fields: &[Field]) -> Vec<Field> {
+    let open = |f: &Field| Field {
+        min: None,
+        max: None,
+        fields: without_ranges(&f.fields),
+        ..f.clone()
+    };
+    fields.iter().map(open).collect()
 }
 
 /// The characters a model put right under the tracker instead of under its
@@ -1592,5 +1624,38 @@ mod tests {
         // By name and back.
         let named = by_name(&stats, &values);
         assert_eq!(from_names(&stats, &named), values);
+    }
+
+    #[test]
+    fn a_stored_state_keeps_numbers_outside_a_narrowed_range() {
+        let mut stats = made("stats");
+        let values = map(json!({"5": {"Mira": {"1": 90}, "Bo": {"1": 5}}}));
+        stats[0].fields[0].max = Some(50.0);
+        let named = by_name(&stats, &values);
+        assert_eq!(from_names(&stats, &named), values);
+        // A new answer still has to be in the range.
+        let out = r#"{"Stats": {"Characters": {"Mira": {"Health": 90}}}}"#;
+        let asked = Asked {
+            name: "Stats",
+            fields: &stats,
+            values: &values,
+        };
+        let read = read(out, &[asked], false).remove(0);
+        assert!(read.unwrap_err().contains("from 0 to 50"));
+    }
+
+    #[test]
+    fn a_stored_state_loses_only_the_value_that_does_not_fit() {
+        let stats = made("stats");
+        let named = map(json!({"Characters": {
+            "Mira": {"Health": "fine", "Conditions": ["wet"]},
+            "Bo": {"Health": 5},
+            "Ash": {"Health": "odd"},
+            "Cy": "not values",
+        }}));
+        assert_eq!(
+            Value::from(from_names(&stats, &named)),
+            json!({"5": {"Mira": {"4": ["wet"]}, "Bo": {"1": 5}, "Ash": {}}})
+        );
     }
 }
