@@ -105,6 +105,40 @@ scenario('older messages that arrive during a scroll leave the reader where they
   });
 });
 
+scenario('a wheel turn applied to the position from before older messages came moves one notch', async ({ page }) => {
+  await Given('a long chat that has just moved its scroll position for older messages', async () => {
+    await openLongChat(page);
+    await still(page);
+    // The Servo window adds a wheel turn that was already on its way to the
+    // position it had before the page moved it.
+    await page.evaluate((notch) => {
+      const el = [...document.querySelectorAll('.vl')].find((v) => v.querySelector('article.msg'))!;
+      let last = el.scrollTop;
+      const put = () => {
+        const from = last;
+        last = el.scrollTop;
+        if (last - from < 3000) return;
+        el.removeEventListener('scroll', put);
+        requestAnimationFrame(() => {
+          const edge = el.getBoundingClientRect().top - notch;
+          const row = [...el.querySelectorAll('article.msg')].find((r) => r.getBoundingClientRect().top <= edge && r.getBoundingClientRect().bottom > edge + 1)!;
+          (window as any).reached = Number(/Number (\d+)\./.exec(row.textContent!)![1]);
+          el.scrollTop = from - notch;
+        });
+      };
+      el.scrollTop = last = 500;
+      el.addEventListener('scroll', put);
+    }, NOTCH);
+  });
+  await When('the window applies a wheel turn to the position from before', async () => {
+    await page.waitForFunction(() => (window as any).reached);
+    await still(page);
+  });
+  await Then('the reader is one notch above where they were', async () => {
+    expect(await atTop(page)).toBe(await page.evaluate(() => (window as any).reached));
+  });
+});
+
 scenario('a fast scroll up and back ends at the message where it began, however slow older messages are', async ({ page }) => {
   let hold = false;
   const release: (() => void)[] = [];
