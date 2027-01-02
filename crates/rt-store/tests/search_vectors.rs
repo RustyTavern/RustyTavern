@@ -3,10 +3,14 @@
 //! The vectors of search by meaning: a long text has one per piece, and is
 //! done only with its last one (#994).
 
+use rt_store::connections::{self, NewConnection};
+use rt_store::conversation as conv;
+use rt_store::generations::{self as gens, End, Enqueue, GenKind};
 use rt_store::rusqlite::Connection;
 use rt_store::search::{self, PieceVector};
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Store};
+use serde_json::{Value, json};
 
 const MODEL: &str = "m";
 
@@ -411,4 +415,179 @@ async fn an_administrator_is_not_told_of_messages_in_the_trash() {
         })
         .await
         .unwrap();
+}
+
+/// The message of [`alternates`] with the alternate replies.
+const REPLY: i64 = 2;
+
+/// Starts a job for [`REPLY`].
+fn start(c: &Connection, user: i64, kind: GenKind) -> i64 {
+    let connection_id = match connections::list(c, user).unwrap().first() {
+        Some(there) => there.id,
+        None => {
+            let new = NewConnection {
+                name: "Test",
+                kind: "koboldcpp",
+                base_url: "http://127.0.0.1:1",
+                caps: &json!({}),
+            };
+            connections::create(c, user, &new).unwrap().id
+        }
+    };
+    let job = Enqueue {
+        chat_id: Some(1),
+        kind,
+        target: Some(REPLY),
+        connection_id,
+        request: json!({}),
+        priority: 0,
+        revise: None,
+        owner: gens::OWNER_CHAT.into(),
+        label: String::new(),
+        detail: Value::Null,
+    };
+    let id = gens::enqueue(c, user, &job).unwrap().id;
+    assert!(gens::start(c, id, None, None).unwrap());
+    id
+}
+
+/// Writes an alternate reply, or goes on with the one shown.
+fn write(c: &Connection, user: i64, kind: GenKind, end: End, text: &str) {
+    let id = start(c, user, kind);
+    gens::finish(c, id, end, text, None).unwrap();
+}
+
+fn fail(c: &Connection, user: i64, text: &str) {
+    write(c, user, GenKind::Swipe, End::Error, text);
+}
+
+fn rev(c: &Connection) -> i64 {
+    c.query_row("SELECT rev FROM messages WHERE id = ?1", [REPLY], |r| {
+        r.get(0)
+    })
+    .unwrap()
+}
+
+fn show(c: &Connection, user: i64, swipe: i64) {
+    conv::select_swipe(c, user, REPLY, swipe, rev(c)).unwrap();
+}
+
+/// The texts that are still to be indexed, without the first message's,
+/// after checking that the progress says the same.
+fn to_index(c: &Connection, user: i64) -> Vec<String> {
+    progress(c, user);
+    let mut out: Vec<String> = search::unembedded(c, &[user], MODEL, 100)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.text)
+        .filter(|t| t != "one two three")
+        .collect();
+    out.sort();
+    out
+}
+
+/// Runs `f` in a chat with a complete reply, "good", that is not indexed yet.
+async fn alternates(f: impl FnOnce(&Connection, i64) + Send + 'static) {
+    let (_dir, store, user) = meaning_on("one two three").await;
+    store
+        .write(Durability::Full, move |tx| {
+            add_message(tx, REPLY, "complete", "good");
+            tx.execute("UPDATE messages SET parent_id = 1 WHERE id = 2", [])?;
+            tx.execute("UPDATE chats SET head_message_id = 2", [])?;
+            f(tx, user);
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// #1290: one failed alternate reply took the whole message out.
+#[tokio::test]
+async fn a_good_reply_is_indexed_although_an_alternate_reply_failed() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        assert_eq!(to_index(c, user), ["good"]);
+        show(c, user, 0);
+        assert_eq!(to_index(c, user), ["good"]);
+        assert_eq!(progress(c, user), (0, 2));
+        index_all(c, user);
+        assert_eq!(progress(c, user), (2, 2));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn every_failed_alternate_reply_stays_out_also_after_a_good_one() {
+    alternates(|c, user| {
+        fail(c, user, "half a");
+        fail(c, user, "half b");
+        assert_eq!(to_index(c, user), ["good"]);
+        write(c, user, GenKind::Swipe, End::Done, "better");
+        assert_eq!(to_index(c, user), ["better", "good"]);
+        // Stopped before it had text: back to the one shown before.
+        show(c, user, 1);
+        write(c, user, GenKind::Swipe, End::Cancelled, "");
+        assert_eq!(to_index(c, user), ["better", "good"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_reply_is_indexed_once_it_is_written_to_its_end() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        write(c, user, GenKind::Continue, End::Done, " and the rest");
+        assert_eq!(to_index(c, user), ["good", "half and the rest"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_restart_keeps_apart_which_alternate_reply_failed() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        let job = start(c, user, GenKind::Swipe);
+        gens::flush(c, job, "cut by the restart").unwrap();
+        gens::recover(c).unwrap();
+        // That one has all it will ever have, as before.
+        assert_eq!(to_index(c, user), ["cut by the restart", "good"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_alternate_reply_is_known_after_others_are_removed_and_put_back() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        write(c, user, GenKind::Swipe, End::Done, "better");
+        fail(c, user, "half too");
+        // The first goes: the others move down.
+        let first = conv::delete_swipe(c, user, REPLY, 0, rev(c)).unwrap();
+        assert_eq!(to_index(c, user), ["better"]);
+        conv::restore_swipes(c, user, REPLY, &first.removed, rev(c)).unwrap();
+        assert_eq!(to_index(c, user), ["better", "good"]);
+        // A failed one goes and comes back.
+        let failed = conv::delete_swipe(c, user, REPLY, 1, rev(c)).unwrap();
+        assert_eq!(to_index(c, user), ["better", "good"]);
+        conv::restore_swipes(c, user, REPLY, &failed.removed, rev(c)).unwrap();
+        assert_eq!(to_index(c, user), ["better", "good"]);
+        // All but one go, a good one and then a failed one.
+        for (keep, left) in [(2, vec!["better"]), (1, vec![])] {
+            let gone = conv::keep_swipe(c, user, REPLY, keep, rev(c)).unwrap();
+            assert_eq!(to_index(c, user), left, "kept {keep}");
+            conv::restore_swipes(c, user, REPLY, &gone.removed, rev(c)).unwrap();
+            assert_eq!(to_index(c, user), ["better", "good"], "kept {keep}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_of_a_chat_knows_which_alternate_reply_failed() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        conv::duplicate(c, user, 1, None).unwrap();
+        assert_eq!(to_index(c, user), ["good", "good"]);
+    })
+    .await;
 }

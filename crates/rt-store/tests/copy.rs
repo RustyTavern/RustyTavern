@@ -1177,6 +1177,65 @@ async fn a_copy_made_while_a_covered_reply_is_written_is_marked() {
     }
 }
 
+/// The other server knows which alternate reply failed, and indexes the good
+/// one (#1290).
+#[tokio::test]
+async fn a_failed_alternate_reply_is_known_on_the_other_server() {
+    let a = world().await;
+    let chat = a.chat;
+    let good = "A good reply.";
+    a.server
+        .w(move |c, u| {
+            let reply = c.query_row(
+                "INSERT INTO messages (chat_id, parent_id, author_kind, author_name, created_at)
+                 SELECT id, head_message_id, 'character', 'Mira', 1 FROM chats WHERE id = ?1
+                 RETURNING id",
+                [chat],
+                |r| r.get(0),
+            )?;
+            c.execute(
+                "INSERT INTO message_parts VALUES (?1, 0, 0, 'text', ?2)",
+                params![reply, good],
+            )?;
+            let new = NewConnection {
+                name: "Test",
+                kind: "koboldcpp",
+                base_url: "http://127.0.0.1:1",
+                caps: &json!({}),
+            };
+            let job = Enqueue {
+                chat_id: Some(chat),
+                kind: GenKind::Swipe,
+                target: Some(reply),
+                connection_id: connections::create(c, u, &new)?.id,
+                request: json!({}),
+                priority: 0,
+                revise: None,
+                owner: gens::OWNER_CHAT.into(),
+                label: String::new(),
+                detail: Value::Null,
+            };
+            let job = gens::enqueue(c, u, &job)?.id;
+            gens::start(c, job, None, None)?;
+            gens::finish(c, job, gens::End::Error, "half a reply", None)
+        })
+        .await;
+    let texts = |c: &Transaction<'_>, u: i64| {
+        let mut out: Vec<String> = rt_store::search::unembedded(c, &[u], "m", 1000)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        out.sort();
+        out
+    };
+    let b = Server::new().await;
+    b.receive(a.server.send(a.one_chat()).await).await.unwrap();
+    let there = b.w(move |c, u| Ok(texts(c, u))).await;
+    assert!(there.iter().any(|t| t == good), "{there:?}");
+    assert!(!there.iter().any(|t| t == "half a reply"), "{there:?}");
+}
+
 #[tokio::test]
 async fn a_copied_summary_version_stays_out_of_date() {
     let a = world().await;
