@@ -26,3 +26,19 @@ test('a copy of a copy is not a new button', async ({ page }) => {
   expect(keys('Copy ')).toBe(2);
   expect(keys('Move ')).toBe(2);
 });
+
+test('a chat button is the same button when its time becomes a date or AM becomes PM', async ({ page }) => {
+  // The chat list shows a time for today and a date for older chats, so the
+  // walk lost every chat it had seen once midnight or noon passed (#1306).
+  const keyOf = async (when: string) => {
+    await page.setContent(`<ul><li><button>Both ${when} Seed 003, hello</button></li></ul>`);
+    return (await find(page, false))[0].key;
+  };
+  const before = await keyOf('11:56 PM');
+  expect(await keyOf('11:56 AM')).toBe(before);
+  expect(await keyOf('23:56')).toBe(before);
+  expect(await keyOf('1/2/2027')).toBe(before);
+  expect(await keyOf('02.01.2027')).toBe(before);
+  expect(await keyOf('Jan 2')).toBe(before);
+  expect(await keyOf('2 Jan 2027')).toBe(before);
+});

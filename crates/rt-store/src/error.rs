@@ -14,6 +14,14 @@ pub enum StoreError {
         source: std::io::Error,
     },
 
+    /// Another server has the data folder.
+    #[error(
+        "another RustyTavern server is using the data folder {}. Use that one, or stop it and \
+         start again. To run a second server, give it its own folder with --data-dir",
+        .0.display()
+    )]
+    InUse(PathBuf),
+
     #[error(
         "migration {version} ({name}) was changed after it was applied to this database. \
          Restore the original file or restore a backup from the backups folder"

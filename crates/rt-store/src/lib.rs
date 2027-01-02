@@ -33,6 +33,7 @@ pub mod hearing;
 pub mod inbox;
 pub mod jsonl;
 pub mod library;
+pub mod lock;
 pub mod lore_entries;
 pub mod lore_uses;
 pub mod mcp_servers;
@@ -72,6 +73,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use tokio::sync::{Semaphore, oneshot};
 
 pub use error::{INTERNAL_MESSAGE, Refusal, Result, StoreError};
+pub use lock::ServerLock;
 pub use migrate::now_secs;
 pub use rusqlite;
 
@@ -121,6 +123,9 @@ struct Inner {
     /// Changes made by [`Store::write_housekeeping`], which never call for a
     /// new snapshot.
     housekeeping_changes: Arc<AtomicU64>,
+    /// Last, because fields drop in order: the next server may only start
+    /// once every connection is closed.
+    _lock: Option<ServerLock>,
 }
 
 /// A snapshot file in the backups folder.
@@ -183,8 +188,19 @@ impl Drop for Inner {
 impl Store {
     /// Opens (or creates) the database in `data_dir`, taking a snapshot and
     /// running any pending migrations before returning.
+    ///
+    /// For commands and tests. A server uses [`Store::open_for_server`].
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self> {
-        let data_dir = data_dir.as_ref().to_path_buf();
+        Self::open_with(data_dir.as_ref().to_path_buf(), None)
+    }
+
+    /// [`Store::open`] for a server, which must be the only one on its data
+    /// folder. Commands such as `user` still work next to it.
+    pub fn open_for_server(lock: ServerLock) -> Result<Self> {
+        Self::open_with(lock.data_dir().to_path_buf(), Some(lock))
+    }
+
+    fn open_with(data_dir: PathBuf, lock: Option<ServerLock>) -> Result<Self> {
         std::fs::create_dir_all(&data_dir).map_err(|source| StoreError::Io {
             path: data_dir.clone(),
             source,
@@ -229,6 +245,7 @@ impl Store {
                 data_dir,
                 snapshot_changes,
                 housekeeping_changes: Arc::new(AtomicU64::new(0)),
+                _lock: lock,
             }),
         })
     }
