@@ -9,6 +9,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # zbus 6 drops the `async-io` and `blocking-api` features that
+      # rt-desktop uses, so its major bump cannot resolve and fails the whole
+      # cargo run. Moving to zbus 6 is a code change; drop this when it lands.
+      - dependency-name: zbus
+        update-types: ["version-update:semver-major"]
     groups:
       cargo:
         patterns: ["*"]
