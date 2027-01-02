@@ -122,7 +122,7 @@ If the window cannot open at all, RustyTavern keeps serving and shows the addres
 Everything RustyTavern stores is in one data folder: the database, images, backups, logs and settings. It uses the first of these:
 
 1. The folder named with `--data-dir`, or else with `RUSTYTAVERN_DATA_DIR`.
-2. `data` in the folder you start RustyTavern from, if it holds a RustyTavern library. Up to 0.6 that was always the place, and such a library stays in use where it is. A `data` folder of another program does not count.
+2. `data` in the folder you start RustyTavern from, if it holds a RustyTavern library. Up to 0.6.0 that was always the place, and such a library stays in use where it is. A `data` folder of another program does not count.
 3. Your own folder, the same one wherever you start from:
 
 | System | Folder |

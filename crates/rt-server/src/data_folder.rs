@@ -2,7 +2,7 @@
 
 //! Which folder holds the library when nobody names one (#1311).
 //!
-//! Up to 0.6 that was always `data` in the folder the program was started
+//! Up to 0.6.0 that was always `data` in the folder the program was started
 //! from, so starting it from somewhere else looked like lost chats. Now it is
 //! one folder per user, and a library those versions made stays in use where
 //! it is. Nothing is ever moved.
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
-/// Where versions up to 0.6 kept their data, below the start folder.
+/// Where versions up to 0.6.0 kept their data, below the start folder.
 const OLD: &str = "data";
 
 /// Each start of those versions left at least one of these. Other programs,
