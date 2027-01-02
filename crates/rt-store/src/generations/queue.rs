@@ -5,7 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use super::run::mark_covering;
+use super::run::{continued_nothing, mark_covering};
 use super::summary::summary_job;
 use super::{
     GenKind, GenView, LOAD_MODEL, OWNER_GRAMMAR, OWNER_TRACKER, Revise, active_in_chat,
@@ -268,6 +268,7 @@ fn into_chat(
                 (Some(id), Some(index), String::new())
             } else {
                 let prefix = active_text(conn, id, m.active_swipe)?;
+                conv::failed_swipes::before_continue(conn, id)?;
                 set_message_status(conn, id, "queued")?;
                 crate::hearing::narrow(conn, chat_id, id)?;
                 message_changed(conn, user_id, chat_id, id)?;
@@ -380,7 +381,7 @@ pub fn recover(conn: &Connection) -> Result<Vec<i64>> {
         if let Some(m) = g.message_id {
             mark_covering(conn, &g, &g.output)?;
             set_message_status(conn, m, "interrupted")?;
-            if let Some(s) = g.swipe_index {
+            if let Some(s) = g.swipe_index.filter(|_| !continued_nothing(&g, &g.output)) {
                 // It has all the text it will ever have.
                 conv::failed_swipes::ended(conn, m, s, false)?;
             }

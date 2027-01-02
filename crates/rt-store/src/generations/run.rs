@@ -144,6 +144,12 @@ fn rewrote(g: &GenView, output: &str) -> Option<i64> {
     })
 }
 
+/// Whether a Continue left its reply as it was. Cut off then, it says
+/// nothing about whether the reply is whole (#1343).
+pub(super) fn continued_nothing(g: &GenView, output: &str) -> bool {
+    g.kind == GenKind::Continue && output.trim().is_empty()
+}
+
 /// Marks what covers a regenerated or continued reply out of date, if the
 /// job gave it text (#1071, #1072). Done when the job is over: one that ends
 /// without text changes nothing, and a summary saved while the text still
@@ -309,7 +315,11 @@ pub fn finish(
                     "complete"
                 };
                 set_message_status(conn, m, status)?;
-                failed_swipes::ended(conn, m, s, end == End::Error)?;
+                // A Continue that ends by itself without text says that the
+                // reply was whole.
+                if end == End::Done || !continued_nothing(&g, output) {
+                    failed_swipes::ended(conn, m, s, end == End::Error)?;
+                }
                 message_changed(conn, g.user_id, chat_id, m)?;
                 if end == End::Done && g.kind != GenKind::Impersonate {
                     server_extensions::queue(
