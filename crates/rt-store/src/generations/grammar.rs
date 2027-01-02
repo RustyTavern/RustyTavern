@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{ACTIVE, COLUMNS, GenKind, GenView, OWNER_GRAMMAR, active_text, get, mark_used, row};
-use crate::conversation::{self as conv, Changed, Edit};
+use crate::conversation::{self as conv, Changed, Edit, failed_swipes};
 use crate::error::{Result, StoreError};
 use crate::{memory, sync};
 
@@ -209,7 +209,7 @@ pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Set
             text: Some(fixed),
             ..Edit::default()
         };
-        match conv::edit(conn, g.user_id, job.message_id, m.rev, &edit) {
+        match save(conn, g.user_id, job.message_id, m.rev, &edit) {
             Ok(_) => {}
             // Refused before anything was written, such as for its size.
             Err(StoreError::Invalid(why)) => return kept(&why),
@@ -219,6 +219,15 @@ pub(super) fn settle(conn: &Connection, g: &GenView, output: &str) -> Result<Set
     set_changed(conn, g.id, changed)?;
     supersede(conn, g, &job)?;
     Ok(Settled::Used)
+}
+
+/// Saves a repair. Half a reply is still half a reply after it, unlike after
+/// an edit by the user.
+fn save(conn: &Connection, user_id: i64, message: i64, rev: i64, edit: &Edit) -> Result<Changed> {
+    let notes = failed_swipes::get(conn, message)?;
+    let changed = conv::edit(conn, user_id, message, rev, edit)?;
+    failed_swipes::put(conn, message, notes.as_deref())?;
+    Ok(changed)
 }
 
 fn set_changed(conn: &Connection, id: i64, changed: bool) -> Result<()> {
@@ -316,7 +325,7 @@ pub fn accept_fix(conn: &Connection, user_id: i64, id: i64, base_rev: i64) -> Re
         text: Some(held.after),
         ..Edit::default()
     };
-    let changed = conv::edit(conn, user_id, message_id, m.rev, &edit)?;
+    let changed = save(conn, user_id, message_id, m.rev, &edit)?;
     set_changed(conn, id, true)?;
     mark_used(conn, user_id, id)?;
     Ok(changed)

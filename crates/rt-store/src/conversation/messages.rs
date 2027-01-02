@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 use super::read::{MessageView, view_one};
 use super::swipes::swipe_count;
 use super::tree::Tree;
-use super::{author_str, chat_row, check_text, message_row, part_str, text_part, touch};
+use super::{
+    author_str, chat_row, check_text, failed_swipes, message_row, part_str, text_part, touch,
+};
 use crate::chats::{AuthorKind, Part, PartKind};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
@@ -240,6 +242,9 @@ pub fn edit(
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![message_id, swipe, idx, kind, value],
         )?;
+        if kind == "text" && *value != old {
+            failed_swipes::edited(conn, message_id, swipe, value)?;
+        }
     }
     // Hiding a message marks nothing: a text that covers it still tells what
     // it said. Showing it again matters to one written in the meantime.

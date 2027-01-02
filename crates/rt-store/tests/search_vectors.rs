@@ -771,3 +771,14 @@ async fn an_edited_reply_is_indexed_although_it_is_not_known_which_one_failed() 
     })
     .await;
 }
+
+/// The model had nothing to add: it says that the reply was whole.
+#[tokio::test]
+async fn a_failed_reply_is_indexed_when_the_model_has_nothing_to_add() {
+    alternates(|c, user| {
+        fail(c, user, "half");
+        write(c, user, GenKind::Continue, End::Done, "");
+        assert_eq!(to_index(c, user), ["good", "half"]);
+    })
+    .await;
+}
