@@ -865,9 +865,13 @@ fn cut_off(conn: &Connection, before: &Memory, ranges: &[Range]) -> Result<Vec<T
     }
     let mut is_deleted =
         conn.prepare_cached("SELECT deleted_at IS NOT NULL FROM messages WHERE id = ?1")?;
+    let mut parent = conn.prepare_cached("SELECT parent_id FROM messages WHERE id = ?1")?;
     let mut cut: Vec<Told> = Vec::new();
     for r in &before.ranges {
-        let mut above = None;
+        let mut above: Option<i64> = parent
+            .query_row(params![r.first], |r| r.get(0))
+            .optional()?
+            .flatten();
         let mut in_run = false;
         for id in up_to(conn, r.last, r.first)?.into_iter().rev() {
             let gone = !covered.contains(&id) && is_deleted.query_row(params![id], |r| r.get(0))?;
