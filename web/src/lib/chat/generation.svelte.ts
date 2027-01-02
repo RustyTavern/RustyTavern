@@ -31,9 +31,14 @@ function active(g: Generation): boolean {
   return g.status === 'queued' || g.status === 'running' || g.status === 'waiting';
 }
 
+/** A job that the server has started comes before those that wait, also while
+ *  it is still `queued` because its prompt is built or its model loads. */
+function stage(g: Generation): number {
+  return g.status !== 'queued' ? 0 : g.starting ? 1 : 2;
+}
+
 function order(a: Generation, b: Generation): number {
-  if ((a.status === 'running') !== (b.status === 'running')) return a.status === 'running' ? -1 : 1;
-  return b.priority - a.priority || a.position - b.position;
+  return stage(a) - stage(b) || b.priority - a.priority || a.position - b.position;
 }
 
 /** What a job waits for: a model that loads, or its place at a service that
@@ -65,15 +70,52 @@ export class GenQueue {
     const cur = i >= 0 ? this.items[i] : undefined;
     if (cur && cur.rev > g.rev) return;
     if (active(g)) {
-      if (cur) this.items[i] = g;
-      else this.items.push(g);
+      // Events do not know that a job has started.
+      const starting = g.status === 'queued' && e.op !== 'requeued' && (g.starting || !!cur?.starting);
+      const now = { ...g, starting };
+      if (cur) this.items[i] = now;
+      else this.items.push(now);
       this.items.sort(order);
+      const others = this.items.filter((x) => x.id !== g.id && x.status === 'queued');
+      // One that runs may have had another make room for it.
+      if (g.status === 'queued' ? others.length > 0 : others.some((x) => x.starting)) void this.findStarted();
       return;
     }
     if (i >= 0) this.items.splice(i, 1);
     this.finished.set(g.id, g);
     if (this.finished.size > 50) this.finished.delete(this.finished.keys().next().value!);
     if (this.mine.has(g.id)) this.settle(g);
+  }
+
+  private asking: Promise<void> | null = null;
+  private askNext: Promise<void> | null = null;
+
+  /**
+   * Asks which jobs the server has started. No event tells: a job can start,
+   * or make room for another, while it is `queued`. One request at a time, so
+   * that an older answer never comes last: calls during one share the next.
+   */
+  private findStarted(): Promise<void> {
+    if (this.asking) {
+      this.askNext ??= this.asking.then(() => {
+        this.askNext = null;
+        return this.findStarted();
+      });
+      return this.askNext;
+    }
+    this.asking = this.readStarted().finally(() => (this.asking = null));
+    return this.asking;
+  }
+
+  /** Without an answer the order stays as it is. */
+  private async readStarted(): Promise<void> {
+    const now = await http.get<Generation[]>('/api/generations').catch(() => []);
+    for (const g of this.items) {
+      const told = now.find((x) => x.id === g.id);
+      // At another revision the answer or the item is older than the other.
+      if (told?.rev === g.rev) g.starting = told.starting;
+    }
+    this.items.sort(order);
   }
 
   /** The chat's reply job. */

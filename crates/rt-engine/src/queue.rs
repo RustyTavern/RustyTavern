@@ -279,6 +279,13 @@ impl Queue {
         self.unstarted.lock().unwrap().remove(&id).is_some()
     }
 
+    /// Whether a job runs here and was not asked to stop. The store calls it
+    /// `queued` until its prompt is built and its model is loaded.
+    pub fn started(&self, id: i64) -> bool {
+        let running = self.running.lock().unwrap();
+        (running.get(&id)).is_some_and(|r| *r.stop.borrow() == Stop::No)
+    }
+
     /// Where a running job stands at the service that will write it, when
     /// the service says so.
     pub fn progress(&self, id: i64) -> Option<Progress> {
@@ -714,6 +721,21 @@ mod tests {
     pub(super) async fn status(engine: &Engine, user: i64, id: i64) -> String {
         let job = engine.store.read(move |c| gens::get(c, user, id)).await;
         job.unwrap().status
+    }
+
+    /// The store still calls a job `queued` while its prompt is built (#714).
+    #[tokio::test]
+    async fn a_job_counts_as_started_until_it_makes_room_or_ends() {
+        let (_dir, engine, user, id) = just_ran("queued").await;
+        assert!(engine.queue.started(id));
+        assert!(!engine.queue.started(id + 1), "a job the queue never had");
+        let line = engine.queue.line(id).unwrap();
+        // The test helper's receiver is gone, and a stop needs one.
+        let _hears = engine.queue.running.lock().unwrap()[&id].stop.subscribe();
+        assert!(engine.queue.make_room(&line, 0));
+        assert!(!engine.queue.started(id), "it goes back to the queue");
+        let_go(&engine, user, id).await;
+        assert!(!engine.queue.started(id));
     }
 
     #[tokio::test]

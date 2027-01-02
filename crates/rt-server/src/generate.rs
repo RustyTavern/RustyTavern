@@ -472,6 +472,12 @@ pub async fn queue_text(
     .await
 }
 
+/// Adds what only the engine knows about a job that has not ended.
+fn with_engine(state: &AppState, g: &mut GenView) {
+    g.progress = state.engine.progress(g.id);
+    g.starting = g.status == "queued" && state.engine.started(g.id);
+}
+
 /// `GET /api/generations`: the queue, in run order.
 pub async fn queue(
     State(state): State<AppState>,
@@ -479,8 +485,10 @@ pub async fn queue(
 ) -> ApiResult<Json<Vec<GenView>>> {
     let mut jobs = state.store.read(move |c| gens::active(c, user.id)).await?;
     for g in &mut jobs {
-        g.progress = state.engine.progress(g.id);
+        with_engine(&state, g);
     }
+    // Stable, so the rest stays as the store ordered it.
+    jobs.sort_by_key(|g| g.status == "queued" && !g.starting);
     Ok(Json(jobs))
 }
 
@@ -493,7 +501,7 @@ pub async fn get_one(
 ) -> ApiResult<Json<GenView>> {
     let mut g = state.store.read(move |c| gens::get(c, user.id, id)).await?;
     if g.is_active() {
-        g.progress = state.engine.progress(id);
+        with_engine(&state, &mut g);
     }
     Ok(Json(g))
 }

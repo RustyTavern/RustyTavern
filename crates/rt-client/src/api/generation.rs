@@ -145,6 +145,12 @@ pub struct Generation {
     /// that queues it (the AI Horde), or a model that is loading.
     #[serde(default)]
     pub progress: Option<ServiceProgress>,
+    /// A `queued` job that the server has started: it builds the prompt or
+    /// loads the model, and runs before every job that waits. Only
+    /// `GET /api/generations` and `GET /api/generations/{id}` know it; it is
+    /// false in events.
+    #[serde(default)]
+    pub starting: bool,
 }
 
 /// The reply a job repairs. `changed` is null until that is settled; false

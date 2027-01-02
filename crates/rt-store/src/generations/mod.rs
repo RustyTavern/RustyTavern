@@ -197,6 +197,10 @@ pub struct GenView {
     /// Where a running job stands at a service that queues it, or the model
     /// that loads for one about to run. Never stored: the engine knows it.
     pub progress: Option<Progress>,
+    /// A `queued` job that the engine has started: it builds the prompt or
+    /// loads the model, and runs before every job that waits. Never stored,
+    /// and only set where the queue or the job is read.
+    pub starting: bool,
     /// The character a card review is about (LIB-17).
     pub character_id: Option<i64>,
     /// The reply whose grammar the job repairs (AST-09).
@@ -276,6 +280,7 @@ impl GenView {
             label: String::new(),
             used_at: None,
             progress: None,
+            starting: false,
             character_id: None,
             repair: None,
             cut: false,
@@ -391,6 +396,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<GenView> {
         label: r.get(25)?,
         used_at: r.get(26)?,
         progress: None,
+        starting: false,
         character_id: detail.get(review::CHARACTER).and_then(Value::as_i64),
         cut: detail.get("cut").and_then(Value::as_bool) == Some(true),
         detail,
@@ -415,7 +421,8 @@ pub fn get(conn: &Connection, user_id: i64, id: i64) -> Result<GenView> {
     Ok(g)
 }
 
-/// The user's jobs that have not ended, in the order they will run.
+/// The user's jobs that have not ended, in the order they will run. Jobs
+/// that the engine is starting are still among the queued ones.
 pub fn active(conn: &Connection, user_id: i64) -> Result<Vec<GenView>> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM generations
