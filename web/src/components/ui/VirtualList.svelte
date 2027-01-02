@@ -56,25 +56,43 @@
   let stick = bottom;
   /** Where this list last scrolled itself; a scroll event landing there is ours, not the reader's. */
   let ownTop = -1;
+  /**
+   * The last long move by this list, made for a page of older messages. The
+   * Servo window can add a wheel turn that was already on its way to the
+   * position from before it, which takes the whole move back (#1192).
+   */
+  let moved = { by: 0, at: 0 };
+  const LONG_MOVE = 3000;
+  const MOVE_MS = 500;
+  /**
+   * How far above the viewport to ask for more once the reader has left the
+   * bottom. About 40 notches of a wheel: a request can take as long as a whole
+   * fast scroll, and what the reader turns after reaching the top is lost.
+   */
+  const AHEAD = 6000;
 
+  const keys = $derived(items.map(key));
   const offsets = $derived.by(() => {
     const o = new Array<number>(items.length + 1);
     o[0] = 0;
-    for (let i = 0; i < items.length; i++) o[i + 1] = o[i]! + (heights.get(key(items[i]!)) ?? estimate);
+    for (let i = 0; i < items.length; i++) o[i + 1] = o[i]! + (heights.get(keys[i]!) ?? estimate);
     return o;
   });
   const total = $derived((offsets[items.length] ?? 0) + footH);
 
-  function firstAfter(y: number): number {
+  function firstAfter(y: number, o = offsets): number {
     let lo = 0;
-    let hi = items.length;
+    let hi = o.length - 1;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (offsets[mid + 1]! > y) hi = mid;
+      if (o[mid + 1]! > y) hi = mid;
       else lo = mid + 1;
     }
     return lo;
   }
+
+  /** The rows as they were last laid out: what a scroll position the reader chose refers to. */
+  let laid: { keys: (string | number)[]; offsets: number[] } = { keys: [], offsets: [0] };
 
   const range = $derived.by(() => {
     const start = firstAfter(Math.max(0, scrollTop - overscan));
@@ -86,8 +104,23 @@
     onrange?.(range[0], range[1]);
   });
 
-  function remember() {
+  function scrolled() {
     if (!el || !active || el.clientHeight === 0) return;
+    redo(el);
+    remember(el);
+    if (el.scrollTop < (stick ? 600 : AHEAD)) onneartop?.();
+  }
+
+  /** Makes a long move again when the window took it back, and keeps the turn that did it. */
+  function redo(el: HTMLDivElement) {
+    if (!moved.by || performance.now() - moved.at > MOVE_MS) return;
+    const turned = el.scrollTop - scrollTop;
+    if (Math.abs(turned + moved.by) >= Math.abs(turned)) return;
+    el.scrollTop += moved.by;
+    moved.at = performance.now();
+  }
+
+  function remember(el: HTMLDivElement) {
     scrollTop = el.scrollTop;
     viewH = el.clientHeight;
     // Rows measured after our own scroll can grow the list before its scroll
@@ -97,20 +130,22 @@
       stick = near;
       atBottom = near;
     }
-    const i = firstAfter(el.scrollTop);
-    const it = items[i];
-    if (it !== undefined) {
-      anchorKey = key(it);
-      anchorDelta = el.scrollTop - offsets[i]!;
+    const i = firstAfter(el.scrollTop, laid.offsets);
+    const k = laid.keys[i];
+    if (k !== undefined) {
+      anchorKey = k;
+      anchorDelta = el.scrollTop - laid.offsets[i]!;
     }
-    if (el.scrollTop < 600) onneartop?.();
   }
 
   function restore() {
     if (!el || !active || el.clientHeight === 0) return;
+    redo(el);
     // The reader may have scrolled before their scroll event reached us; a
     // restore from the old anchor (or back to the bottom) would undo that.
-    if (Math.abs(el.scrollTop - scrollTop) > 1 && Math.abs(el.scrollTop - ownTop) > 1) remember();
+    // They scrolled over the rows as they were before this change.
+    if (Math.abs(el.scrollTop - scrollTop) > 1 && Math.abs(el.scrollTop - ownTop) > 1) remember(el);
+    laid = { keys, offsets };
     if (stick) {
       el.scrollTop = el.scrollHeight;
       ownTop = el.scrollTop;
@@ -119,8 +154,10 @@
       if (i >= 0) {
         const y = offsets[i]! + anchorDelta;
         if (Math.abs(el.scrollTop - y) > 1) {
+          const from = el.scrollTop;
           el.scrollTop = y;
           ownTop = el.scrollTop;
+          if (ownTop - from > LONG_MOVE) moved = { by: ownTop - from, at: performance.now() };
         }
       }
     }
@@ -191,6 +228,7 @@
     atBottom = false;
     anchorKey = k;
     anchorDelta = -48;
+    moved.by = 0;
     el.scrollTop = Math.max(0, offsets[i]! - 48);
     ownTop = el.scrollTop;
     scrollTop = el.scrollTop;
@@ -200,6 +238,7 @@
   export function scrollToBottom() {
     stick = true;
     atBottom = true;
+    moved.by = 0;
     if (el) {
       el.scrollTop = el.scrollHeight;
       ownTop = el.scrollTop;
@@ -207,7 +246,7 @@
   }
 </script>
 
-<div class="vl" bind:this={el} onscroll={remember} {@attach watchView}>
+<div class="vl" bind:this={el} onscroll={scrolled} {@attach watchView}>
   <div class="space" style:height="{total}px">
     {#each items.slice(range[0], range[1]) as it, j (key(it))}
       <div class="vrow" style:transform="translateY({offsets[range[0] + j]}px)" {@attach measure(key(it))}>
