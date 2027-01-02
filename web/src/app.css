@@ -30,6 +30,10 @@
   --on-scrim: #e4e4e4;
   --shadow: rgb(0 0 0 / 0.35);
 
+  /* The edge of a text box: 3:1 against the box and what is around it. Mixed
+     from theme colors, so it also holds in an imported theme. */
+  --field-border: color-mix(in srgb, var(--border) 100%, var(--bg-2));
+
   --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --chat-font: var(--font);
   --mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;

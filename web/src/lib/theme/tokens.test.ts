@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { contrast } from './color';
+import { contrast, toHex } from './color';
 import { COLORS } from './themes';
 
 const src = join(import.meta.dirname, '..', '..');
@@ -21,6 +21,14 @@ function block(selector: string): Record<string, string> {
 
 const dark = block(':root');
 const light = block(":root:where([data-theme='light'])");
+
+/** `--field-border`, a mix of two theme colors, so it follows imported themes. */
+function fieldBorder(theme: Record<string, string>): string {
+  const m = css.match(/--field-border: color-mix\(in srgb, var\(--([\w-]+)\) (\d+)%, var\(--([\w-]+)\)\);/);
+  expect(m, '--field-border').not.toBeNull();
+  const part = (name: string, i: number) => parseInt(theme[name]!.slice(i, i + 2), 16);
+  return toHex([1, 3, 5].map((i) => (part(m![1]!, i) * Number(m![2])) / 100 + part(m![3]!, i) * (1 - Number(m![2]) / 100)));
+}
 
 const READ = ['text', 'muted', 'accent', 'danger', 'ok', 'quote', 'em'];
 const SURFACES = ['bg', 'bg-2', 'panel', 'panel-2', 'user-bg'];
@@ -37,6 +45,20 @@ describe.each([
     const pairs = [...READ.flatMap((t) => SURFACES.map((s) => [t, s])), ['text', 'danger-bg'], ['text', 'warn-bg'], ['on-accent', 'accent-2']];
     const low = pairs.map(([t, s]) => ({ t, s, c: contrast(theme[t!]!, theme[s!]!) })).filter((p) => p.c < 4.5);
     expect(low).toEqual([]);
+  });
+
+  it('draws text box borders that stand out on every surface', () => {
+    const low = SURFACES.map((s) => ({ s, c: contrast(fieldBorder(theme), theme[s]!) })).filter((p) => p.c < 3);
+    expect(low).toEqual([]);
+  });
+});
+
+describe('message rows', () => {
+  // Muted text and a speaker's own color are only just readable, so a row
+  // that is faded as a whole takes them below WCAG AA.
+  it('are never faded as a whole', () => {
+    const row = readFileSync(join(src, 'components', 'chat', 'MessageRow.svelte'), 'utf8');
+    expect([...row.matchAll(/^\s*\.msg[\w.]*\s*{[^}]*\bopacity:[^}]*}/gm)].map((m) => m[0].trim())).toEqual([]);
   });
 });
 
