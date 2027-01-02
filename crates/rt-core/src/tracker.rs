@@ -1593,4 +1593,37 @@ mod tests {
         let named = by_name(&stats, &values);
         assert_eq!(from_names(&stats, &named), values);
     }
+
+    #[test]
+    fn a_stored_state_keeps_numbers_outside_a_narrowed_range() {
+        let mut stats = made("stats");
+        let values = map(json!({"5": {"Mira": {"1": 90}, "Bo": {"1": 5}}}));
+        stats[0].fields[0].max = Some(50.0);
+        let named = by_name(&stats, &values);
+        assert_eq!(from_names(&stats, &named), values);
+        // A new answer still has to be in the range.
+        let out = r#"{"Stats": {"Characters": {"Mira": {"Health": 90}}}}"#;
+        let asked = Asked {
+            name: "Stats",
+            fields: &stats,
+            values: &values,
+        };
+        let read = read(out, &[asked], false).remove(0);
+        assert!(read.unwrap_err().contains("from 0 to 50"));
+    }
+
+    #[test]
+    fn a_stored_state_loses_only_the_value_that_does_not_fit() {
+        let stats = made("stats");
+        let named = map(json!({"Characters": {
+            "Mira": {"Health": "fine", "Conditions": ["wet"]},
+            "Bo": {"Health": 5},
+            "Ash": {"Health": "odd"},
+            "Cy": "not values",
+        }}));
+        assert_eq!(
+            Value::from(from_names(&stats, &named)),
+            json!({"5": {"Mira": {"4": ["wet"]}, "Bo": {"1": 5}, "Ash": {}}})
+        );
+    }
 }

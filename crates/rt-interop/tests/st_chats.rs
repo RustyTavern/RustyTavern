@@ -505,3 +505,20 @@ async fn trackers_in_a_file_come_along_switched_off() {
     assert_eq!(now.len(), 1);
     assert_eq!(now[0].state.as_ref().unwrap().values["1"], 30);
 }
+
+#[tokio::test]
+async fn values_outside_a_narrowed_range_come_along_with_a_persons_changes() {
+    const NARROWED: &str = r#"{"user_name":"U","character_name":"Ada","chat_metadata":{"rustytavern_trackers":[{"name":"Stats","fields":[{"name":"Health","kind":"number","min":0,"max":50}]}]}}"#;
+    const CHANGED: &str = r#"{"name":"U","is_user":true,"is_system":false,"mes":"b","extra":{"rustytavern_trackers":{"Stats":{"Health":80}},"rustytavern_trackers_changed":{"Stats":{"Health":90}}}}"#;
+    let (st, _data, store, user, folder) = setup().await;
+    write_first(st.path(), &[NARROWED, CHANGED]);
+    import_all(&store, user, &folder).await.unwrap();
+    let row: (Option<i64>, Option<i64>) = store
+        .read(|c| {
+            let sql = "SELECT value ->> '1', edited ->> '1' FROM tracker_states";
+            Ok(c.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(row, (Some(90), Some(80)));
+}
