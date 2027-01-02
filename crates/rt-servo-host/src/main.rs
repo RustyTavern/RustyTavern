@@ -322,6 +322,7 @@ impl App {
 
         let scripts = Rc::new(UserContentManager::new(&shell.servo));
         scripts.add_script(Rc::new(UserScript::from(include_str!("upload.js"))));
+        scripts.add_script(Rc::new(UserScript::from(include_str!("icons.js"))));
         let webview = WebViewBuilder::new(&shell.servo, shell.ctx.clone())
             .url(a.url.clone())
             .user_content_manager(scripts)

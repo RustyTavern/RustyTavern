@@ -167,7 +167,7 @@ A pull request that changes this program, or a file it includes from `rt-desktop
 cd crates/rt-servo-host && xvfb-run -a cargo test --locked --target-dir ../../target/servo-host -- --include-ignored
 ```
 
-It also closes the window on Wayland, in a `sway` without a screen, and picks files on X11 and on Wayland, so it needs `sway`, `wtype` and `xdotool` installed. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
+It also closes the window on Wayland, in a `sway` without a screen, and picks files on X11 and on Wayland, so it needs `sway`, `wtype` and `xdotool` installed. The colors of icons are read from the screen with ImageMagick. To check that the window fits a small screen it starts its own X server with a window manager, which needs `openbox` and `x11-utils`.
 
 The window of the system webview on Linux has the same kind of test:
 
@@ -183,6 +183,7 @@ xvfb-run -a cargo test -p rt-webview-host -- --include-ignored
 
 - `window.prompt()` returns `null` in the Servo window. `alert()` and `confirm()` use native message boxes, and file inputs use the native file picker, except on Linux ([above](#picking-files-on-linux)).
 - A file picked in the Servo window is read into memory before it is sent (`crates/rt-servo-host/src/upload.js`), because Servo 0.9 crashes when it sends one from disk. When Servo is updated, run `tests/upload.rs` without that script and delete it if the test passes.
+- Servo 0.9 draws icons black, because it draws an SVG without knowing the color of the text around it. A script of the window (`crates/rt-servo-host/src/icons.js`) writes the color into each icon, and again whenever it changes. Arrows that turn when opened do so at once instead of gliding. When Servo is updated, run `tests/icons.rs` without that script and delete it if the test passes.
 - Shared workers are off in the Servo window, because Servo 0.9 never ends one and then hangs and crashes when it stops. The page opens its own event stream instead. When Servo is updated, run `tests/exit.rs` with them on and remove the setting in `src/main.rs` if the test passes.
 - Files dropped on the Servo window are read by the window program and handed to the page (`crates/rt-servo-host/src/drop.rs`), up to 256 MB per drop. Only Windows says where they were dropped. On macOS and Linux they go to the focused pane, or to the middle of the window. The "Drop images" hint does not show while dragging. On Linux this needs an X11 session: the window library (winit 0.30) has no file drops on Wayland.
 - Only Windows has been run so far. The release workflow builds macOS and Linux; they need a manual check before each release.
