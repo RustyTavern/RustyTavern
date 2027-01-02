@@ -57,7 +57,7 @@ describe('the order while a reply starts', () => {
 
   async function loaded(...items: Generation[]) {
     const q = new GenQueue();
-    vi.spyOn(http, 'get').mockResolvedValueOnce(items);
+    vi.spyOn(http, 'get').mockResolvedValueOnce(items.map((g) => ({ ...g }))); // the queue changes its jobs
     await q.load();
     return q;
   }
