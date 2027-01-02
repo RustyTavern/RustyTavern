@@ -10,6 +10,7 @@
   import { changedValue, typedNumber, UNITS, unsetting, valueSet, type Field } from '../../lib/settings/generationFields';
   import type { Picked } from '../../lib/settings/picked.svelte';
   import { SaveTurn } from '../../lib/settings/saveTurn';
+  import { saveBox } from '../../lib/settings/typed';
 
   // Made anew for each place, so `settings` stays the one it was made for.
   let { picked, field: f }: { picked: Picked; field: Field } = $props();
@@ -63,16 +64,10 @@
 
   const boxed = () => (value === null ? '' : String(value));
 
-  // After a save the control shows what is stored. It may be the value from
-  // before, which redraws nothing. Anything typed meanwhile stays, and so does
-  // what could not be saved.
-  async function saveTyped(el: HTMLInputElement | HTMLTextAreaElement) {
+  function saveTyped(el: HTMLInputElement | HTMLTextAreaElement) {
     const sent = el.value;
-    if (!el.validity.badInput) {
-      const saved = await turn.save(f.control === 'number' ? typedNumber(f, sent) : sent.trim() ? sent : null);
-      if (saved === null) return;
-    }
-    if (el.value === sent) el.value = boxed();
+    const save = async () => el.validity.badInput || (await turn.save(f.control === 'number' ? typedNumber(f, sent) : sent.trim() ? sent : null)) !== null;
+    return saveBox(el, save, boxed);
   }
 
   /** A lone "-" reads as an empty box, so leaving it is no change and "" would not clear it. */

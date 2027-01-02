@@ -73,7 +73,12 @@
   const source = $derived(closest(upToOwn, ORDER));
   /** A closer one that is used instead of what is shown here. */
   const closer = $derived(closest(chain.slice(upToOwn.length), ORDER));
-  const rows = $derived<PartRow[]>(readOrder(source?.settings.get(ORDER, null)) ?? builtIn());
+  const orderOf = (from: typeof source): PartRow[] => readOrder(from?.settings.get(ORDER, null)) ?? builtIn();
+  const stored = $derived(orderOf(source));
+  /** The order with the changes that are still being saved. Shown at once, so
+   *  that no row moves under a press when the answer comes (#1217). */
+  let ahead = $state.raw<PartRow[] | null>(null);
+  const rows = $derived(ahead ?? stored);
 
   const automatic = $derived(user.get('summary_auto_every', 0) > 0 || user.get('summary_auto_idle', 0) > 0);
   const keeps = $derived(closest(upToOwn, KEEP_SUMMARIES)?.settings.get<boolean>(KEEP_SUMMARIES, false) === true);
@@ -81,25 +86,49 @@
   let list: HTMLUListElement | undefined = $state();
   let moved = $state('');
   let last: Promise<unknown> = Promise.resolve();
+  type Change = (rows: PartRow[]) => PartRow[];
+  /** The changes not answered yet: the one on its way, then those that wait. */
+  const waiting: Change[] = [];
+
+  /** Shows a change and runs its save after the earlier ones. */
+  function queue(change: Change, send: () => Promise<unknown>): Promise<unknown> {
+    waiting.push(change);
+    ahead = change(rows);
+    last = last.then(async () => {
+      await send();
+      waiting.shift();
+      // From what is stored now: the save may have been refused.
+      ahead = waiting.length ? waiting.reduce((now, next) => next(now), stored) : null;
+    });
+    return last;
+  }
 
   /** Saves in turn, each from the order the one before it left. */
-  function save(change: (rows: PartRow[]) => PartRow[], more: Record<string, unknown> = {}): Promise<unknown> {
-    last = last.then(() => own.setAll({ [ORDER]: change(rows), ...more }));
-    return last;
+  function save(change: Change, more: Record<string, unknown> = {}): Promise<unknown> {
+    return queue(change, () => own.setAll({ [ORDER]: change(stored), ...more }));
   }
 
   const drag = new RowDrag((from, before) => {
     const row = rows[from];
-    if (row) void place(row.part, (now) => moveBefore(now, row.part, rows[before]?.part ?? null));
+    // The row it was dropped before: the change runs again when `rows` has moved on.
+    const target = rows[before]?.part ?? null;
+    if (row) void place(row.part, (now) => moveBefore(now, row.part, target));
   });
 
-  async function place(part: Part, change: (rows: PartRow[]) => PartRow[]) {
+  async function place(part: Part, change: Change) {
     await save(change);
     moved = t('settings.promptOrder.moved', { name: t(PART_NAMES[part]), place: rows.findIndex((r) => r.part === part) + 1, count: rows.length });
   }
 
   async function stepRow(part: Part, dir: -1 | 1) {
-    await place(part, (now) => step(now, part, dir));
+    const saved = place(part, (now) => step(now, part, dir));
+    await keepFocus(part, dir);
+    await saved;
+    // A refused save moved it back.
+    await keepFocus(part, dir);
+  }
+
+  async function keepFocus(part: Part, dir: -1 | 1) {
     await tick();
     // The moved row takes the focus along; at an end its button is off.
     if (document.activeElement !== document.body) return;
@@ -130,7 +159,8 @@
   function reset() {
     // All chats keep the answer: it has its own switch on Long chats.
     const answer = own !== user && own.has(KEEP_SUMMARIES) ? { [KEEP_SUMMARIES]: null } : {};
-    last = last.then(() => own.setAll({ [ORDER]: null, ...answer }));
+    const wider = () => orderOf(closest(upToOwn.slice(0, -1), ORDER));
+    void queue(wider, () => own.setAll({ [ORDER]: null, ...answer }));
   }
 
   async function saveAsPreset() {
