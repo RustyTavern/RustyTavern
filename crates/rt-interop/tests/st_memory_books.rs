@@ -492,6 +492,7 @@ async fn every_change_to_a_memory_keeps_the_rest_of_its_entry() {
             let read = combine::Read {
                 sources: &sources,
                 covers: None,
+                told: &[],
                 at: 0,
                 changed: false,
             };

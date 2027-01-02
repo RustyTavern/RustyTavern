@@ -818,6 +818,39 @@ async fn copy_keeps_a_memory_without_messages_from_who_missed_a_deleted_one() {
     }
 }
 
+/// A memory it was made from can be gone for good before the draft is saved
+/// (#1086).
+#[tokio::test]
+async fn a_combined_memory_stays_from_who_missed_what_a_purged_source_told_of() {
+    let m = Missed::new().await;
+    let (g, chat) = (&m.g, m.g.chat);
+    let body = json!({"op_id": "op-kc-scene1", "range": {"first": m.there, "last": m.gap}});
+    let job = ok(g, &format!("/api/chats/{chat}/memory/drafts"), body).await;
+    let id = job["id"].as_i64().unwrap();
+    g.finished(id).await;
+    delete(g, m.gap).await;
+    let body = json!({"op_id": "op-kc-save01", "content": "KEY-SCENE", "changed_ok": true});
+    let scene = &ok(g, &format!("/api/memory/drafts/{id}/save"), body).await["memory"];
+    let (id, book) = (&scene["id"], scene["book_id"].as_i64().unwrap());
+    let dawn = say_in(g, chat, "op-kc-say003", "Dawn.").await;
+    let path = format!("/api/memory/books/{book}/memories");
+    let body = json!({"op_id": "op-kc-note01", "content": "DAWN-SCENE",
+                      "ranges": [{"first": dawn, "last": dawn}]});
+    let second = ok(g, &path, body).await["id"].as_i64().unwrap();
+    let both = [id.as_i64().unwrap(), second];
+    let arc = super::memory_combine::combined(g, "op-kc-arc001", book, &both).await;
+
+    let body = json!({"op_id": "op-kc-del001", "kind": "memory", "id": id,
+                      "base_rev": scene["rev"]});
+    ok(g, "/api/trash/delete", body).await;
+    let body = json!({"op_id": "op-kc-pur001", "kind": "memory", "id": id});
+    ok(g, "/api/trash/purge", body).await;
+    let body = json!({"op_id": "op-kc-save02", "content": "KEY-ARC", "changed_ok": true});
+    let saved = ok(g, &format!("/api/memory/drafts/{arc}/save"), body).await;
+    assert_eq!(saved["memory"]["content"], "KEY-ARC");
+    assert_eq!(m.told("KEY-ARC").await, ONLY_SERA);
+}
+
 /// The same for a combined memory that covers an early message. Where the
 /// member gets what it was made from instead, or the copy does, that goes by
 /// its own rule (#1238).

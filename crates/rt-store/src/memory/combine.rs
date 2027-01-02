@@ -7,12 +7,13 @@
 use std::collections::HashSet;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::entries::{
     self, Insert, MadeFrom, Memory, MemoryKind, NewMemory, clean_keywords, text_ok,
 };
-use super::{Range, Told, copy, up_to};
+use super::{Range, Told, copy, mark_apart, topic, up_to};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::trash;
@@ -33,6 +34,16 @@ pub struct ToRead {
     pub memories: Vec<Memory>,
     pub covers: Option<i64>,
     pub ranges: Vec<Range>,
+    pub told: Vec<SourceTold>,
+}
+
+/// What a memory told of besides the messages it covers, when it was read to
+/// be combined. It can be gone for good when the text is saved (#1086).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceTold {
+    pub id: i64,
+    /// Marked [`Told::apart`] where that holds once nothing leads to it.
+    pub tells_of: Vec<Told>,
 }
 
 /// [`in_book`], for memories that are about to be combined: refuses what
@@ -61,11 +72,23 @@ pub fn to_read(conn: &Connection, user_id: i64, book_id: i64, ids: &[i64]) -> Re
     tier(&found)?;
     free(conn, user_id, &found)?;
     let (covers, ranges) = coverage(conn, &found)?;
+    let told = told_besides(conn, user_id, &found)?;
     Ok(ToRead {
         memories: found,
         covers,
         ranges,
+        told,
     })
+}
+
+fn told_besides(conn: &Connection, user_id: i64, memories: &[Memory]) -> Result<Vec<SourceTold>> {
+    let mut told = Vec::new();
+    for m in memories.iter().filter(|m| !m.tells_of.is_empty()) {
+        let mut tells_of = m.tells_of.clone();
+        mark_apart(&mut tells_of, &told_by_sources(conn, user_id, vec![m.id])?);
+        told.push(SourceTold { id: m.id, tells_of });
+    }
+    Ok(told)
 }
 
 /// Changes when a memory the model read says or covers something else, is
@@ -229,6 +252,8 @@ pub struct Read<'a> {
     pub sources: &'a [MadeFrom],
     /// The chat and messages the sources covered then.
     pub covers: Option<(i64, Vec<Range>)>,
+    /// What they told of besides that.
+    pub told: &'a [SourceTold],
     /// When they were read, in unix seconds.
     pub at: i64,
     /// One of them says something else by now, or is gone.
@@ -269,7 +294,16 @@ pub fn create(
     };
     n.tier = tier(&sources)?;
     n.ranges = ranges;
-    // Also of a source that is in the trash by now: its text was read.
+    for source in read.told {
+        let mut told = topic::still_there(conn, user_id, &source.tells_of, read.at)?;
+        // One that is still in the book says itself where that belongs.
+        if sources.iter().any(|m| m.id == source.id) {
+            told.iter_mut().for_each(|t| t.apart = false);
+        }
+        n.tells_of = super::joined(&n.tells_of, told);
+    }
+    // What is known of them now too: a draft from before #1086 notes nothing.
+    // Also of one that is in the trash by now, as its text was read.
     for f in read.sources {
         if let Some(m) = entries::anywhere(conn, user_id, f.id)? {
             n.tells_of = super::joined(&n.tells_of, m.tells_of);
