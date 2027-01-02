@@ -730,6 +730,10 @@ adds: Array<string>, };
 
 export type ExtensionOffer = { id: string, name: string, version: string, description: string, author: string, full_access: boolean, needs: Array<string>, 
 /**
+ * How often its scheduled work runs.
+ */
+every_minutes: number | null, 
+/**
  * Stands for all of this and its files; goes back when installing.
  */
 pin: string, 

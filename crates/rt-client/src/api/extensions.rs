@@ -204,6 +204,8 @@ pub struct ExtensionOffer {
     pub author: String,
     pub full_access: bool,
     pub needs: Vec<String>,
+    /// How often its scheduled work runs.
+    pub every_minutes: Option<i64>,
     /// Stands for all of this and its files; goes back when installing.
     pub pin: String,
     /// The site its files come from, or both when there are two; empty for

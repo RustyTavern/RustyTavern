@@ -211,6 +211,11 @@ impl Package {
         }
     }
 
+    /// How often it runs by itself.
+    pub fn every_minutes(&self) -> Option<i64> {
+        self.about.server.as_ref()?.every_minutes
+    }
+
     /// One value for everything a person is shown before installing, and the
     /// files. The client sends it back, so what gets installed is what was
     /// on screen.
@@ -223,7 +228,7 @@ impl Package {
             a.description,
             a.author,
             a.needs,
-            a.server.as_ref().and_then(|s| s.every_minutes),
+            self.every_minutes(),
             self.sha256()
         ]);
         sha256(all.to_string().as_bytes())
@@ -250,10 +255,12 @@ impl Package {
     }
 
     /// What this offers someone who has `installed`. The same version with
-    /// other files or permissions counts as an update, because not
+    /// other files, permissions or interval counts as an update, because not
     /// every author raises the number; an older one never does.
     pub fn compare(&self, installed: &Watched) -> Checked {
-        let same = self.sha256() == installed.sha256 && self.about.needs == installed.needs;
+        let same = self.sha256() == installed.sha256
+            && self.about.needs == installed.needs
+            && self.every_minutes() == installed.every_minutes;
         let newer = match (
             Version::parse(&self.about.version),
             Version::parse(&installed.version),

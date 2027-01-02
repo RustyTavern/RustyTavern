@@ -122,51 +122,63 @@ pub(crate) fn view(
     }))
 }
 
+const WATCHED: &str = "SELECT s.extension, s.kind, s.url, s.sha256, s.user_id, e.version, e.needs,
+         e.every_minutes
+     FROM extension_sources s JOIN extensions e ON e.id = s.extension";
+
+/// Reads the columns of [`WATCHED`].
+fn watched(r: &Row<'_>) -> rusqlite::Result<Watched> {
+    Ok(Watched {
+        id: r.get(0)?,
+        origin: match r.get::<_, String>(1)?.as_str() {
+            "catalog" => Origin::Catalog,
+            _ => Origin::Url(r.get(2)?),
+        },
+        sha256: r.get(3)?,
+        user_id: r.get(4)?,
+        version: r.get(5)?,
+        needs: extensions::list(&r.get::<_, String>(6)?),
+        every_minutes: r.get(7)?,
+    })
+}
+
 /// Downloaded extensions last checked at least `age_secs` ago, the longest
 /// ago first.
 pub fn due(conn: &Connection, age_secs: i64) -> Result<Vec<Watched>> {
-    let mut st = conn.prepare_cached(
-        "SELECT s.extension, s.kind, s.url, s.sha256, s.user_id, e.version, e.needs,
-                e.every_minutes
-         FROM extension_sources s JOIN extensions e ON e.id = s.extension
-         WHERE s.checked_at <= ?1 ORDER BY s.checked_at, s.extension",
-    )?;
-    let rows = st.query_map(params![now_secs() - age_secs], |r| {
-        Ok(Watched {
-            id: r.get(0)?,
-            origin: match r.get::<_, String>(1)?.as_str() {
-                "catalog" => Origin::Catalog,
-                _ => Origin::Url(r.get(2)?),
-            },
-            sha256: r.get(3)?,
-            user_id: r.get(4)?,
-            version: r.get(5)?,
-            needs: extensions::list(&r.get::<_, String>(6)?),
-            every_minutes: r.get(7)?,
-        })
-    })?;
+    let mut st = conn.prepare_cached(&format!(
+        "{WATCHED} WHERE s.checked_at <= ?1 ORDER BY s.checked_at, s.extension"
+    ))?;
+    let rows = st.query_map(params![now_secs() - age_secs], watched)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Records what a check of `w` found. Does nothing when another version was
-/// installed meanwhile, because the check then compared with an old one.
+/// Records what a check of `w` found. Does nothing when something else was
+/// installed meanwhile, because the check then compared with the old one.
+/// The files alone do not tell: an update can keep them and change only the
+/// version, permissions or interval.
 /// Returns the users to notify: everyone, when what the settings page shows
 /// changed.
 pub fn record(conn: &Connection, w: &Watched, found: &Checked) -> Result<Vec<i64>> {
     type Shown = (bool, Option<String>, Option<String>, Option<String>);
-    let shown = |conn: &Connection| -> Result<Option<Shown>> {
-        Ok(conn
-            .query_row(
-                "SELECT gone, error, update_version, update_sha256 FROM extension_sources
-                 WHERE extension = ?1 AND sha256 = ?2",
-                params![w.id, w.sha256],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?)
-    };
-    let Some(before) = shown(conn)? else {
+    let installed = conn
+        .query_row(
+            &format!("{WATCHED} WHERE s.extension = ?1"),
+            params![w.id],
+            watched,
+        )
+        .optional()?;
+    if installed.as_ref() != Some(w) {
         return Ok(Vec::new());
+    }
+    let shown = |conn: &Connection| -> Result<Shown> {
+        Ok(conn.query_row(
+            "SELECT gone, error, update_version, update_sha256 FROM extension_sources
+             WHERE extension = ?1",
+            params![w.id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?)
     };
+    let before = shown(conn)?;
     let now = now_secs();
     match found {
         // A site that is down for a while does not take back an update.
@@ -194,7 +206,7 @@ pub fn record(conn: &Connection, w: &Watched, found: &Checked) -> Result<Vec<i64
             )?
         }
     };
-    if shown(conn)?.as_ref() == Some(&before) {
+    if shown(conn)? == before {
         return Ok(Vec::new());
     }
     let rev = conn.query_row(

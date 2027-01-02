@@ -72,6 +72,8 @@ export const extensions = {
     from: 'From {site}',
     included: 'Comes with RustyTavern',
     page: 'About this extension',
+    everyMinutes: { one: 'Runs by itself every minute.', other: 'Runs by itself every {count} minutes.' },
+    everyHours: { one: 'Runs by itself every hour.', other: 'Runs by itself every {count} hours.' },
     changes: 'What changed',
     noNotes: 'No notes for this update.',
     kept: 'What it stored is kept.',
