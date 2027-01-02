@@ -168,6 +168,7 @@
 
 <style>
   .select { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; text-align: left; background: var(--bg-2); padding: 8px 10px; min-height: 0; }
+  .select:not(:hover) { border-color: var(--field-border); }
   .select::after { content: ''; flex: none; width: 6px; height: 6px; margin-left: auto; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg); }
   .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .select-list { position: fixed; width: max-content; max-width: calc(100% - 16px); z-index: 1000; list-style: none; margin: 2px 0; padding: 4px 0; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 4px 16px var(--shadow); }

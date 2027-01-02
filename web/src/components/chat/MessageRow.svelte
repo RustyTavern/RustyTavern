@@ -150,13 +150,16 @@
 <style>
   .msg { display: flex; gap: 10px; padding: 10px 14px; font-family: var(--chat-font); font-size: var(--chat-font-size); border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent); }
   .msg.user { background: var(--user-bg); }
-  .msg.sys { opacity: 0.85; font-style: italic; }
-  .msg.hiddenmsg { opacity: 0.55; }
-  .msg.summarized { opacity: 0.7; }
+  .msg.sys { font-style: italic; }
+  /* Messages the model does not get step back by color, not by fading the
+     row: that took speech and labels below what can be read. */
+  .msg.hiddenmsg .name, .msg.hiddenmsg :global(.md:not(.src)),
+  .msg.summarized .name, .msg.summarized :global(.md:not(.src)) { color: var(--muted); }
+  .msg.hiddenmsg > :global(.avatar), .msg.summarized > :global(.avatar) { opacity: 0.55; }
   /* While picking, a click anywhere on the row toggles it, so links and buttons inside step aside. */
   .msg.selecting { cursor: pointer; user-select: none; }
   .msg.selecting .main { pointer-events: none; }
-  .msg.picked { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .msg.picked { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   .pick { flex: none; width: 20px; height: 20px; margin: 8px 0 0; accent-color: var(--accent); cursor: pointer; }
   .name.link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
   .name.link:hover { text-decoration: underline; }

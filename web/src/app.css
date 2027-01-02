@@ -30,6 +30,10 @@
   --on-scrim: #e4e4e4;
   --shadow: rgb(0 0 0 / 0.35);
 
+  /* The edge of a text box: 3:1 against the box and what is around it. Mixed
+     from theme colors, so it also holds in an imported theme. */
+  --field-border: color-mix(in srgb, var(--muted) 80%, var(--bg-2));
+
   --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --chat-font: var(--font);
   --mono: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
@@ -108,7 +112,7 @@ summary::-webkit-details-marker { display: none; }
 summary:not(.drawn)::before { content: ''; display: inline-block; width: 0; height: 0; margin-right: 8px; vertical-align: middle; border: 5px solid transparent; border-left: 8px solid currentColor; border-right: 0; transition: transform 0.1s; }
 details[open] > summary:not(.drawn)::before { transform: rotate(90deg); }
 input[type='text'], input[type='password'], input[type='search'], input[type='number'], input[type='url'], input:not([type]), textarea, select {
-  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; outline: none;
+  background: var(--bg-2); border: 1px solid var(--field-border); border-radius: var(--radius-md); padding: 8px 10px;
 }
 input:focus, textarea:focus, select:focus { border-color: var(--accent-2); }
 a { color: var(--accent); }

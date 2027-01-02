@@ -115,7 +115,7 @@
   }
   textarea {
     position: relative; display: block; width: 100%; resize: none; background: transparent;
-    color: transparent; caret-color: var(--text); border-color: var(--border); overflow-y: auto;
+    color: transparent; caret-color: var(--text); border-color: var(--field-border); overflow-y: auto;
     /* One line at least, whatever a measurement said. */
     min-height: calc(1.45em + 18px);
   }

@@ -689,7 +689,7 @@
   .fold :global(svg) { transition: transform 0.15s; }
   .fold.open :global(svg) { transform: rotate(90deg); }
   .sname { font-weight: 600; background: transparent; border: 1px solid transparent; }
-  .sname:focus { border-color: var(--border); }
+  .sname:focus { border-color: var(--field-border); }
   .link { background: none; border: none; color: var(--text); padding: 6px 0; cursor: pointer; font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .entry { flex-basis: 100%; display: grid; gap: 6px; padding: 4px 4px 8px 40px; }
   .entry textarea, .grid textarea { width: 100%; box-sizing: border-box; font-family: inherit; }
