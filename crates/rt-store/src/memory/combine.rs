@@ -498,7 +498,7 @@ const MADE_FROM_ANY: &str = "SELECT e.id, e.user_id FROM memory_entries e
 /// which messages it told of away from the ones it covered: that says where it
 /// belongs in the chat, and nothing can read it any more (#1255). Also through
 /// one that it was combined from itself, as the way to that one goes too.
-pub(super) fn before_purge(conn: &Connection, ids: &[i64]) -> Result<()> {
+pub(crate) fn before_purge(conn: &Connection, ids: &[i64]) -> Result<()> {
     // Also those in the trash: they can come back.
     let made: Vec<(i64, i64)> = conn
         .prepare_cached(MADE_FROM_ANY)?
