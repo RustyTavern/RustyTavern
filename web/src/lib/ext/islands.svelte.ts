@@ -37,6 +37,7 @@ function theme(): Record<string, string> {
     '--rt-bg': v('--bg'),
     '--rt-panel': v('--panel'),
     '--rt-field': v('--bg-2'),
+    '--rt-field-border': v('--field-border'),
     '--rt-border': v('--border'),
     '--rt-text': v('--text'),
     '--rt-muted': v('--muted'),

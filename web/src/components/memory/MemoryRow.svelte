@@ -164,7 +164,7 @@
 
 <style>
   li { background: var(--bg-2); border-radius: var(--radius-sm); padding: 4px 6px; min-width: 0; }
-  li.off .words { opacity: 0.6; text-decoration: line-through; }
+  li.off .words { color: var(--muted); text-decoration: line-through; }
   .line { display: flex; align-items: center; gap: 4px; }
   .name { flex: 1; min-width: 0; min-height: 36px; display: flex; align-items: center; gap: 4px; background: none; border: none; color: inherit; text-align: left; padding: 0 4px; font-weight: 600; }
   .words { min-width: 0; overflow-wrap: anywhere; }

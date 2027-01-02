@@ -380,7 +380,7 @@
   .small { font-size: var(--text-sm); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .users li { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; display: grid; gap: 4px; }
-  .users li.off { opacity: 0.7; }
+  .users li.off b { color: var(--muted); }
   .tag { font-size: var(--text-xs); padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--border); }
   .tag.warn { border-color: var(--accent); color: var(--accent); }
   .add { display: grid; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }

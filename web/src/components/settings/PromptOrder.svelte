@@ -239,7 +239,7 @@
   .row, .note { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
   li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--panel-2); border-radius: var(--radius-md); padding: 2px 6px; position: relative; }
-  li.off .name span { opacity: 0.55; text-decoration: line-through; }
+  li.off .name span { color: var(--muted); text-decoration: line-through; }
   li.dropBefore::before, li.dropAfter::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
   li.dropBefore::before { top: -3px; }
   li.dropAfter::after { bottom: -3px; }

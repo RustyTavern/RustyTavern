@@ -679,7 +679,7 @@
   .prompts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--panel); border-radius: var(--radius-md); padding: 2px 6px; position: relative; }
   .prompts li.section { background: var(--panel-2); margin-top: 6px; font-weight: 600; }
   .prompts li.entry { margin-left: 14px; }
-  .prompts li.off .link { opacity: 0.55; text-decoration: line-through; }
+  .prompts li.off .link { color: var(--muted); text-decoration: line-through; }
   .prompts li.dropBefore::before, .prompts li.dropAfter::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
   .prompts li.dropBefore::before { top: -3px; }
   .prompts li.dropAfter::after { bottom: -3px; }
