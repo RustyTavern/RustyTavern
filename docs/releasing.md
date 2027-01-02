@@ -139,11 +139,11 @@ GitHub's generated notes group pull requests by label (`.github/release.yml`), s
 
 ## Signing and distribution
 
-The project has no budget, so only free signing and channels are planned. Each needs a published release first.
+The project has no budget, so it uses only free channels and its builds are not signed. Each needs a published release first.
 
 | Platform | Plan | Cost | Status |
 |---|---|---|---|
-| Windows | [SignPath Foundation](https://signpath.org/) signs open source builds. It asks for an existing release, an OSI license with no commercial dual license, MFA on the GitHub account, and a code signing policy linked from the download page ([written](code-signing-policy.md)). Signing then runs from the release workflow. | Free | Apply after the first release |
+| Windows | Builds ship unsigned. The application to [SignPath Foundation](https://signpath.org/), which signs open source builds for free, was declined for now (January 2027). [Code signing and privacy](code-signing-policy.md) says how to check a download. | Free | Unsigned |
 | Windows | winget manifest pointing at the release zip, opened as a PR to `microsoft/winget-pkgs` | Free | After the first release |
 | Linux | Flathub, app id `io.github.RustyTavern.RustyTavern` (verified through the GitHub organization) | Free | After the first release |
 | Linux, servers | Docker image on GHCR, already built by the release workflow | Free | Done |
