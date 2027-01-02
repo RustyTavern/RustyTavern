@@ -33,9 +33,9 @@ fn card_png(fields: Value, shade: u8) -> Vec<u8> {
 }
 
 /// What the stand-in serves: `None` is a removed card.
-type Remote = Arc<Mutex<Option<(String, Vec<u8>)>>>;
+pub(super) type Remote = Arc<Mutex<Option<(String, Vec<u8>)>>>;
 
-async fn stand_in(remote: Remote) -> Sites {
+pub(super) async fn stand_in(remote: Remote) -> Sites {
     let r = remote.clone();
     let app = Router::new()
         .route(

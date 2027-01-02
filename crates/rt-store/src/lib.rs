@@ -11,6 +11,7 @@ pub mod archive;
 pub mod attachments;
 pub mod blobs;
 pub mod books;
+pub mod card_assets;
 pub mod card_folder;
 pub mod character_shelves;
 pub mod chat_shelves;

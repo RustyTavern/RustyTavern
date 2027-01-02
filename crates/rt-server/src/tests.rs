@@ -1203,6 +1203,7 @@ async fn connections_probe_save_and_count() {
 mod admin;
 mod archive;
 mod backends;
+mod card_assets;
 mod card_folder;
 mod character_shelves;
 mod chat_shelves;
