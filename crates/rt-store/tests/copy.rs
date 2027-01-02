@@ -2992,14 +2992,14 @@ async fn a_new_scene_for_a_chat_in_the_trash() -> Twice {
 }
 
 /// A new message, and "Scene 3." that covers it.
-fn new_scene(c: &Connection, user: i64, chat: i64) {
+fn new_scene(c: &Connection, user: i64, chat: i64) -> i64 {
     let said = say(c, user, chat, "We sailed.", None);
     let book = memory_books::in_scope(c, user, SettingScope::Chat(chat)).unwrap()[0].id;
     let covers = Range {
         first: said,
         last: said,
     };
-    memory(c, user, book, "Scene 3.", &[covers]);
+    memory(c, user, book, "Scene 3.", &[covers])
 }
 
 #[tokio::test]
