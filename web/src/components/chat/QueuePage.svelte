@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Every job being written or waiting, across chats (GEN-02). Order is
-     the server's: running first, then priority, then position. -->
+     the server's: running first, then starting, then priority, then
+     position. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { app, errText } from '../../lib/app.svelte';
@@ -21,7 +22,7 @@
     text: () => t('chat.queue.kind.text'),
   };
 
-  const waiting = $derived(queue.items.filter((g) => g.status === 'queued'));
+  const waiting = $derived(queue.items.filter((g) => g.status === 'queued' && !g.starting));
 
   async function act(fn: () => Promise<void>) {
     try {
@@ -69,7 +70,7 @@
             <span class="muted small">{at.place} {at.time ?? ''}</span>
           {/if}
           <span class="grow"></span>
-          {#if g.status === 'queued'}
+          {#if g.status === 'queued' && !g.starting}
             <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => act(() => queue.move(g))} title={t('chat.queue.nextHint')}>{t('chat.queue.next')}</button>
             <button class="icon" disabled={waiting.indexOf(g) === 0} onclick={() => up(g)} aria-label={t('chat.queue.up')}>↑</button>
             <button class="icon" disabled={waiting.indexOf(g) === waiting.length - 1} onclick={() => down(g)} aria-label={t('chat.queue.down')}>↓</button>

@@ -351,7 +351,7 @@ async fn one_reply_at_a_time_per_chat_and_queue_order() {
     let (_, first) = g.generate("op-gen-00007", json!({"kind": "new"})).await;
     let (s, j) = g.generate("op-gen-00008", json!({"kind": "new"})).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{j}");
-    // Until its prompt is built it counts as waiting, and a move goes first.
+    // Until the queue has picked it up it really waits, and a move goes first.
     let running = first["id"].as_i64().unwrap();
     g.wait(running, |j| j["status"] == "running").await;
 

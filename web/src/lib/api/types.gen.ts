@@ -1049,7 +1049,14 @@ cut: boolean,
  * What a job waits for while it writes nothing: its place at a service
  * that queues it (the AI Horde), or a model that is loading.
  */
-progress: ServiceProgress | null, };
+progress: ServiceProgress | null, 
+/**
+ * A `queued` job that the server has started: it builds the prompt or
+ * loads the model, and runs before every job that waits. Only
+ * `GET /api/generations` and `GET /api/generations/{id}` know it; it is
+ * false in events.
+ */
+starting: boolean, };
 
 export type GenerationOp = "queued" | "started" | "finished" | "moved" | "requeued" | "interrupted" | "called" | "waiting" | "answered" | "progress" | "draft" | "used";
 

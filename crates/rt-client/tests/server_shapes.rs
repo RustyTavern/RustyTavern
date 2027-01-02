@@ -315,6 +315,7 @@ fn generation_view_parses() {
             wait_seconds: 40,
             loading: Some("big.gguf".into()),
         }),
+        starting: true,
         character_id: None,
         repair: Some(rt_store::generations::RepairView {
             message_id: 3,
@@ -336,6 +337,7 @@ fn generation_view_parses() {
         Some((3, Some(true)))
     );
     assert_eq!(c.progress.map(|p| p.queue_position), Some(3));
+    assert!(c.starting);
     let s = GenView {
         kind: GenKind::Summary,
         message_id: None,

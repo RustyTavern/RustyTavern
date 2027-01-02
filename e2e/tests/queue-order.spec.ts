@@ -43,7 +43,7 @@ async function replies(connection_id: number): Promise<number[]> {
   return ids;
 }
 
-const jobs = () => env.api.get<{ id: number; status: string }[]>('/api/generations');
+const jobs = () => env.api.get<{ id: number; starting: boolean }[]>('/api/generations');
 const listed = async () => (await jobs()).map((g) => g.id);
 const allDone = () => until('the replies to end', async () => (await jobs()).length === 0, 60_000);
 
@@ -54,7 +54,12 @@ scenario('a reply that is being prepared stays before a job moved to the front',
     await enable(env.api, 'slow');
     await env.api.post('/api/ext/slow/state', { key: 'before-prompt', value: { do: 'loop' }, base_rev: 0 });
   });
-  const [a, b, c] = await And('a reply being prepared in one chat, and two that wait', () => replies(id));
+  const [a, b, c] = await And('a reply being prepared in one chat, and two that wait', async () => {
+    const ids = await replies(id);
+    // Until the queue has picked it up, a move really goes first.
+    await until('the first to start', async () => (await jobs())[0]?.starting === true);
+    return ids;
+  });
 
   const order = await When('the last one is moved to the front', async () => {
     await env.api.post(`/api/generations/${c}/move`);

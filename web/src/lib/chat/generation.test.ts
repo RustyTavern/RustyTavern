@@ -64,7 +64,7 @@ describe('the order while a reply starts', () => {
 
   it('a started job stays first when news about others and itself comes in', async () => {
     const q = await loaded(a, b, c);
-    vi.spyOn(http, 'get').mockRejectedValueOnce(new Error('offline'));
+    vi.spyOn(http, 'get').mockRejectedValue(new Error('offline'));
     q.apply({ op: 'moved', generation: moved });
     // News from the database does not know that the job has started.
     q.apply({ op: 'progress', generation: { ...a, starting: false } });
@@ -87,6 +87,15 @@ describe('the order while a reply starts', () => {
     answer([a, moved, b]);
     await new Promise((done) => setTimeout(done));
     expect(ids(q)).toEqual([3, 1, 2]);
+  });
+
+  it('a job that made room before it ran no longer comes first', async () => {
+    const q = await loaded({ ...a, kind: 'summary', priority: -1 });
+    // It was still `queued`, so no event says that it stepped aside.
+    const back = { ...a, kind: 'summary' as const, priority: -1, starting: false };
+    vi.spyOn(http, 'get').mockResolvedValue([{ ...b, starting: true }, back]);
+    q.apply({ op: 'queued', generation: b });
+    await vi.waitFor(() => expect(ids(q)).toEqual([2, 1]));
   });
 
   it('a job that goes back to the queue waits like the others', async () => {
