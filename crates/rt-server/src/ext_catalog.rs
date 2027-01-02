@@ -283,6 +283,8 @@ pub struct Offer {
     pub author: String,
     pub full_access: bool,
     pub needs: Vec<String>,
+    /// How often its scheduled work runs.
+    pub every_minutes: Option<i64>,
     /// Goes back with the install request.
     pub pin: String,
     /// The site its files come from, or both when there are two; empty for
@@ -365,6 +367,7 @@ fn offer(p: &Package, page: Option<&Url>) -> Offer {
         author: a.author.clone(),
         full_access: a.needs.iter().any(|n| n == FULL_ACCESS),
         needs: a.needs.clone(),
+        every_minutes: p.every_minutes(),
         pin: p.pin(),
         site: sites(p),
         page: page.map(Url::to_string),

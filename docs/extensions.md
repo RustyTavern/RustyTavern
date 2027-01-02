@@ -14,7 +14,7 @@ Installing a newer version over an old one keeps what it stored.
 
 **Slow connections.** A large file gets more time, about five minutes for the largest server part (16 MB), which works from about 0.5 Mbit/s. A download stops with an error when the site sends nothing for a minute, and nothing is installed. Press "Install" again to retry.
 
-**Updates only notify.** Once a week, and when you press "Check for updates", the server asks where each downloaded extension came from whether there is a newer version. Settings then says how many are waiting, and nothing changes until an admin presses "Update". A version that asks for more access is off for each user until they agree to it. Extensions installed from files are never checked, and without downloaded extensions the server contacts nobody.
+**Updates only notify.** Once a week, and when you press "Check for updates", the server asks where each downloaded extension came from whether there is a newer version. The same version with other files, other permissions or another schedule counts too. Settings then says how many are waiting, and nothing changes until an admin presses "Update". A version that asks for more access is off for each user until they agree to it. Extensions installed from files are never checked, and without downloaded extensions the server contacts nobody.
 
 **What changed.** The dialog of an update shows the notes of the versions after yours, when the extension has them ([how](#saying-what-changed)).
 
@@ -218,7 +218,7 @@ A reviewer reads the module, and the source of a server part, and checks that it
 
 A server reads the catalog from the `main` branch. `RT_EXTENSION_CATALOG` names another index file by its address, or turns the catalog off with `off`.
 
-Both files have to match their hash, or nothing is installed. Servers before 0.5 list an extension with a server part as one they cannot install.
+Both files have to match their hash, or nothing is installed. Servers before 0.5 list an extension with a server part as one they cannot install. For reviewers: a 0.4 server shows an entry with only a server part with the reason `missing field module`, and does not say that it can still be installed from its folder. That is expected, not a mistake in the entry.
 
 An address that people install from needs only `manifest.json` with the files it names next to it, on the same site.
 

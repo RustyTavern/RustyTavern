@@ -35,6 +35,8 @@
   const update = $derived(sameSource && old!.version !== offer?.version);
   const adds = $derived(old && offer ? offer.needs.filter((n) => !old.needs.includes(n)) : []);
 
+  const everyText = (minutes: number) => (minutes % 60 === 0 ? t('extensions.offer.everyHours', { count: minutes / 60 }) : t('extensions.offer.everyMinutes', { count: minutes }));
+
   async function run(what: () => Promise<void>) {
     if (busy) return;
     busy = true;
@@ -117,6 +119,7 @@
       {:else}
         <p>{t('extensions.needsNothing')}</p>
       {/if}
+      {#if offer.every_minutes !== null}<p>{everyText(offer.every_minutes)}</p>{/if}
       {#if !old}
         <p class="muted small">{t('extensions.offer.after')}</p>
       {:else}

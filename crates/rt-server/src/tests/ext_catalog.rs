@@ -362,6 +362,48 @@ async fn a_server_part_from_the_catalog_is_installed_and_updated() {
 }
 
 #[tokio::test]
+async fn another_interval_is_shown_and_reported_as_an_update() {
+    let site = Site::start().await;
+    let list_every = |minutes: i64| {
+        let mut manifest = clock("1.0.0", "clock.wasm", &["hook:schedule"]);
+        manifest["server"]["every_minutes"] = json!(minutes);
+        site.put("/clock.js", "export default 1;");
+        site.put_bytes("/clock.wasm", GUEST);
+        let entry = json!({"manifest": manifest,
+                           "module": "clock.js", "sha256": sha256(b"export default 1;"),
+                           "server": "clock.wasm", "server_sha256": sha256(GUEST)});
+        site.put("/index.json", json!({"format": 1, "extensions": [entry]}));
+    };
+    list_every(1440);
+    let h = site.harness(AuthMode::Local).await;
+    let offer = offered(&h).await;
+    let from = json!({"catalog": "clock"});
+    let body = install_body("op-int-0001", from.clone(), &offer["pin"], 0);
+    let e = ok(&h, INSTALL, body).await;
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(j[0]["source"]["update"], Value::Null);
+
+    list_every(5);
+    let j = ok(&h, CHECK, json!({})).await;
+    let same = json!({"version": "1.0.0", "adds": []});
+    assert_eq!(j[0]["source"]["update"], same);
+    assert_eq!(j[0]["every_minutes"], 1440, "a check installs nothing");
+    assert_eq!(offer["every_minutes"], 1440);
+    let offer = offered(&h).await;
+    assert_eq!(offer["every_minutes"], 5);
+
+    let body = install_body(
+        "op-int-0002",
+        from,
+        &offer["pin"],
+        e["rev"].as_i64().unwrap(),
+    );
+    assert_eq!(ok(&h, INSTALL, body).await["every_minutes"], 5);
+    let j = ok(&h, CHECK, json!({})).await;
+    assert_eq!(j[0]["source"]["update"], Value::Null);
+}
+
+#[tokio::test]
 async fn a_server_part_that_is_not_the_reviewed_one_stops_the_install() {
     let site = Site::start().await;
     site.list_clock("1.0.0", GUEST, &[]);
