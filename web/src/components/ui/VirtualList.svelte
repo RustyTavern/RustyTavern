@@ -117,7 +117,8 @@
     const turned = el.scrollTop - scrollTop;
     if (Math.abs(turned + moved.by) >= Math.abs(turned)) return;
     el.scrollTop += moved.by;
-    moved.at = performance.now();
+    // Once only: a reader who jumps to the top looks the same and must get there.
+    moved.by = 0;
   }
 
   function remember(el: HTMLDivElement) {
