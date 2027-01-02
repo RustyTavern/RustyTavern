@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::conversation as conv;
 use crate::error::{Result, StoreError};
+use crate::memory::Told;
 use crate::sync;
 
 pub use grammar::{
@@ -467,6 +468,11 @@ pub(crate) fn replies_with_words(conn: &Connection, chat_id: i64) -> Result<Vec<
     ))?;
     let rows = st.query_map(params![chat_id], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Notes the messages that the memories in a job's prompt tell of.
+pub fn keep_told(_conn: &Connection, _id: i64, _told: &[Told]) -> Result<()> {
+    Ok(())
 }
 
 fn emit(conn: &Connection, g: &GenView, extra: Value) -> Result<()> {

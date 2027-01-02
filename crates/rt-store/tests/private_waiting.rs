@@ -2,7 +2,8 @@
 
 //! A message is made private after a reply that is not finished got its
 //! words (#1252). That reply is then not for those who did not hear it. The
-//! same goes for a prompt that is still being edited when that happens (#1263).
+//! same goes for a prompt that is still being edited when that happens (#1263),
+//! and for words that came from a memory (#1250).
 
 use rt_core::group::GroupGreeting;
 use rt_store::chats::AuthorKind;
@@ -11,6 +12,7 @@ use rt_store::conversation as conv;
 use rt_store::generations::{self as gens, Answer, Enqueue, GenKind, GenView, NewStep, StepState};
 use rt_store::groups;
 use rt_store::hearing::{self, PromptHeard};
+use rt_store::memory::{self, Range};
 use rt_store::rusqlite::Transaction;
 use rt_store::users::{self, Role};
 use rt_store::{Durability, Result, Store};
@@ -59,6 +61,26 @@ impl<'a> Told<'a> {
     }
 
     fn say(&self, text: &str, by: Option<i64>, heard_by: &[i64]) -> Result<i64> {
+        self.say_in(self.chat, text, by, heard_by)
+    }
+
+    /// A message for everybody in another group with the same members.
+    fn elsewhere(&self) -> Result<memory::Told> {
+        let who = [self.mira, self.bo, self.cleo];
+        let none = GroupGreeting::default();
+        let chat_id = groups::create_group_chat(self.tx, self.user, &who, None, &none)?.chat_id;
+        let id = self.say_in(chat_id, "The bell is cracked.", None, &[])?;
+        Ok(memory::Told {
+            chat_id,
+            range: Range {
+                first: id,
+                last: id,
+            },
+            source: false,
+        })
+    }
+
+    fn say_in(&self, chat: i64, text: &str, by: Option<i64>, heard_by: &[i64]) -> Result<i64> {
         let turn = conv::NewTurn {
             author: by.map_or(AuthorKind::User, |_| AuthorKind::Character),
             author_id: by,
@@ -69,9 +91,7 @@ impl<'a> Told<'a> {
             heard_by,
             extra: None,
         };
-        Ok(conv::append(self.tx, self.user, self.chat, &turn)?
-            .message
-            .id)
+        Ok(conv::append(self.tx, self.user, chat, &turn)?.message.id)
     }
 
     fn queue(&self, kind: GenKind, target: Option<i64>, prompt: Option<&str>) -> Result<GenView> {
@@ -438,6 +458,120 @@ async fn a_message_after_the_reply_that_is_written_again_changes_nothing() {
         t.hears(t.secret, &[t.mira])?;
         hearing::keep_to_heard(t.tx, t.user, t.chat, reply, &heard)?;
         assert_eq!(t.heard_by(&g)?, [t.mira, t.bo]);
+        Ok(())
+    })
+    .await;
+}
+
+/// What the client sends back for a prompt with a memory of `told`.
+fn with_memory(t: &Told<'_>, told: &memory::Told) -> Result<PromptHeard> {
+    let mut heard = json!(t.opened()?);
+    heard["told"] = json!([told]);
+    Ok(serde_json::from_value(heard).unwrap())
+}
+
+#[tokio::test]
+async fn an_edited_prompt_with_a_memory_follows_a_message_of_another_chat() {
+    given(|t| {
+        let told = t.elsewhere()?;
+        // Made private while the prompt is open.
+        let heard = with_memory(t, &told)?;
+        t.hears(told.range.first, &[t.mira, t.cleo])?;
+        let g = t.send(&heard)?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo, t.cleo]);
+        // And once more while the reply waits in the queue.
+        t.hears(told.range.first, &[t.mira])?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo]);
+        // Starting it does not lose the note.
+        assert!(gens::start(t.tx, g.id, None, None)?);
+        gens::keep_told(t.tx, g.id, &[])?;
+        t.hears(told.range.first, &[t.cleo])?;
+        assert_eq!(t.heard_by(&g)?, [t.bo]);
+        Ok(())
+    })
+    .await;
+}
+
+/// A take of an old reply can have a memory of what was said after it.
+#[tokio::test]
+async fn an_edited_prompt_with_a_memory_of_a_later_message_follows_it() {
+    given(|t| {
+        let reply = t.say("It rains.", Some(t.bo), &[])?;
+        let later = t.say("The bell is cracked.", None, &[])?;
+        let told = memory::Told {
+            chat_id: t.chat,
+            range: Range {
+                first: later,
+                last: later,
+            },
+            source: false,
+        };
+        let heard = with_memory(t, &told)?;
+        t.hears(later, &[t.mira])?;
+        let g = t.queue(GenKind::Swipe, Some(reply), Some("Ann: Hi\nBo:"))?;
+        hearing::keep_to_heard(t.tx, t.user, t.chat, reply, &heard)?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo]);
+        Ok(())
+    })
+    .await;
+}
+
+/// The client says what it was made from, so a wrong id must not show who
+/// hears a message of somebody else.
+#[tokio::test]
+async fn a_message_of_another_user_is_not_looked_at() {
+    given(|t| {
+        let other = users::create(t.tx, "eve", None, Role::User)?.unwrap().id;
+        let told = t.elsewhere()?;
+        let heard = with_memory(t, &told)?;
+        t.hears(told.range.first, &[t.mira])?;
+        t.tx.execute(
+            "UPDATE chats SET user_id = ?2 WHERE id = ?1",
+            [told.chat_id, other],
+        )?;
+        let g = t.send(&heard)?;
+        assert!(t.heard_by(&g)?.is_empty());
+        Ok(())
+    })
+    .await;
+}
+
+/// What it wrote before the question had the memory. The prompt it goes on
+/// with does not.
+#[tokio::test]
+async fn a_reply_that_goes_on_after_a_question_still_follows_its_first_prompt() {
+    given(|t| {
+        let (told, other) = (t.elsewhere()?, t.elsewhere()?);
+        let (g, step) = t.asking()?;
+        gens::keep_told(t.tx, g.id, &[told])?;
+        gens::answer_step(t.tx, t.user, step, &Answer::Allow)?;
+        assert!(gens::start(t.tx, g.id, None, None)?);
+        gens::keep_told(t.tx, g.id, &[other])?;
+        t.hears(told.range.first, &[t.mira, t.cleo])?;
+        assert_eq!(t.heard_by(&g)?, [t.mira, t.bo, t.cleo]);
+        t.hears(other.range.first, &[t.cleo])?;
+        assert_eq!(t.heard_by(&g)?, [t.bo, t.cleo]);
+        Ok(())
+    })
+    .await;
+}
+
+/// Nobody in the chat of a text of the user heard it. An empty list would be
+/// everybody.
+#[tokio::test]
+async fn a_continued_message_is_not_opened_when_no_member_heard_what_it_tells() {
+    given(|t| {
+        let told = t.elsewhere()?;
+        t.tx.execute(
+            "DELETE FROM chat_members WHERE chat_id = ?1 AND character_id = ?2",
+            [t.chat, t.mira],
+        )?;
+        let last = t.say("And then", None, &[])?;
+        let g = t.queue(GenKind::Continue, Some(last), None)?;
+        assert!(gens::start(t.tx, g.id, None, None)?);
+        gens::keep_told(t.tx, g.id, &[told])?;
+        t.hears(told.range.first, &[t.mira])?;
+        assert_eq!(t.heard_by(&g)?, [t.mira]);
         Ok(())
     })
     .await;
