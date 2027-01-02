@@ -18,7 +18,7 @@ One binary runs the server and a lightweight desktop window. Phones and other br
 
 ## Get it
 
-- **Download:** archives for Windows, macOS and Linux are on the [Releases](https://github.com/RustyTavern/RustyTavern/releases) page once the first release ships. Builds are not code signed yet; see [Opening an unsigned build](#opening-an-unsigned-build).
+- **Download:** archives for Windows, macOS and Linux are on the [Releases](https://github.com/RustyTavern/RustyTavern/releases) page once the first release ships. Builds are not code signed; see [Opening an unsigned build](#opening-an-unsigned-build).
 - **Docker:** `ghcr.io/rustytavern/rustytavern`, see [docs/docker.md](docs/docker.md).
 - **From source:** see [Building](#building).
 
@@ -64,17 +64,17 @@ cargo run --release -p rt-server -- import-st <path to SillyTavern>/data/default
 - [docs/troubleshooting.md](docs/troubleshooting.md): a phone that times out on the LAN, Windows Firewall, browser proxies
 - [docs/desktop.md](docs/desktop.md): the desktop window and its engines
 - [docs/releasing.md](docs/releasing.md): release builds
-- [docs/code-signing-policy.md](docs/code-signing-policy.md): code signing policy and privacy
+- [docs/code-signing-policy.md](docs/code-signing-policy.md): unsigned builds, and what the program contacts
 
 ## Opening an unsigned build
 
-Release builds are not code signed yet, so the operating system warns the first time you open one. Check the download against its `.sha256` file first.
+Release builds are not code signed, so the operating system warns the first time you open one. Check the download against its `.sha256` file first.
 
 - **Windows:** SmartScreen says "Windows protected your PC". Choose **More info**, then **Run anyway**.
 - **macOS:** Gatekeeper refuses to open the app. Open **System Settings**, **Privacy & Security**, and choose **Open Anyway** next to the RustyTavern message. From a terminal, `xattr -dr com.apple.quarantine <unpacked folder>` does the same. Building from source avoids the warning.
 - **Linux:** no warning; mark `rustytavern` executable if your archive tool drops the bit. [What Linux needs](docs/desktop.md#what-linux-needs) lists the libraries for the desktop window, and `./rustytavern --install-libraries` installs the missing ones; the server needs none.
 
-[docs/code-signing-policy.md](docs/code-signing-policy.md) is the code signing policy and [docs/releasing.md](docs/releasing.md) has the signing plan.
+[docs/code-signing-policy.md](docs/code-signing-policy.md) says where builds come from and what the program contacts.
 
 ## Credits
 
