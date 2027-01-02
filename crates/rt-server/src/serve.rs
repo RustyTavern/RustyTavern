@@ -88,7 +88,7 @@ const HANDOVER: Duration = STOP_WAIT.saturating_add(Duration::from_secs(2));
 /// [`rt_store::StoreError::InUse`] when another one has it. Blocks: a
 /// migration can take a while.
 pub fn open(data_dir: &Path, safe_mode: bool) -> anyhow::Result<(Store, SafeMode)> {
-    // First, so a start that is refused touches nothing and does not count
+    // First, so a start that is refused touches no data and does not count
     // toward safe mode.
     let lock = ServerLock::take(data_dir, HANDOVER)?;
     // Counted before the database opens, so a start that fails there still

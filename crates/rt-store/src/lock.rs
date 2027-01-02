@@ -10,6 +10,7 @@
 //! own locks on Linux and macOS.
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -33,14 +34,7 @@ impl ServerLock {
         let data_dir = data_dir.as_ref().to_path_buf();
         let path = data_dir.join(LOCK_FILE);
         let file = std::fs::create_dir_all(&data_dir)
-            .and_then(|()| {
-                OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .read(true)
-                    .write(true)
-                    .open(&path)
-            })
+            .and_then(|()| open(&path))
             .map_err(|source| StoreError::Io {
                 path: path.clone(),
                 source,
@@ -86,14 +80,32 @@ impl ServerLock {
     }
 }
 
+fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+        .or_else(|e| match e.kind() {
+            // One start as root leaves a file that only root may write.
+            // Reading is enough to lock it.
+            ErrorKind::PermissionDenied => File::open(path).map_err(|_| e),
+            _ => Err(e),
+        })
+}
+
+/// Whether another server has the lock, and not that the drive has none.
 fn is_held(e: &TryLockError) -> bool {
-    matches!(e, TryLockError::WouldBlock)
+    match e {
+        TryLockError::WouldBlock => true,
+        // How a Windows (SMB) share mounted on Linux says it.
+        TryLockError::Error(e) => e.kind() == ErrorKind::PermissionDenied,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-
     use super::*;
     use crate::Store;
 
