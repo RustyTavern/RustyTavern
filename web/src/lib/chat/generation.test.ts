@@ -98,6 +98,30 @@ describe('the order while a reply starts', () => {
     await vi.waitFor(() => expect(ids(q)).toEqual([2, 1]));
   });
 
+  it('news about many jobs at once asks once, and once more after it', async () => {
+    const q = await loaded(b);
+    const answers: ((g: Generation[]) => void)[] = [];
+    const get = vi.spyOn(http, 'get').mockClear().mockImplementation(() => new Promise((done) => answers.push(done)));
+    for (let id = 10; id < 30; id++) q.apply({ op: 'queued', generation: job({ id, status: 'queued', position: id }) });
+    expect(get).toHaveBeenCalledTimes(1);
+    answers[0]!([]);
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    answers[1]!([{ ...b, starting: true }]);
+    await vi.waitFor(() => expect(q.items.find((g) => g.id === 2)?.starting).toBe(true));
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('a reply that runs asks again, as a job may have made room for it', async () => {
+    const q = await loaded({ ...a, kind: 'summary', priority: -1 }, { ...c, priority: -1 }, b);
+    vi.spyOn(http, 'get').mockResolvedValue([{ ...a, kind: 'summary', priority: -1, starting: false }]);
+    q.apply({ op: 'started', generation: { ...b, status: 'running', rev: 2 } });
+    await vi.waitFor(() => expect(q.items.find((g) => g.id === 1)?.starting).toBe(false));
+  });
+
+  it('a job that waits for an answer is listed before one that starts, as on the server', async () => {
+    expect(ids(await loaded(a, { ...b, status: 'waiting' }))).toEqual([2, 1]);
+  });
+
   it('a job that goes back to the queue waits like the others', async () => {
     const q = await loaded(a, { ...b, priority: 1 });
     expect(ids(q)).toEqual([1, 2]);

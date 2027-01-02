@@ -34,7 +34,7 @@ function active(g: Generation): boolean {
 /** A job that the server has started comes before those that wait, also while
  *  it is still `queued` because its prompt is built or its model loads. */
 function stage(g: Generation): number {
-  return g.status === 'running' ? 0 : g.starting ? 1 : 2;
+  return g.status !== 'queued' ? 0 : g.starting ? 1 : 2;
 }
 
 function order(a: Generation, b: Generation): number {
@@ -76,7 +76,9 @@ export class GenQueue {
       if (cur) this.items[i] = now;
       else this.items.push(now);
       this.items.sort(order);
-      if (this.items.some((x) => x.id !== g.id && x.status === 'queued') && g.status === 'queued') void this.findStarted();
+      const others = this.items.filter((x) => x.id !== g.id && x.status === 'queued');
+      // One that runs may have had another make room for it.
+      if (g.status === 'queued' ? others.length > 0 : others.some((x) => x.starting)) void this.findStarted();
       return;
     }
     if (i >= 0) this.items.splice(i, 1);
@@ -85,10 +87,28 @@ export class GenQueue {
     if (this.mine.has(g.id)) this.settle(g);
   }
 
-  /** Asks which jobs the server has started. No event tells: a job can start,
-   *  or make room for another, while it is `queued`. Without an answer the
-   *  order stays as it is. */
-  private async findStarted(): Promise<void> {
+  private asking: Promise<void> | null = null;
+  private askNext: Promise<void> | null = null;
+
+  /**
+   * Asks which jobs the server has started. No event tells: a job can start,
+   * or make room for another, while it is `queued`. One request at a time, so
+   * that an older answer never comes last: calls during one share the next.
+   */
+  private findStarted(): Promise<void> {
+    if (this.asking) {
+      this.askNext ??= this.asking.then(() => {
+        this.askNext = null;
+        return this.findStarted();
+      });
+      return this.askNext;
+    }
+    this.asking = this.readStarted().finally(() => (this.asking = null));
+    return this.asking;
+  }
+
+  /** Without an answer the order stays as it is. */
+  private async readStarted(): Promise<void> {
     const now = await http.get<Generation[]>('/api/generations').catch(() => []);
     for (const g of this.items) {
       const told = now.find((x) => x.id === g.id);
