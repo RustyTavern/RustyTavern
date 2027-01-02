@@ -28,44 +28,10 @@ jobs:
         with:
           key: long-paths
           save-if: false
-      - shell: pwsh
+      - shell: bash
         run: |
-          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' | Select-Object pv | Out-Host
-          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA | Out-Host
-          $pass = [guid]::NewGuid().ToString() + 'aA1!'
-          $secure = ConvertTo-SecureString $pass -AsPlainText -Force
-          New-LocalUser plain -Password $secure | Out-Null
-          Add-LocalGroupMember Users plain
-          $cred = [pscredential]::new("$env:COMPUTERNAME\plain", $secure)
-          New-Item -ItemType Directory C:\out | Out-Null
-          icacls C:\out /grant 'plain:(OI)(CI)F' | Out-Null
-          icacls $PWD /grant 'plain:(OI)(CI)RX' | Out-Null
-          foreach ($which in 'red', 'fixed') {
-            $ref = if ($which -eq 'red') { $env:RED } else { $env:GITHUB_SHA }
-            git checkout -q $ref -- crates
-            $line = cargo test --locked -p rt-server --test webview_debugging --no-run 2>&1 | Out-String
-            if ($line -notmatch 'webview_debugging\.rs \((.+?\.exe)\)') { $line; exit 1 }
-            $exe = Join-Path $PWD $Matches[1]
-            foreach ($as in 'user') {
-              $log = "C:\out\$which-$as.txt"
-              Set-Content "C:\out\$which-$as.cmd" "@set TEMP=C:\out`r`n@set TMP=C:\out`r`n@set LOCALAPPDATA=C:\out`r`n@set APPDATA=C:\out`r`n@set USERPROFILE=C:\out`r`n@whoami /groups | findstr Label > $log`r`n@`"$exe`" --nocapture >> $log 2>&1`r`n@echo done>> $log"
-              if ($as -eq 'user') {
-                Start-Process cmd.exe -ArgumentList "/c C:\out\$which-$as.cmd" -Credential $cred -WorkingDirectory C:\out
-              } else {
-                runas /trustlevel:0x20000 "cmd /c C:\out\$which-$as.cmd"
-              }
-              $seen = @{}
-              foreach ($i in 1..60) {
-                Start-Sleep 1
-                foreach ($b in Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'") {
-                  if ($b.CommandLine -match '--type=') { continue }
-                  $seen["command: $($b.CommandLine)"] = 1
-                  Get-NetTCPConnection -State Listen -OwningProcess $b.ProcessId -ErrorAction Ignore | ForEach-Object { $seen["listens: $($_.LocalAddress) $($_.LocalPort)"] = 1 }
-                }
-                if ((Test-Path $log) -and (Get-Content $log -Tail 1) -eq 'done') { break }
-              }
-              $seen.Keys
-              "==== $which as $as"; Get-Content $log
-            }
-          }
-          exit 0
+          cargo test --locked -p rt-desktop platform
+          cargo clippy --locked -p rt-desktop --all-targets -- -D warnings || echo "CLIPPY FAILED"
+          sed -i 's/unsafe { std::env::remove_var(name) };/let _ = name;/' crates/rt-desktop/src/platform.rs
+          echo "==== without the fix"
+          cargo test --locked -p rt-desktop platform || true
