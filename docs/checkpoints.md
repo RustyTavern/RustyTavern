@@ -261,6 +261,10 @@ With a real model on KoboldCpp, in Settings, Reply settings, More samplers:
 - [ ] On a Mac laptop (macOS): the Servo window opens with its bottom row above the Dock.
 - [ ] The phone PWA installs and reconnects after sleep without losing typed text.
 
+## Scrolling up in a long chat (#1192)
+
+- [ ] On Windows, in the Servo window: in a chat of 400 or more messages with pictures, scroll up 40 notches, wait 2 seconds, then scroll 30 up and 30 down. The same message is at the top. Three tries from different places.
+
 ## Extension catalog (0.4)
 
 Needs `catalog/extensions.json` on `main`. The tests use a site on the same machine, not GitHub.
