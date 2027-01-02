@@ -21,17 +21,27 @@ test.afterAll(async () => {
 
 const BUDGET = 16 * 1024;
 
-async function openLibrary(page: Page): Promise<string[]> {
+// Body reads are started from a listener nothing awaits, so a read still open when the
+// test ends fails it with "response.body: Test ended". Keep every read and let the
+// test wait for them with `settled()` before it finishes.
+async function openLibrary(
+  page: Page,
+): Promise<{ sizes: string[]; settled: () => Promise<void> }> {
   const sizes: string[] = [];
-  page.on('response', async (res) => {
+  const reads: Promise<void>[] = [];
+  page.on('response', (res) => {
     if (res.url().includes('/api/images/') && /\/(list|medium|small)$/.test(res.url())) {
-      sizes.push(`${res.url().split('/').pop()}:${(await res.body()).length}`);
+      reads.push(
+        (async () => {
+          sizes.push(`${res.url().split('/').pop()}:${(await res.body()).length}`);
+        })(),
+      );
     }
   });
   await page.goto(env.server.url);
   await page.getByRole('button', { name: 'Characters', exact: true }).first().click();
   await expect(page.locator('.grid .open img').first()).toBeVisible();
-  return sizes;
+  return { sizes, settled: async () => void (await Promise.all(reads)) };
 }
 
 for (const [name, viewport] of [
@@ -42,8 +52,8 @@ for (const [name, viewport] of [
     test.use({ viewport });
 
     test('the grid loads small list thumbnails within budget', async ({ page }) => {
-      const got = await openLibrary(page);
-      await expect.poll(() => got.filter((g) => g.startsWith('list:')).length).toBeGreaterThan(0);
+      const { sizes: got, settled } = await openLibrary(page);
+      await settled();
       const grid = got.filter((g) => g.startsWith('list:'));
       expect(grid.length).toBeGreaterThan(0);
       // The chat list's own avatars use the small size; the grid never asks for medium.
@@ -52,7 +62,7 @@ for (const [name, viewport] of [
     });
 
     test('a fast scroll to the bottom shows no blank tile', async ({ page }) => {
-      await openLibrary(page);
+      const { settled } = await openLibrary(page);
       const scroller = page.locator('.grid .vl');
       await scroller.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
@@ -65,6 +75,7 @@ for (const [name, viewport] of [
           ),
         )
         .toBe(true);
+      await settled();
     });
   });
 }
