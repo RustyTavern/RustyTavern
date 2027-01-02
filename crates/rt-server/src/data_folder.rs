@@ -23,17 +23,57 @@ const MARKS: [&str; 3] = [
     crate::connect::FILE,
 ];
 
+pub struct Chosen {
+    pub folder: PathBuf,
+    /// `data` in the start folder, when it is there but holds no library.
+    skipped: Option<PathBuf>,
+}
+
+impl Chosen {
+    /// Apart from `choose`, because the log file is in the chosen folder.
+    pub fn log(&self) {
+        tracing::info!("data folder: {}", self.folder.display());
+        if let Some(skipped) = &self.skipped {
+            tracing::warn!(
+                "{} holds no RustyTavern library and is not used; \
+                 to use it, or if its drive is not mounted, name it with --data-dir",
+                skipped.display()
+            );
+        }
+    }
+}
+
 /// The folder to use: `given`, then `data` in the start folder if it holds a
 /// library, then the per-user folder, which is made when it is missing.
-pub fn choose(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+pub fn choose(given: Option<PathBuf>) -> anyhow::Result<Chosen> {
     if let Some(folder) = given {
-        return Ok(folder);
+        return Ok(Chosen {
+            folder,
+            skipped: None,
+        });
     }
+    let mut skipped = None;
     // In full, because the log and the admin page show it.
-    if let Ok(old) = std::path::absolute(OLD)
-        && in_use(&old)
-    {
-        return Ok(old);
+    if let Ok(old) = std::path::absolute(OLD) {
+        // Going on to the per-user folder after an error would show an empty
+        // library to someone who has one here.
+        let found = look(&old).with_context(|| {
+            format!(
+                "could not check whether {} holds your RustyTavern library; \
+                 name a data folder with --data-dir or RUSTYTAVERN_DATA_DIR",
+                old.display()
+            )
+        })?;
+        match found {
+            Found::Library => {
+                return Ok(Chosen {
+                    folder: old,
+                    skipped: None,
+                });
+            }
+            Found::Other => skipped = Some(old),
+            Found::Nothing => {}
+        }
     }
     let folder = per_user().context(
         "could not find your home folder to keep the data in; \
@@ -41,25 +81,36 @@ pub fn choose(given: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     )?;
     make_private(&folder)
         .with_context(|| format!("could not make the data folder {}", folder.display()))?;
-    Ok(folder)
+    Ok(Chosen { folder, skipped })
 }
 
-/// Whether this folder holds RustyTavern data. Yes when that cannot be told:
-/// then opening it fails and names the folder, where going on to the per-user
-/// folder would show an empty library.
-fn in_use(folder: &Path) -> bool {
-    match std::fs::metadata(folder) {
-        Ok(_) => MARKS.iter().any(|mark| !missing(&folder.join(mark))),
-        // A link whose target is gone, such as an unplugged drive.
-        Err(e) if e.kind() == ErrorKind::NotFound => !missing(folder),
-        Err(_) => true,
+enum Found {
+    Library,
+    Other,
+    Nothing,
+}
+
+fn look(folder: &Path) -> std::io::Result<Found> {
+    if !exists(folder)? {
+        return Ok(Found::Nothing);
     }
+    // Follows a link, so one to an unplugged drive is an error.
+    std::fs::metadata(folder)?;
+    for mark in MARKS {
+        if exists(&folder.join(mark))? {
+            return Ok(Found::Library);
+        }
+    }
+    Ok(Found::Other)
 }
 
 /// Does not follow links: a link to something gone is there.
-fn missing(path: &Path) -> bool {
-    std::fs::symlink_metadata(path)
-        .is_err_and(|e| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+fn exists(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// The folder each system gives programs for a user's data. On Windows the
