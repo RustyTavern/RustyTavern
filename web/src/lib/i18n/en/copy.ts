@@ -5,7 +5,7 @@ import type { Tree } from '../types';
 
 export const copy = {
   intro:
-    'Copy characters and chats to RustyTavern on a phone or another computer. Cards, images, lorebooks, personas, presets, summaries, tags and your private notes come along. Connections and passwords stay here.',
+    'Copy characters and chats to RustyTavern on a phone or another computer. Cards, images, lorebooks, personas, presets, summaries, memory books, tags and your private notes come along. Connections and passwords stay here.',
   send: {
     title: 'Copy from here',
     characters: 'Characters',
@@ -77,6 +77,8 @@ export const copy = {
     lorebooks: { one: '{count} lorebook', other: '{count} lorebooks' },
     personas: { one: '{count} persona', other: '{count} personas' },
     presets: { one: '{count} preset', other: '{count} presets' },
+    memoryBooks: { one: '{count} memory book', other: '{count} memory books' },
+    memories: { one: '{count} memory', other: '{count} memories' },
     tags: { one: '{count} tag', other: '{count} tags' },
   },
 } as const satisfies Tree;

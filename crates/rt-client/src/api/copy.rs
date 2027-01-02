@@ -26,6 +26,8 @@ pub struct CopySize {
     pub lorebooks: i64,
     pub personas: i64,
     pub presets: i64,
+    pub memory_books: i64,
+    pub memories: i64,
     /// Close, not exact.
     pub bytes: i64,
 }
@@ -85,6 +87,9 @@ pub struct CopyReport {
     pub lorebooks: i64,
     pub personas: i64,
     pub presets: i64,
+    pub memory_books: i64,
+    /// New memories, in new books and in ones already here.
+    pub memories: i64,
     pub tags: i64,
     /// Characters and chats that were already here.
     pub existing: i64,

@@ -103,6 +103,24 @@ impl Sender {
         .await;
     }
 
+    /// A new memory book of the first chat.
+    async fn book(&self) -> i64 {
+        let body = json!({"op_id": "new-memory-book", "name": "Scenes",
+            "scope": format!("chat:{}", self.chat)});
+        let v = ok(&self.h, "/api/memory/books", body).await;
+        v["id"].as_i64().unwrap()
+    }
+
+    async fn remember(&self, book: i64, title: &str) {
+        ok(
+            &self.h,
+            &format!("/api/memory/books/{book}/memories"),
+            json!({"op_id": format!("remember-{title}"), "title": title,
+                "content": "They talked."}),
+        )
+        .await;
+    }
+
     async fn offer(&self) -> Value {
         ok(
             &self.h,
@@ -316,6 +334,114 @@ async fn a_copy_with_a_private_message_has_a_newer_version() {
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(ended(&b).await["phase"], "done");
     assert_eq!(count(&b, "message_listeners").await, 1);
+}
+
+/// Memory books and memories that a size or a report counts.
+fn memory_counts(v: &Value) -> (Option<i64>, Option<i64>) {
+    (v["memory_books"].as_i64(), v["memories"].as_i64())
+}
+
+#[tokio::test]
+async fn memory_books_and_memories_are_counted() {
+    let a = sender().await;
+    let book = a.book().await;
+    a.remember(book, "harbor").await;
+    let pick = json!({"characters": [a.character], "chats": [], "character_chats": true});
+    let size = ok(&a.h, "/api/copy/size", pick).await;
+    assert_eq!(memory_counts(&size), (Some(1), Some(1)), "{size}");
+
+    let b = harness(AuthMode::Local).await;
+    import(&b, "import-copy-1", a.file().await).await;
+    let first = ended(&b).await;
+    assert_eq!(
+        memory_counts(&first["report"]),
+        (Some(1), Some(1)),
+        "{first}"
+    );
+
+    // Only a memory is new, in a book that is there already.
+    a.remember(book, "pier").await;
+    let size = a.offer().await["size"].take();
+    assert_eq!(memory_counts(&size), (Some(1), Some(2)), "{size}");
+    import(&b, "import-copy-2", a.file().await).await;
+    let v = ended(&b).await;
+    assert_eq!(memory_counts(&v["report"]), (Some(0), Some(1)), "{v}");
+    assert_eq!(v["report"]["messages"], 0);
+
+    import(&b, "import-copy-3", a.file().await).await;
+    let v = ended(&b).await;
+    assert_eq!(memory_counts(&v["report"]), (Some(0), Some(0)), "{v}");
+    assert_eq!(count(&b, "memory_entries").await, 2);
+}
+
+/// It stays in the trash, and one that is new beside it is counted alone.
+#[tokio::test]
+async fn a_memory_in_the_trash_there_is_not_counted_as_added() {
+    let a = sender().await;
+    let book = a.book().await;
+    a.remember(book, "harbor").await;
+    let b = harness(AuthMode::Local).await;
+    import(&b, "import-copy-1", a.file().await).await;
+    ended(&b).await;
+    let (id, rev): (i64, i64) = b
+        .store
+        .read(|c| {
+            Ok(c.query_row("SELECT id, rev FROM memory_entries", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?)
+        })
+        .await
+        .unwrap();
+    let body = json!({"op_id": "trash-a-memory", "kind": "memory", "id": id, "base_rev": rev});
+    ok(&b, "/api/trash/delete", body).await;
+    a.remember(book, "pier").await;
+    import(&b, "import-copy-2", a.file().await).await;
+    let v = ended(&b).await;
+    assert_eq!(memory_counts(&v["report"]), (Some(0), Some(1)), "{v}");
+}
+
+/// Stored before memory books were counted (#865). It must be found, or the
+/// retry would run the copy again.
+#[tokio::test]
+async fn a_result_stored_by_an_older_version_answers_a_retry() {
+    let a = sender().await;
+    let file = a.file().await;
+    let b = harness(AuthMode::Local).await;
+    import(&b, "import-copy-1", file.clone()).await;
+    let v = ended(&b).await;
+    b.store
+        .write(Durability::Full, |tx| {
+            let n = tx.execute(
+                "UPDATE ops SET result = json_remove(result, '$.memory_books', '$.memories')
+                 WHERE op_id LIKE '%import-copy-1'",
+                [],
+            )?;
+            assert_eq!(n, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // After a restart.
+    let app = router(AppState::new(b.store.clone(), AuthMode::Local));
+    let req = Request::post("/api/copy/import?op_id=import-copy-1")
+        .header(CSRF_HEADER, "1")
+        .body(Body::from(file))
+        .unwrap();
+    let (_, _, again) = send(&app, req).await;
+    assert_eq!(again["phase"], "done", "{again}");
+    assert_eq!(again["report"]["chats"], v["report"]["chats"]);
+}
+
+/// A server from before memory books were counted (#865) leaves them out.
+#[tokio::test]
+async fn a_link_of_an_older_server_still_opens() {
+    let a = sender().await;
+    let origin = flaky(a.file().await).await;
+    let b = harness(AuthMode::Local).await;
+    approve(&b, &origin).await;
+    let link = json!({"link": format!("{origin}/#/copy/ABCD-EFGH-JKMN")});
+    let v = ok(&b, "/api/copy/check", link).await;
+    assert_eq!(v["size"]["chats"], 2);
 }
 
 /// Changes a file of the zip, or leaves it out.

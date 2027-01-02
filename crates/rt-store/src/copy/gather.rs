@@ -367,6 +367,12 @@ fn measure(conn: &Connection, p: &mut Plan) -> Result<()> {
         lorebooks: p.lorebooks.len(),
         personas: p.personas.len(),
         presets: p.presets.len(),
+        memory_books: p.memory_books.len(),
+        memories: sum(
+            "SELECT count(*) FROM memory_entries WHERE deleted_at IS NULL
+             AND book_id IN (SELECT value FROM json_each(?1))",
+            &p.memory_books,
+        )? as usize,
         bytes: p.blobs.iter().map(|b| b.1).sum::<u64>() + text / 3 + cards,
     };
     Ok(())

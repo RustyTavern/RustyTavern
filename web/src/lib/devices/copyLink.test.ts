@@ -16,7 +16,13 @@ test('addresses', () => {
 });
 
 test('only what is there is listed', () => {
-  const size: CopySize = { characters: 1, chats: 2, messages: 0, images: 0, lorebooks: 0, personas: 0, presets: 0, bytes: 9 };
+  const size: CopySize = { characters: 1, chats: 2, messages: 0, images: 0, lorebooks: 0, personas: 0, presets: 0, memory_books: 0, memories: 0, bytes: 9 };
   expect(contents(size)).toBe('1 character, 2 chats');
   expect(contents({ ...size, characters: 0, chats: 0 })).toBe('');
+});
+
+test('memory books and memories are listed', () => {
+  const size: CopySize = { characters: 1, chats: 0, messages: 0, images: 0, lorebooks: 0, personas: 0, presets: 0, memory_books: 1, memories: 2, bytes: 9 };
+  expect(contents(size)).toBe('1 character, 1 memory book, 2 memories');
+  expect(contents({ ...size, characters: 0, memory_books: 0, memories: 1 })).toBe('1 memory');
 });
