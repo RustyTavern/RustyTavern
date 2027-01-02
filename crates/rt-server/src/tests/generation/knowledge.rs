@@ -591,6 +591,47 @@ async fn a_scene_memory_saved_after_a_delete_stays_from_who_missed_it() {
     }
 }
 
+/// A range cut after a delete leaves the text as it was, so it still tells of
+/// the deleted message (#1085). Ann keeps it if she was there for that one.
+#[tokio::test]
+async fn a_memory_cut_short_after_a_delete_stays_from_who_missed_it() {
+    for ann_was_there in [false, true] {
+        let m = Missed::new().await;
+        let (g, chat) = (&m.g, m.g.chat);
+        let (first, last) = if ann_was_there {
+            let back = say_in(g, chat, "op-ks-say003", "Ann is back.").await;
+            (
+                back,
+                say_in(g, chat, "op-ks-say004", "Hoist the sail.").await,
+            )
+        } else {
+            (m.there, m.gap)
+        };
+        m.knows("op-ks-mem005", "present").await;
+        let body = json!({"op_id": "op-ks-scene1", "range": {"first": first, "last": last}});
+        let job = ok(g, &format!("/api/chats/{chat}/memory/drafts"), body).await;
+        let id = job["id"].as_i64().unwrap();
+        g.finished(id).await;
+        let body = json!({"op_id": "op-ks-save01", "content": "THE-SCENE"});
+        let saved = ok(g, &format!("/api/memory/drafts/{id}/save"), body).await["memory"].clone();
+        let expected = [ann_was_there, true];
+        assert_eq!(m.told("THE-SCENE").await, expected, "before the delete");
+        delete(g, last).await;
+        say_in(g, chat, "op-ks-say005", "Dawn.").await;
+
+        let body = json!({"op_id": "op-ks-upd001", "base_rev": saved["rev"],
+            "ranges": [{"first": first, "last": first}]});
+        ok(
+            g,
+            &format!("/api/memory/entries/{}/update", saved["id"]),
+            body,
+        )
+        .await;
+
+        assert_eq!(m.told("THE-SCENE").await, expected, "after the cut");
+    }
+}
+
 /// What one text tells of beside the branch says nothing about another: a
 /// memory of a deleted message Ann saw does not take the summary from her.
 #[tokio::test]
