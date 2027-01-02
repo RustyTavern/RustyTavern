@@ -282,6 +282,7 @@ async fn card_character(store: &Store, user: i64) -> i64 {
                         {"id":"k2","scriptName":"Bad","findRegex":"/(?<=x)y/"}
                     ]}}}"#,
                     v2_companion: None,
+                    assets: None,
                     source_ref: None,
                     reason: "test",
                 },

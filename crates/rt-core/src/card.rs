@@ -19,6 +19,9 @@ use crate::png::{self, PngError, TextKind};
 /// Upper bounds that stop a hostile file from using all memory.
 pub const MAX_CARD_JSON: usize = 64 * 1024 * 1024;
 pub const MAX_CHARX_TOTAL: u64 = 1024 * 1024 * 1024;
+/// Each file is written to disk on its own, so a small archive with very
+/// many of them would keep the server busy for hours.
+pub const MAX_CHARX_FILES: usize = 20_000;
 
 const B64: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
@@ -304,6 +307,12 @@ fn decode_chunk(chunk: &png::CardChunk) -> Result<Vec<u8>, CardError> {
 pub fn import_charx(bytes: &[u8]) -> Result<ImportedCard, CardError> {
     let bad = |e: zip::result::ZipError| CardError::BadCharx(e.to_string());
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(bad)?;
+    // `card.json` is one more.
+    if archive.len() > MAX_CHARX_FILES + 1 {
+        return Err(CardError::BadCharx(format!(
+            "it holds more than {MAX_CHARX_FILES} files"
+        )));
+    }
     let mut budget = MAX_CHARX_TOTAL;
     let mut card_raw = None;
     let mut assets = Vec::new();
@@ -581,6 +590,17 @@ mod tests {
         assert_eq!(imported.card.raw(), V3.as_bytes());
         assert_eq!(imported.image.unwrap(), icon);
         assert_eq!(imported.assets.len(), 2);
+    }
+
+    #[test]
+    fn a_charx_with_too_many_files_is_refused() {
+        let names: Vec<String> = (0..=MAX_CHARX_FILES).map(|n| format!("{n}.txt")).collect();
+        let mut files: Vec<(&str, &[u8])> = vec![("card.json", V3.as_bytes())];
+        files.extend(names.iter().map(|n| (n.as_str(), &b""[..])));
+        assert!(matches!(
+            import(&charx(&files)),
+            Err(CardError::BadCharx(_))
+        ));
     }
 
     #[test]

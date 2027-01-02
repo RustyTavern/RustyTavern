@@ -18,7 +18,7 @@ use crate::lore_uses::LoreUse;
 use crate::memory::entries;
 use crate::migrate::now_secs;
 use crate::tag_rules::{Index, Resolved};
-use crate::{conversation, library, settings, sync};
+use crate::{card_assets, conversation, library, settings, sync};
 
 /// The copy is not one RustyTavern made, or was changed on the way.
 pub fn damaged() -> StoreError {
@@ -70,8 +70,8 @@ pub fn has_new(conn: &Connection, user_id: i64, records: &Records) -> Result<boo
     Ok(known < uids.len() as i64)
 }
 
-/// Adds what is missing here. `images` are the images that came with the
-/// copy, already in the blob store, with their sizes. Call it inside one
+/// Adds what is missing here. `images` are the images and card files that
+/// came with the copy, already in the blob store, with their sizes. Call it inside one
 /// write transaction: an error leaves nothing behind.
 pub fn apply(
     conn: &Connection,
@@ -90,6 +90,7 @@ pub fn apply(
         now: now_secs(),
         images,
         missing: HashSet::new(),
+        missing_files: HashSet::new(),
         ids: HashMap::new(),
         added: HashSet::new(),
         rewritten: Vec::new(),
@@ -105,6 +106,7 @@ pub fn apply(
         Err(e) => Err(e),
         Ok(()) => {
             a.report.missing_images = a.missing.len();
+            a.report.missing_files = a.missing_files.difference(&a.missing).count();
             sync::emit(
                 conn,
                 user_id,
@@ -127,6 +129,7 @@ pub(super) struct Apply<'a> {
     pub(super) now: i64,
     images: &'a HashMap<String, u64>,
     missing: HashSet<String>,
+    missing_files: HashSet<String>,
     /// The sender's id of each record to the one here.
     pub(super) ids: HashMap<Key, i64>,
     /// Records this copy created, by the sender's id.
@@ -509,6 +512,43 @@ impl Apply<'_> {
         Ok(())
     }
 
+    /// The files of a card version, as far as they came along.
+    fn card_files(&mut self, v: &Version) -> Result<Option<i64>> {
+        let mut files = Vec::with_capacity(v.assets.len());
+        for a in &v.assets {
+            if self.images.contains_key(&a.hash) {
+                files.push(card_assets::Asset {
+                    path: a.path.clone(),
+                    hash: a.hash.clone(),
+                });
+            } else {
+                self.missing_files.insert(a.hash.clone());
+            }
+        }
+        card_assets::list(self.conn, files)
+    }
+
+    /// A server from before card files were kept (#807) took the version and
+    /// left them out, so a later copy brings them.
+    fn fill_in_files(&mut self, id: i64, v: &Version) -> Result<()> {
+        if v.assets.is_empty() {
+            return Ok(());
+        }
+        let has_files: bool = self.conn.query_row(
+            "SELECT asset_list_id IS NOT NULL FROM card_versions WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        if !has_files {
+            let files = self.card_files(v)?;
+            self.conn.execute(
+                "UPDATE card_versions SET asset_list_id = ?2 WHERE id = ?1",
+                params![id, files],
+            )?;
+        }
+        Ok(())
+    }
+
     /// Adds a card version, without making it the current one. False when
     /// it is already here.
     fn version(&mut self, character: i64, v: &Version) -> Result<bool> {
@@ -522,6 +562,7 @@ impl Apply<'_> {
                 return Err(damaged());
             }
             self.ids.insert((VERSION, v.id), id);
+            self.fill_in_files(id, v)?;
             return Ok(false);
         }
         let card = v.card.bytes()?;
@@ -534,8 +575,8 @@ impl Apply<'_> {
         self.conn.execute(
             "INSERT INTO card_versions (character_id, parent_version_id, spec, name, creator,
                 image_hash, image_animated, card_json, card_hash, v2_companion, source_ref, reason,
-                created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                created_at, asset_list_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 character,
                 self.local_opt(VERSION, v.parent)?,
@@ -550,6 +591,7 @@ impl Apply<'_> {
                 v.source_ref,
                 v.reason,
                 v.created_at,
+                self.card_files(v)?,
             ],
         )?;
         self.note(VERSION, v.id, &v.uid, 1)?;

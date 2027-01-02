@@ -46,6 +46,7 @@ pub(super) async fn character(
                     image_animated: false,
                     card_json: card.as_bytes(),
                     v2_companion: None,
+                    assets: None,
                     source_ref: None,
                     reason: "test",
                 },

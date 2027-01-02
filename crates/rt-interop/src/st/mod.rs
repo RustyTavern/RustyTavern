@@ -436,6 +436,7 @@ pub async fn import_characters(
                     image_animated: imported.animated,
                     card_json: card.raw(),
                     v2_companion: imported.v2_companion.as_ref().map(|c| c.raw()),
+                    assets: None,
                     source_ref: Some(&rel_for_tx),
                     reason: "import-st",
                 };
@@ -445,6 +446,13 @@ pub async fn import_characters(
                             (link.entity_id, Outcome::Unchanged)
                         }
                         Some(link) => {
+                            // A PNG has no files of its own, so those the
+                            // character got from a CHARX card stay (#807).
+                            let now = library::current_version(tx, link.entity_id)?;
+                            let version = NewVersion {
+                                assets: now.and_then(|v| v.assets),
+                                ..version
+                            };
                             library::add_version(tx, link.entity_id, &version)?;
                             (link.entity_id, Outcome::Updated)
                         }

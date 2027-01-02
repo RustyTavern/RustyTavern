@@ -500,6 +500,7 @@ fn remove(conn: &Connection, user_id: i64, kind: Kind, id: i64) -> Result<bool> 
                 "DELETE FROM card_versions WHERE character_id = ?1",
                 params![id],
             )?;
+            crate::card_assets::drop_unused(conn)?;
         }
         Kind::Tag => {
             conn.execute("DELETE FROM character_tags WHERE tag_id = ?1", params![id])?;

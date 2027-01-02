@@ -78,6 +78,8 @@ Users import and export PNG cards, and a downloaded card is a normal PNG. Intern
 - the **image** (the PNG with the `chara`/`ccv3` text chunks removed), stored once by content hash in `data/blobs/`;
 - the **card JSON**, stored as versions in SQLite.
 
+A CHARX card is a zip that can also hold emotion images, backgrounds, sounds and modules. Each of those files is stored as a blob, whatever its type, and the card version names them by their path in the archive (`card_assets`, #807). Versions with the same files share one list, so an edit adds no rows for them. An update from a file without any, such as a PNG, keeps the ones there are.
+
 Export splices the JSON back into the PNG as a `tEXt` chunk: a byte copy plus one chunk, no re-encode, fast even for 30 MB APNGs.
 
 **Copy-paste into a folder still works.** Each user has a watched **drop folder** (`data/<user>/drop/`). Any PNG, JSON or CHARX copied there is imported automatically (same duplicate check and tag rules as any import), then moved to `drop/imported/` or deleted, per setting. Dropping a card that matches an existing character (same source id, or same name and creator) becomes a pending update for that character instead of a duplicate.
@@ -119,7 +121,7 @@ Why not JSONL as an equal primary: two primaries that can each take writes will 
 data/
   rustytavern.db          SQLite, WAL mode
   server.lock             held by the one server that uses this folder
-  blobs/ab/cd/<blake3>    card images and attachments, content-addressed
+  blobs/ab/cd/<blake3>    card images, files of CHARX cards and attachments, content-addressed
   thumbs/<blake3>.webp    thumbnails, keyed by image hash
   archive/                archived old image versions (11.4)
   backups/                rotating VACUUM INTO snapshots

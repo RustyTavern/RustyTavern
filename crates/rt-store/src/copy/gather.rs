@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
 use super::*;
+use crate::card_assets;
 use crate::chat_shelves::MAX_CHATS;
 use crate::error::StoreError;
 use crate::generations;
@@ -29,7 +30,7 @@ pub struct Plan {
     character_collections: BTreeSet<i64>,
     memory_books: BTreeSet<i64>,
     trackers: BTreeSet<i64>,
-    /// Hash and size of every image, to send along.
+    /// Hash and size of every image and card file, to send along.
     pub blobs: Vec<(String, u64)>,
     pub size: Size,
 }
@@ -318,6 +319,15 @@ fn measure(conn: &Connection, p: &mut Plan) -> Result<()> {
             Ok((r.get(0)?, r.get::<_, i64>(1)?.max(0) as u64))
         })?);
     }
+    let image_count = images.len();
+    images.extend(rows(
+        conn,
+        "SELECT b.hash, b.size FROM blobs b WHERE b.hash IN (
+             SELECT a.hash FROM card_versions v JOIN card_assets a ON a.list_id = v.asset_list_id
+             WHERE v.character_id IN (SELECT value FROM json_each(?1)))",
+        &p.characters,
+        |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.max(0) as u64)),
+    )?);
     p.blobs = images.into_iter().collect();
     p.blobs.sort();
 
@@ -363,7 +373,8 @@ fn measure(conn: &Connection, p: &mut Plan) -> Result<()> {
              AND chat_id IN (SELECT value FROM json_each(?1))",
             &p.chats,
         )? as usize,
-        images: p.blobs.len(),
+        images: image_count,
+        card_files: p.blobs.len() - image_count,
         lorebooks: p.lorebooks.len(),
         personas: p.personas.len(),
         presets: p.presets.len(),
@@ -665,6 +676,13 @@ fn characters(conn: &Connection, p: &Plan) -> Result<Vec<Character>> {
                 created_at: r.get(10)?,
                 card: Raw::new(decompress(&r.get::<_, Vec<u8>>(11)?)?),
                 v2_companion: raw(r.get(12)?)?,
+                assets: card_assets::of_version(conn, r.get(0)?)?
+                    .into_iter()
+                    .map(|a| CardFile {
+                        path: a.path,
+                        hash: a.hash,
+                    })
+                    .collect(),
             });
         }
         let mut found = source.query(params![c.meta.id])?;

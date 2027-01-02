@@ -884,6 +884,7 @@ async fn add_character(store: &Store, user: i64) -> i64 {
                     image_animated: false,
                     card_json: br#"{"spec":"chara_card_v2","spec_version":"2.0","data":{"name":"Seraphina","first_mes":"Welcome."}}"#,
                     v2_companion: None,
+                    assets: None,
                     source_ref: None,
                     reason: "test",
                 },
@@ -1203,6 +1204,7 @@ async fn connections_probe_save_and_count() {
 mod admin;
 mod archive;
 mod backends;
+mod card_assets;
 mod card_folder;
 mod character_shelves;
 mod chat_shelves;

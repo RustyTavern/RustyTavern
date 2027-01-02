@@ -203,6 +203,7 @@ async fn library_2400(env: &Env, r: &mut Results, t: &mut BTreeMap<String, f64>)
                         image_animated: false,
                         card_json: card.as_bytes(),
                         v2_companion: None,
+                        assets: None,
                         source_ref: None,
                         reason: "perf fixture",
                     },

@@ -691,3 +691,83 @@ async fn a_restart_clears_half_a_download() {
     assert!(!dir.join("copy-abc.part").exists());
     assert!(dir.join("notes.txt").exists());
 }
+
+async fn offered_file(h: &Harness, character: i64) -> Vec<u8> {
+    let offer = ok(h, "/api/copy/offers", json!({"characters": [character]})).await;
+    let path = format!("/api/copy/offers/{}/file", offer["id"].as_str().unwrap());
+    let res = h.app.clone().oneshot(get(&path, None)).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    res.into_body().collect().await.unwrap().to_bytes().to_vec()
+}
+
+async fn only_character(h: &Harness) -> i64 {
+    h.store
+        .read(|c| Ok(c.query_row("SELECT id FROM characters", [], |r| r.get(0))?))
+        .await
+        .unwrap()
+}
+
+/// #807. One of the files is larger than a card image may be.
+#[tokio::test]
+async fn a_copied_character_has_every_file_of_its_charx() {
+    use super::card_assets::{charx, files, import as import_card, picture, read_current};
+    let a = harness(AuthMode::Local).await;
+    let mut files = files(&picture(2));
+    files.push(("video.bin".into(), vec![7; (64 << 20) + 1]));
+    let id = import_card(&a, "import-charx-1", charx("A bard.", &files)).await;
+    let offer = ok(&a, "/api/copy/offers", json!({"characters": [id]})).await;
+    // The icon is the character's image, so it is not counted again.
+    assert_eq!(offer["size"]["images"], 1, "{offer}");
+    assert_eq!(offer["size"]["card_files"], 5, "{offer}");
+    let b = harness(AuthMode::Local).await;
+    let (status, v) = import(&b, "import-copy-1", offered_file(&a, id).await).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let v = ended(&b).await;
+    assert_eq!(v["phase"], "done", "{v}");
+    assert_eq!(v["report"]["missing_files"], 0, "{v}");
+    assert!(read_current(&b.store, only_character(&b).await).await == files);
+}
+
+#[tokio::test]
+async fn a_card_file_that_is_gone_is_counted_and_the_others_arrive() {
+    use super::card_assets::{charx, files, import as import_card, picture, read_current};
+    let a = harness(AuthMode::Local).await;
+    let mut files = files(&picture(2));
+    let id = import_card(&a, "import-charx-1", charx("A bard.", &files)).await;
+    let lost = rt_store::blobs::BlobHash::of(&files.pop().unwrap().1);
+    let _ = std::fs::remove_file(a.store.blobs().path(&lost));
+    let b = harness(AuthMode::Local).await;
+    import(&b, "import-copy-1", offered_file(&a, id).await).await;
+    let v = ended(&b).await;
+    assert_eq!(v["report"]["missing_files"], 1, "{v}");
+    assert_eq!(v["report"]["missing_images"], 0, "{v}");
+    assert_eq!(
+        read_current(&b.store, only_character(&b).await).await,
+        files
+    );
+}
+
+/// A server from before #807 took the card and left out its files.
+#[tokio::test]
+async fn copying_again_brings_files_an_older_version_left_out() {
+    use super::card_assets::{charx, files, import as import_card, picture, read_current};
+    let a = harness(AuthMode::Local).await;
+    let files = files(&picture(2));
+    let id = import_card(&a, "import-charx-1", charx("A bard.", &files)).await;
+    let b = harness(AuthMode::Local).await;
+    import(&b, "import-copy-1", offered_file(&a, id).await).await;
+    assert_eq!(ended(&b).await["phase"], "done");
+    b.store
+        .write(Durability::Full, |tx| {
+            tx.execute("UPDATE card_versions SET asset_list_id = NULL", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    import(&b, "import-copy-2", offered_file(&a, id).await).await;
+    assert_eq!(ended(&b).await["phase"], "done");
+    assert_eq!(
+        read_current(&b.store, only_character(&b).await).await,
+        files
+    );
+}

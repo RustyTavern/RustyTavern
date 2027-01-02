@@ -44,7 +44,7 @@ pub struct ChatFinding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CharacterReason {
-    /// Same card and image as `duplicate_of`.
+    /// Same card, image and files as `duplicate_of`.
     Duplicate,
     /// Same name and creator as `duplicate_of`, but a different card:
     /// possibly an older or edited copy.
@@ -313,13 +313,15 @@ pub fn characters(conn: &Connection, user_id: i64) -> Result<Vec<CharacterFindin
         creator: Option<String>,
         card_hash: String,
         image_hash: Option<String>,
+        assets: Option<i64>,
         chats: i64,
         text_chars: usize,
     }
     let mut st = conn.prepare(
         "SELECT c.id, c.rev, v.name, v.creator, v.card_hash, v.image_hash, v.card_json,
                 (SELECT count(*) FROM chat_members cm JOIN chats ch ON ch.id = cm.chat_id
-                 WHERE cm.character_id = c.id AND ch.deleted_at IS NULL)
+                 WHERE cm.character_id = c.id AND ch.deleted_at IS NULL),
+                v.asset_list_id
          FROM characters c JOIN card_versions v ON v.id = c.current_version_id
          WHERE c.user_id = ?1 AND c.deleted_at IS NULL
          ORDER BY c.id",
@@ -344,6 +346,7 @@ pub fn characters(conn: &Connection, user_id: i64) -> Result<Vec<CharacterFindin
             creator: r.get(3)?,
             card_hash: r.get(4)?,
             image_hash: r.get(5)?,
+            assets: r.get(8)?,
             chats: r.get(7)?,
             text_chars,
         })
@@ -357,10 +360,12 @@ pub fn characters(conn: &Connection, user_id: i64) -> Result<Vec<CharacterFindin
             .max_by(|a, b| a.chats.cmp(&b.chats).then(b.id.cmp(&a.id)))
             .expect("non-empty set")
     }
-    let mut exact: HashMap<(&str, Option<&str>), Vec<&Row>> = HashMap::new();
+    /// Card, image and files.
+    type Content<'a> = (&'a str, Option<&'a str>, Option<i64>);
+    let mut exact: HashMap<Content, Vec<&Row>> = HashMap::new();
     for r in &rows {
         exact
-            .entry((r.card_hash.as_str(), r.image_hash.as_deref()))
+            .entry((r.card_hash.as_str(), r.image_hash.as_deref(), r.assets))
             .or_default()
             .push(r);
     }

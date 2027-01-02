@@ -521,6 +521,10 @@ character_chats: boolean, };
 
 export type CopySize = { characters: number, chats: number, messages: number, images: number, lorebooks: number, personas: number, presets: number, memory_books: number, memories: number, 
 /**
+ * Files of CHARX cards, without those that are also an image.
+ */
+card_files: number, 
+/**
  * Close, not exact.
  */
 bytes: number, };
@@ -563,7 +567,7 @@ different: number,
 /**
  * Characters and chats that are in the trash here, and stay there.
  */
-in_trash: number, missing_images: number, };
+in_trash: number, missing_images: number, missing_files: number, };
 
 export type CopyStatus = { op_id: string, phase: CopyPhase, 
 /**
