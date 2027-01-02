@@ -8,7 +8,7 @@ RustyTavern runs without a window on servers, NAS boxes and Raspberry Pis. Open 
 rustytavern --headless --host 0.0.0.0
 ```
 
-Every option can also come from the environment: `RUSTYTAVERN_HOST`, `RUSTYTAVERN_PORT`, `RUSTYTAVERN_DATA_DIR`, `RUSTYTAVERN_HEADLESS=true`. A build without the desktop window (`cargo build -p rt-server --no-default-features`) is always headless and needs no GUI libraries.
+Every option can also come from the environment: `RUSTYTAVERN_HOST`, `RUSTYTAVERN_PORT`, `RUSTYTAVERN_DATA_DIR`, `RUSTYTAVERN_HEADLESS=true`. A build without the desktop window (`cargo build -p rt-server --no-default-features`) is always headless and needs no GUI libraries. Without a data folder named, [the rules in desktop.md](desktop.md#where-your-data-is) decide. Name one for a service, and set `RUSTYTAVERN_DATA_DIR` in an image of your own: an empty volume mounted at `data` is not used, and the library would be lost with the container.
 
 Listening beyond localhost requires every account to have a password. On the first start, set one for the built-in `default` account:
 

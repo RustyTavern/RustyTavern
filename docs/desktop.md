@@ -78,7 +78,7 @@ The window can show a RustyTavern server that runs somewhere else, such as a hom
 - `--connect <address>` (or `RUSTYTAVERN_CONNECT`) opens a server for one start without saving it. `--choose-server` opens the page at start, for desktops without a tray icon. `--headless` ignores the saved choice.
 - A server already running on this computer when you switch keeps running until you quit, so phones and replies being written are not cut off.
 - The engine setting is in this computer's database, which is not opened when another server is shown. The window uses the engine that was set when you connected; `--webview` still wins.
-- The choice is stored in `data/desktop/connect.json`.
+- The choice is stored in `desktop/connect.json` in the [data folder](#where-your-data-is).
 
 **Security.** The other server is not trusted with this computer:
 
@@ -117,9 +117,35 @@ Other options:
 
 If the window cannot open at all, RustyTavern keeps serving and shows the address to open in a browser.
 
+## Where your data is
+
+Everything RustyTavern stores is in one data folder: the database, images, backups, logs and settings. It uses the first of these:
+
+1. The folder named with `--data-dir`, or else with `RUSTYTAVERN_DATA_DIR`.
+2. `data` in the folder you start RustyTavern from, if it holds a RustyTavern library. Up to 0.6.0 that was always the place, and such a library stays in use where it is. A `data` folder of another program does not count.
+3. Your own folder, the same one wherever you start from:
+
+| System | Folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\RustyTavern` |
+| macOS | `~/Library/Application Support/RustyTavern` |
+| Linux | `$XDG_DATA_HOME/rustytavern`, normally `~/.local/share/rustytavern` |
+
+The log names the folder at every start, and so does Settings, Server. Commands such as `rustytavern user passwd` follow the same rules. Another user, `root` included, has another folder, so for a server that runs as a service name its folder with `--data-dir`.
+
+When `data` in the start folder cannot be read, or is a link to a drive that is not there, RustyTavern stops and says so instead of opening an empty library. When it is there but holds no library, the log says that it is not used. An empty `data` folder can mean that a drive is not mounted.
+
+**Moving an old library.** RustyTavern never moves one by itself. To use yours from anywhere:
+
+1. Quit RustyTavern from the tray icon, or stop the server.
+2. If the folder for your system in the table is already there, it has a library of its own. Give it another name first. Never mix the two.
+3. Move the old `data` folder to that place and give it that name, so that `rustytavern.db` is directly in it.
+4. On Linux and macOS, run `chmod 700` on the folder: it holds API keys, and old folders can often be read by every user.
+5. Start RustyTavern and look at the folder in Settings, Server.
+
 ## Where window data lives
 
-Each engine keeps its cache, cookies and local storage under `data/desktop/` (`servo/` and `system/`; `servers/` holds a pair for each other server), never next to the executable or in a browser profile.
+Each engine keeps its cache, cookies and local storage in the data folder under `desktop/` (`servo/` and `system/`; `servers/` holds a pair for each other server), never next to the executable or in a browser profile.
 
 ## Building
 
