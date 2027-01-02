@@ -6,9 +6,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
-use super::message_row;
 use super::messages::{Changed, changed, ensure_idle};
 use super::swipes::{Author, PREVIEW_CHARS, swipe_count};
+use super::{failed_swipes, message_row};
 use crate::error::{Result, StoreError};
 use crate::migrate::now_secs;
 use crate::names::{Filler, SPARE, cut};
@@ -41,7 +41,8 @@ pub(super) fn keep_copy(
 ) -> Result<i64> {
     conn.prepare_cached(&format!(
         "INSERT INTO removed_swipes
-            (message_id, swipe_index, shown, parts, versions, lore, lore_at, removed_at, trackers)
+            (message_id, swipe_index, shown, parts, versions, lore, lore_at, removed_at, trackers,
+             failed)
          SELECT ?1, ?2, ?3,
             (SELECT json_group_array(json_object('idx', idx, 'kind', kind, 'content', content))
              FROM message_parts WHERE message_id = ?1 AND swipe_index = ?2),
@@ -51,7 +52,9 @@ pub(super) fn keep_copy(
                    WHERE message_id = ?1 AND swipe_index = ?2 ORDER BY id)),
             (SELECT entries FROM message_lore WHERE message_id = ?1 AND swipe_index = ?2),
             (SELECT recorded_at FROM message_lore WHERE message_id = ?1 AND swipe_index = ?2),
-            ?4, {}",
+            ?4, {},
+            EXISTS (SELECT 1 FROM messages m, json_each(m.failed_swipes) f
+                    WHERE m.id = ?1 AND f.value = ?2)",
         crate::trackers::REMOVED
     ))?
     .execute(params![message_id, index, shown, now_secs()])?;
@@ -122,7 +125,7 @@ pub fn restore_swipes(
             .ok_or_else(|| StoreError::NotFound(format!("Removed alternate reply {id}")))?;
         let at = place_now(conn, message_id, id, place)?.min(swipe_count(conn, message_id)?);
         make_room(conn, message_id, at)?;
-        put_back(conn, id, at)?;
+        put_back(conn, message_id, id, at)?;
         if shown {
             active = at;
             shows = true;
@@ -183,10 +186,12 @@ fn make_room(conn: &Connection, message_id: i64, at: i64) -> Result<()> {
             params![message_id],
         )?;
     }
-    crate::trackers::moved(conn, message_id, |s| Some(if s >= at { s + 1 } else { s }))
+    let up = |s| Some(if s >= at { s + 1 } else { s });
+    failed_swipes::moved(conn, message_id, up)?;
+    crate::trackers::moved(conn, message_id, up)
 }
 
-fn put_back(conn: &Connection, id: i64, at: i64) -> Result<()> {
+fn put_back(conn: &Connection, message_id: i64, id: i64, at: i64) -> Result<()> {
     conn.execute(
         "INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
          SELECT r.message_id, ?2, p.value ->> 'idx', p.value ->> 'kind', p.value ->> 'content'
@@ -207,7 +212,14 @@ fn put_back(conn: &Connection, id: i64, at: i64) -> Result<()> {
         params![id, at],
     )?;
     conn.execute(crate::trackers::PUT_BACK, params![id, at])?;
-    conn.execute("DELETE FROM removed_swipes WHERE id = ?1", params![id])?;
+    let failed: bool = conn.query_row(
+        "DELETE FROM removed_swipes WHERE id = ?1 RETURNING failed",
+        params![id],
+        |r| r.get(0),
+    )?;
+    if failed {
+        failed_swipes::ended(conn, message_id, at, true)?;
+    }
     Ok(())
 }
 

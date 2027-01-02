@@ -335,6 +335,9 @@ pub struct Message {
     pub author_name: String,
     pub hidden: bool,
     pub status: String,
+    /// The alternate replies that failed, when that is known (#1290).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_swipes: Option<Vec<i64>>,
     /// A regenerate or Continue has given it text and still runs, so what
     /// covers it is not marked out of date yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

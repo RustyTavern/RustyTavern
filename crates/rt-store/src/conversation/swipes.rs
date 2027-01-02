@@ -5,6 +5,7 @@
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
+use super::failed_swipes;
 use super::messages::{Changed, changed, ensure_idle};
 use super::read::PartView;
 use super::removed_swipes::{PER_SWIPE, RemovedSwipe, keep_copy};
@@ -257,6 +258,9 @@ pub fn delete_swipe(
     crate::lore_uses::remove_swipe(conn, message_id, index)?;
     crate::message_versions::remove_swipe(conn, message_id, index)?;
     crate::trackers::remove_swipe(conn, message_id, index)?;
+    failed_swipes::moved(conn, message_id, |s| {
+        (s != index).then_some(if s > index { s - 1 } else { s })
+    })?;
     let active = if row.active_swipe > index {
         row.active_swipe - 1
     } else if shown {
@@ -317,6 +321,7 @@ pub fn keep_swipe(
         )?;
     }
     crate::trackers::moved(conn, message_id, |s| (s == index).then_some(0))?;
+    failed_swipes::moved(conn, message_id, |s| (s == index).then_some(0))?;
     conn.execute(
         "UPDATE messages SET active_swipe = 0, rev = rev + 1 WHERE id = ?1",
         params![message_id],

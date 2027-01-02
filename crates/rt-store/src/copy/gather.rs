@@ -768,7 +768,8 @@ fn messages(conn: &Connection, chat_id: i64) -> Result<Vec<Message>> {
                     m.hidden,
                     CASE WHEN m.status IN ('queued', 'streaming') THEN 'interrupted'
                          ELSE m.status END,
-                    m.active_swipe, m.extra, m.import_raw, m.created_at, m.deleted_at
+                    m.active_swipe, m.extra, m.import_raw, m.created_at, m.deleted_at,
+                    m.failed_swipes
              FROM messages m JOIN copied_records r ON r.kind = 'message' AND r.local_id = m.id
              WHERE m.chat_id = ?1
                AND NOT (m.status IN ('queued', 'streaming')
@@ -786,6 +787,9 @@ fn messages(conn: &Connection, chat_id: i64) -> Result<Vec<Message>> {
                 author_name: r.get(6)?,
                 hidden: r.get(7)?,
                 status: r.get(8)?,
+                failed_swipes: r
+                    .get::<_, Option<String>>(14)?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
                 rewritten: false,
                 active_swipe: r.get(9)?,
                 extra: r.get(10)?,

@@ -683,6 +683,73 @@ mod tests {
         assert_eq!(noted, "[null,9,null]");
     }
 
+    /// The good alternate replies of a message that failed before the update
+    /// are found too (#1290). Where its jobs do not say which one failed, the
+    /// message stays out as it was.
+    #[test]
+    fn replies_that_failed_before_are_told_from_the_good_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("b");
+        let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
+        let at = MIGRATIONS
+            .iter()
+            .position(|m| m.name.contains("failed_swipes"))
+            .unwrap();
+        run_list(&mut conn, &backups, &MIGRATIONS[..at]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, handle, role, created_at) VALUES (1, 'a', 'user', 1);
+             INSERT INTO chats (id, user_id, kind, title, created_at, updated_at)
+                 VALUES (5, 1, 'solo', 't', 1, 1);
+             INSERT INTO messages (id, chat_id, author_kind, author_name, status, created_at)
+                 VALUES (1, 5, 'character', 'M', 'error', 1), (2, 5, 'character', 'M', 'error', 1),
+                        (3, 5, 'character', 'M', 'error', 1), (4, 5, 'character', 'M', 'complete', 1),
+                        (6, 5, 'character', 'M', 'error', 1),
+                        (7, 5, 'character', 'M', 'complete', 1), (8, 5, 'character', 'M', 'error', 1);
+             INSERT INTO message_parts (message_id, swipe_index, idx, kind, content)
+                 VALUES (1, 0, 0, 'text', 'good 1'), (1, 1, 0, 'text', 'half 1'),
+                        (1, 2, 0, 'text', 'half 1b'),
+                        (2, 0, 0, 'text', 'unknown 2'), (2, 1, 0, 'text', 'half 2'),
+                        (3, 0, 0, 'text', 'unknown 3'),
+                        (4, 0, 0, 'text', 'half 4'), (4, 1, 0, 'text', 'good 4'),
+                        (6, 0, 0, 'text', 'good 6'), (6, 1, 0, 'text', 'half 6'),
+                        (7, 0, 0, 'text', 'good 7'), (7, 1, 0, 'text', 'new 7'),
+                        (8, 0, 0, 'text', 'unknown 8'), (8, 1, 0, 'text', 'unknown 8b'),
+                        (8, 2, 0, 'text', 'half 8');
+             INSERT INTO removed_swipes (message_id, swipe_index, shown, parts, versions, removed_at)
+                 VALUES (2, 0, 0, '[]', '[]', 1);
+             INSERT INTO connections (id, user_id, name, caps, probed_at, created_at, updated_at)
+                 VALUES (9, 1, 'K', '{}', 1, 1, 1);
+             INSERT INTO generations (connection_id, position, request, user_id, chat_id,
+                    message_id, swipe_index, kind, status, created_at, output)
+                 VALUES (9, 0, '{}', 1, 5, 1, 0, 'new', 'done', 1, ''), (9, 0, '{}', 1, 5, 1, 1, 'swipe', 'error', 1, 'half 1'),
+                        (9, 0, '{}', 1, 5, 1, 2, 'swipe', 'error', 1, 'half 1b'),
+                        -- One was removed since, so the places moved.
+                        (9, 0, '{}', 1, 5, 2, 1, 'swipe', 'error', 1, 'half 2'),
+                        -- Failed first, then written to its end.
+                        (9, 0, '{}', 1, 5, 4, 0, 'new', 'error', 1, 'half 4'), (9, 0, '{}', 1, 5, 4, 1, 'swipe', 'done', 1, ''),
+                        (9, 0, '{}', 1, 5, 6, 0, 'new', 'error', 1, ''), (9, 0, '{}', 1, 5, 6, 0, 'continue', 'done', 1, ''),
+                        (9, 0, '{}', 1, 5, 6, 1, 'swipe', 'error', 1, 'half 6'),
+                        -- The failed one was removed and deleted for good, so
+                        -- the good one has its place, and another was written.
+                        (9, 0, '{}', 1, 5, 7, 0, 'new', 'error', 1, 'half 7'),
+                        (9, 0, '{}', 1, 5, 7, 1, 'swipe', 'done', 1, 'good 7'),
+                        (9, 0, '{}', 1, 5, 7, 1, 'swipe', 'done', 1, 'new 7'),
+                        -- It failed while the first was in the trash.
+                        (9, 0, '{}', 1, 5, 8, 0, 'new', 'done', 1, 'unknown 8'),
+                        (9, 0, '{}', 1, 5, 8, 1, 'swipe', 'done', 1, 'unknown 8b'),
+                        (9, 0, '{}', 1, 5, 8, 1, 'swipe', 'error', 1, 'half 8');",
+        )
+        .unwrap();
+        run_list(&mut conn, &backups, MIGRATIONS).unwrap();
+        let mut texts: Vec<String> = crate::search::unembedded(&conn, &[1], "m", 100)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.text)
+            .collect();
+        texts.sort();
+        assert_eq!(texts, ["good 1", "good 4", "good 6", "good 7", "new 7"]);
+    }
+
     /// The newest text is the memory's or summary's own; older ones were written before
     /// what is hidden next.
     #[test]

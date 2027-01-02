@@ -13,7 +13,7 @@ use super::{
     AutoFinish, GenKind, GenView, OWNER_GRAMMAR, OWNER_TRACKER, Progress, active_in_chat, emit,
     load, message_changed, set_message_status, write_text, write_thinking,
 };
-use crate::conversation::{self as conv, Tree};
+use crate::conversation::{self as conv, Tree, failed_swipes};
 use crate::error::Result;
 use crate::lore_uses;
 use crate::migrate::now_secs;
@@ -309,6 +309,7 @@ pub fn finish(
                     "complete"
                 };
                 set_message_status(conn, m, status)?;
+                failed_swipes::ended(conn, m, s, end == End::Error)?;
                 message_changed(conn, g.user_id, chat_id, m)?;
                 if end == End::Done && g.kind != GenKind::Impersonate {
                     server_extensions::queue(
