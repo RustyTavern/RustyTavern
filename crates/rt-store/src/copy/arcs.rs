@@ -118,8 +118,14 @@ impl Apply<'_> {
 
     /// Lets each new arc that is on take the place of its sources, as it did
     /// at the sender. When a person changed one of those here, they all stay
-    /// as they are, and the arc is off instead.
-    pub(super) fn arcs(&mut self, r: &Records, added: &[(i64, &BookMemory)]) -> Result<()> {
+    /// as they are, and the arc is off instead. One that is `waiting` takes
+    /// its place when it comes, and until then its sources are on.
+    pub(super) fn arcs(
+        &mut self,
+        r: &Records,
+        added: &[(i64, &BookMemory)],
+        waiting: &HashMap<i64, &BookMemory>,
+    ) -> Result<()> {
         let all = r.memory_books.iter().flat_map(|b| &b.memories);
         let on = all.clone().flat_map(|m| {
             let left_out = m.left_out.iter().filter(|l| l.on).map(|l| l.id);
@@ -137,6 +143,14 @@ impl Apply<'_> {
             .filter(|(_, m)| m.enabled && m.kind == MemoryKind::Memory)
             .map(|a| a.0)
             .collect();
+        for id in self.without_arc(waiting) {
+            let private = sent.all.get(&id).is_some_and(|m| m.private);
+            if sent.added.contains(&id) && !private && !stood_for(self.conn, self.user_id, id, &[])?
+            {
+                self.set_on(id, true)?;
+                todo.push(id);
+            }
+        }
         let mut done = HashSet::new();
         let mut off = Vec::new();
         while let Some(id) = todo.pop() {
@@ -175,6 +189,25 @@ impl Apply<'_> {
             entries::set_made_from(self.conn, id, &from)?;
         }
         Ok(())
+    }
+
+    /// The memories here that are off at the sender only for an arc that
+    /// waits.
+    fn without_arc(&self, waiting: &HashMap<i64, &BookMemory>) -> Vec<i64> {
+        let arcs = waiting.values().filter(|m| m.kind == MemoryKind::Memory);
+        let mut todo: Vec<&BookMemory> = arcs.filter(|m| m.enabled).copied().collect();
+        let (mut seen, mut out) = (HashSet::new(), Vec::new());
+        while let Some(arc) = todo.pop() {
+            for f in arc.now.made_from.iter().filter(|f| f.turned_off) {
+                if !seen.insert(f.id) {
+                    continue;
+                }
+                // An arc that waits too is off for this one.
+                todo.extend(waiting.get(&f.id));
+                out.extend(self.known(MEMORY, Some(f.id)));
+            }
+        }
+        out
     }
 
     /// A memory that came with this copy. No one here has seen another

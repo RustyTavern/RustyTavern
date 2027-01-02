@@ -43,6 +43,11 @@ pub struct BookMemory {
     pub depth: i64,
     pub role: Voice,
     pub stale: bool,
+    /// Sent turned off because those who would read it did not hear all it
+    /// tells of, and nothing in the copy says so. It must not be turned on
+    /// for them (#1381). Left out by a server from before that was said.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
     /// Whom an item is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<i64>,
@@ -55,6 +60,22 @@ pub struct BookMemory {
     pub updated_at: i64,
     pub now: BookMemoryText,
     pub versions: Vec<BookMemoryVersion>,
+}
+
+impl BookMemory {
+    /// What it says and what its versions said.
+    fn texts(&self) -> impl Iterator<Item = &BookMemoryText> {
+        self.versions.iter().map(|v| &v.text).chain([&self.now])
+    }
+
+    /// Whether any of it points at messages of these chats.
+    fn points_at(&self, chats: &HashSet<i64>) -> bool {
+        self.ended.iter().any(|e| chats.contains(&e.chat_id))
+            || self.texts().any(|t| {
+                (!t.ranges.is_empty() && t.chat.is_some_and(|c| chats.contains(&c)))
+                    || t.tells_of.iter().any(|t| chats.contains(&t.chat_id))
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -199,6 +220,7 @@ pub(super) fn gather(
                 depth: m.depth,
                 role: m.role,
                 stale: m.stale,
+                private,
                 character: m.character_id,
                 ended: m
                     .ended
@@ -304,11 +326,11 @@ fn st_entries(conn: &Connection, id: i64) -> Result<HashMap<Option<i64>, Value>>
 impl Apply<'_> {
     /// Call it once the characters, groups and chats are in.
     pub(super) fn memory_books(&mut self, r: &Records) -> Result<()> {
+        let waiting = self.waiting(r)?;
         let mut added = Vec::new();
         for b in &r.memory_books {
             if self.chat_in_trash(b)? {
-                // The new ones wait. An arc in another book can be made from
-                // those that are here.
+                // An arc in another book can be made from those that are here.
                 for m in &b.memories {
                     if let Some(id) = self.find(MEMORY, &m.meta.uid)? {
                         self.ids.insert((MEMORY, m.meta.id), id);
@@ -323,7 +345,7 @@ impl Apply<'_> {
                 if let Some(id) = self.find(MEMORY, &m.meta.uid)? {
                     self.ids.insert((MEMORY, m.meta.id), id);
                     self.new_ends(id, m)?;
-                } else {
+                } else if !waiting.contains_key(&m.meta.id) {
                     added.push((self.book_memory(book, m)?, m));
                 }
             }
@@ -331,14 +353,15 @@ impl Apply<'_> {
         self.report.memories += added.len();
         // Once all are here: one can be made from a memory in a later book.
         self.left_out(added.iter().map(|a| a.1))?;
+        let private = self.private_off(r)?;
         for &(id, m) in &added {
-            let from = self.made_from(&m.now)?;
+            let from = self.made_from(&m.now, &private)?;
             self.conn.execute(
                 "UPDATE memory_entries SET made_from = ?2 WHERE id = ?1",
                 params![id, from],
             )?;
             for v in &m.versions {
-                let from = self.made_from(&v.text)?;
+                let from = self.made_from(&v.text, &private)?;
                 self.conn.execute(
                     "UPDATE memory_entry_versions SET made_from = ?3
                      WHERE entry_id = ?1 AND rev = ?2",
@@ -346,7 +369,39 @@ impl Apply<'_> {
                 )?;
             }
         }
-        self.arcs(r, &added)
+        self.arcs(r, &added, &waiting)
+    }
+
+    /// The new memories that wait for a chat that is in the trash here, by
+    /// the sender's id. The messages of the copy were left out there, and a
+    /// memory stored now would stay without its links to them. What was made
+    /// from one that waits does too, or it would forget that.
+    fn waiting<'m>(&self, r: &'m Records) -> Result<HashMap<i64, &'m BookMemory>> {
+        let trashed = r.chats.iter().filter(|c| !self.has_messages(c));
+        let trashed: HashSet<i64> = trashed.map(|c| c.meta.id).collect();
+        let mut made: HashMap<i64, Vec<&BookMemory>> = HashMap::new();
+        let mut todo = Vec::new();
+        for b in &r.memory_books {
+            let all = self.chat_in_trash(b)?;
+            for m in &b.memories {
+                if self.find(MEMORY, &m.meta.uid)?.is_some() {
+                    continue;
+                }
+                if all || m.points_at(&trashed) {
+                    todo.push(m);
+                }
+                for f in m.texts().flat_map(|t| &t.made_from) {
+                    made.entry(f.id).or_default().push(m);
+                }
+            }
+        }
+        let mut waiting = HashMap::new();
+        while let Some(m) = todo.pop() {
+            if waiting.insert(m.meta.id, m).is_none() {
+                todo.extend(made.remove(&m.meta.id).unwrap_or_default());
+            }
+        }
+        Ok(waiting)
     }
 
     /// Ends an item that is here already where it ended at the sender since.
@@ -390,22 +445,41 @@ impl Apply<'_> {
         Ok(())
     }
 
+    /// The private memories of the copy that are off here, by the ids here.
+    fn private_off(&self, r: &Records) -> Result<HashSet<i64>> {
+        let all = r.memory_books.iter().flat_map(|b| &b.memories);
+        let mut off = HashSet::new();
+        for m in all.filter(|m| m.private) {
+            if let Some(id) = self.known(MEMORY, Some(m.meta.id))
+                && entries::anywhere(self.conn, self.user_id, id)?.is_some_and(|m| !m.enabled)
+            {
+                off.insert(id);
+            }
+        }
+        Ok(off)
+    }
+
     /// What it was made from, by the ids here. Copies keep their revision.
-    fn made_from(&self, t: &BookMemoryText) -> Result<String> {
+    /// Those of `private` are not off for the arc alone, so that neither
+    /// holding it back nor undoing it here turns them on.
+    fn made_from(&self, t: &BookMemoryText, private: &HashSet<i64>) -> Result<String> {
         let known: Vec<MadeFrom> = t
             .made_from
             .iter()
             .filter_map(|f| {
                 let id = self.known(MEMORY, Some(f.id))?;
-                Some(MadeFrom { id, ..*f })
+                Some(MadeFrom {
+                    id,
+                    turned_off: f.turned_off && !private.contains(&id),
+                    ..*f
+                })
             })
             .collect();
         crate::memory::to_json(&known)
     }
 
-    /// Whether the chat of a book is in the trash here, where the messages of
-    /// the copy were left out. A memory stored now would stay without its
-    /// link to them. The book can be at another chat here than at the sender.
+    /// Whether the chat of a book is in the trash here, so that all its new
+    /// memories wait. The book can be at another chat here than at the sender.
     fn chat_in_trash(&self, b: &MemoryBook) -> Result<bool> {
         let chat = match b.scope {
             Scope::Chat(id) => self.known(CHAT, Some(id)),
@@ -627,7 +701,7 @@ fn end_messages(e: &End) -> Vec<Range> {
 
 struct Checked {
     chat: Option<i64>,
-    /// A chat an item ended in is in the trash here.
+    /// The copy does not have a message that an item ended at.
     lost_end: bool,
     ends: (Option<i64>, Option<i64>, Option<String>),
     keywords: String,
