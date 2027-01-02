@@ -11,9 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use anyhow::Context;
 use rt_desktop::{Engine, Kind, Options, Page, Url, WindowHandle};
 use rt_server::connect::{self, ChoosePage, Problem, Saved, Status, Using};
-use rt_server::safemode::SafeMode;
 use rt_server::window::{self, Override, Source};
-use rt_store::Store;
+use rt_store::{Store, StoreError};
 
 use rt_server::serve::{Listen, Server};
 
@@ -288,20 +287,11 @@ impl Shell {
     }
 
     async fn start_local(self: &Arc<Self>) -> anyhow::Result<Running> {
-        let Local {
-            data_dir,
-            safe_mode,
-            ..
-        } = &self.local;
-        // Counted before the database opens, so a start that fails there
-        // still counts toward safe mode.
-        let safe = SafeMode::begin(data_dir, *safe_mode);
-        let dir = data_dir.clone();
-        // Migrations can take a while.
-        let store = tokio::task::spawn_blocking(move || Store::open(&dir))
-            .await
-            .context("could not open the database")?
-            .with_context(|| format!("could not open the database in {}", data_dir.display()))?;
+        let (dir, safe_mode) = (self.local.data_dir.clone(), self.local.safe_mode);
+        let (store, safe) =
+            tokio::task::spawn_blocking(move || rt_server::serve::open(&dir, safe_mode))
+                .await
+                .context("could not open the database")??;
         let runtime = ServerRuntime::new()?;
         // Bound there too: a listener stops with the runtime it was made on.
         let bound = runtime.spawn({
@@ -451,7 +441,14 @@ pub fn run(rt: &tokio::runtime::Runtime, local: Local, args: WindowArgs) -> anyh
             }
         });
     }
-    let page = rt.block_on(shell.first_page(&args))?;
+    let page = rt.block_on(shell.first_page(&args)).inspect_err(|e| {
+        // A second click on the icon ends up here, with no console to read.
+        if let Some(e @ StoreError::InUse(_)) = e.downcast_ref()
+            && !args.no_focus
+        {
+            rt_desktop::show_message(&e.to_string());
+        }
+    })?;
     let engine = rt.block_on(async {
         let mut start = shell.local.window;
         start.setting = match &*shell.running.lock().await {

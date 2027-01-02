@@ -5,13 +5,13 @@
 //! here.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
 use futures_util::FutureExt;
 use rt_core::net::NetKind;
-use rt_store::{Durability, Store};
+use rt_store::{Durability, ServerLock, Store};
 
 use crate::access_log::Peer;
 use crate::auth::{self, AuthMode, Transport};
@@ -79,6 +79,25 @@ fn window_addr(addr: SocketAddr) -> SocketAddr {
 /// download or a client that stopped reading. Event streams end at once and
 /// do not use it up.
 const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a start waits for the server before it, which may still be using
+/// up [`STOP_WAIT`], plus time to close the database.
+const HANDOVER: Duration = STOP_WAIT.saturating_add(Duration::from_secs(2));
+
+/// Opens the data folder for a server, or fails with
+/// [`rt_store::StoreError::InUse`] when another one has it. Blocks: a
+/// migration can take a while.
+pub fn open(data_dir: &Path, safe_mode: bool) -> anyhow::Result<(Store, SafeMode)> {
+    // First, so a start that is refused touches nothing and does not count
+    // toward safe mode.
+    let lock = ServerLock::take(data_dir, HANDOVER)?;
+    // Counted before the database opens, so a start that fails there still
+    // counts toward safe mode.
+    let safe = SafeMode::begin(data_dir, safe_mode);
+    let store = Store::open_for_server(lock)
+        .with_context(|| format!("could not open the database in {}", data_dir.display()))?;
+    Ok((store, safe))
+}
 
 /// A bound, ready server. Split from serving so the desktop window can learn
 /// the address before it opens, and stop the server when it closes.
