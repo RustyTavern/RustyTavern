@@ -54,7 +54,17 @@ jobs:
               } else {
                 runas /trustlevel:0x20000 "cmd /c C:\out\$which-$as.cmd"
               }
-              foreach ($i in 1..45) { Start-Sleep 2; if ((Test-Path $log) -and (Get-Content $log -Tail 1) -eq 'done') { break } }
+              $seen = @{}
+              foreach ($i in 1..60) {
+                Start-Sleep 1
+                foreach ($b in Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'") {
+                  if ($b.CommandLine -match '--type=') { continue }
+                  $seen["command: $($b.CommandLine)"] = 1
+                  Get-NetTCPConnection -State Listen -OwningProcess $b.ProcessId -ErrorAction Ignore | ForEach-Object { $seen["listens: $($_.LocalAddress) $($_.LocalPort)"] = 1 }
+                }
+                if ((Test-Path $log) -and (Get-Content $log -Tail 1) -eq 'done') { break }
+              }
+              $seen.Keys
               "==== $which as $as"; Get-Content $log
             }
           }
