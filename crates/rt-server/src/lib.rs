@@ -17,6 +17,7 @@ pub mod cleanup;
 pub mod connect;
 pub mod connections;
 pub mod copy;
+pub mod data_folder;
 pub mod devices;
 pub mod drop;
 pub mod embed;

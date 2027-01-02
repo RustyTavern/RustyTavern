@@ -1,6 +1,6 @@
 # Database backups
 
-Snapshots live in `<data dir>/backups/`. The admin page lists them and edits retention.
+Snapshots live in `<data dir>/backups/`. [Where your data is](desktop.md#where-your-data-is) says which folder the data dir is. The admin page lists them and edits retention.
 
 - `auto-<ms>.db.zst`: rotating snapshots, compressed with zstd (about 3x or more smaller than the plain copy). Older plain `auto-<ms>.db` files from before compression still rotate and restore the same way as plain copies.
 - `<label>-<ms>.db` (for example `pre-migration-...`): plain SQLite copies. Restoring one is a file copy.
