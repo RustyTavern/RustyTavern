@@ -1254,3 +1254,247 @@ async fn a_chat_copied_while_a_covered_reply_is_written_is_marked_in_the_copy() 
         }
     }
 }
+
+/// Goes from the alternate shown to another one of message `id`.
+type Leave = fn(&World<'_>, i64);
+
+impl World<'_> {
+    fn rev(&self, id: i64) -> i64 {
+        let sql = "SELECT rev FROM messages WHERE id = ?1";
+        self.c.query_row(sql, [id], |r| r.get(0)).unwrap()
+    }
+
+    fn pick(&self, id: i64, index: i64) {
+        conv::select_swipe(self.c, self.user, id, index, self.rev(id)).unwrap();
+    }
+
+    fn remove(&self, id: i64, index: i64) {
+        conv::delete_swipe(self.c, self.user, id, index, self.rev(id)).unwrap();
+    }
+
+    fn shown(&self, id: i64) -> i64 {
+        let sql = "SELECT active_swipe FROM messages WHERE id = ?1";
+        self.c.query_row(sql, [id], |r| r.get(0)).unwrap()
+    }
+
+    /// Regenerates a reply, which fails before any text and so leaves an
+    /// empty alternate.
+    fn fail(&self, id: i64) {
+        let job = self.job(GenKind::Swipe, id);
+        run(self, job, "");
+        end(self, job, End::Error, "");
+    }
+
+    fn marked(&self) -> [i64; 2] {
+        self.marks().map(|(marked, _)| marked)
+    }
+}
+
+/// From the empty alternate 1 back to the reply 0.
+const BACK: [(&str, Leave); 3] = [
+    ("removed", |w, id| w.remove(id, 1)),
+    ("picked", |w, id| w.pick(id, 0)),
+    ("only one kept", |w, id| {
+        conv::keep_swipe(w.c, w.user, id, 0, w.rev(id)).unwrap();
+    }),
+];
+
+#[tokio::test]
+async fn going_back_from_an_empty_alternate_marks_nothing() {
+    // The others leave no alternate.
+    for (what, course) in WITHOUT_TEXT.into_iter().skip(4) {
+        for (how, leave) in BACK {
+            with(move |mut w| {
+                let reply = cover(&mut w);
+                let job = w.job(GenKind::Swipe, reply);
+                course(&w, job);
+                assert_eq!(w.shown(reply), 1, "{what}");
+                leave(&w, reply);
+                assert_eq!(w.shown(reply), 0, "{what}, {how}");
+                assert_eq!(w.marked(), [0, 0], "{what}, {how}");
+                Ok(())
+            })
+            .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn going_back_from_several_empty_alternates_marks_nothing() {
+    let ways: [(&str, Leave); 2] = [
+        ("one by one", |w, id| {
+            w.remove(id, 2);
+            w.remove(id, 1);
+        }),
+        ("at once", |w, id| w.pick(id, 0)),
+    ];
+    for (how, leave) in ways {
+        with(move |mut w| {
+            let reply = cover(&mut w);
+            w.fail(reply);
+            w.fail(reply);
+            assert_eq!(w.shown(reply), 2);
+            leave(&w, reply);
+            assert_eq!(w.shown(reply), 0, "{how}");
+            assert_eq!(w.marked(), [0, 0], "{how}");
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// A reply whose second alternate is the one that is covered.
+fn cover_second(w: &mut World<'_>) -> i64 {
+    let reply = w.reply();
+    let part = Part {
+        kind: PartKind::Text,
+        content: "Second reply.".into(),
+    };
+    conv::add_swipe(w.c, w.user, reply, &[part]).unwrap();
+    w.summarize(0, "Tells of the second.", 4);
+    w.fail(reply);
+    reply
+}
+
+#[tokio::test]
+async fn going_from_an_empty_alternate_to_another_reply_than_before_marks() {
+    with(|mut w| {
+        let reply = cover_second(&mut w);
+        w.pick(reply, 0);
+        assert!(w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_reply_shown_before_is_known_after_alternates_moved() {
+    with(|mut w| {
+        let reply = cover_second(&mut w);
+        w.remove(reply, 0);
+        assert_eq!(w.shown(reply), 1);
+        // Undone and done again, so it moves up too.
+        let sql = "SELECT id FROM removed_swipes WHERE message_id = ?1";
+        let gone: i64 = w.c.query_row(sql, [reply], |r| r.get(0))?;
+        conv::restore_swipes(w.c, w.user, reply, &[gone], w.rev(reply))?;
+        assert_eq!(w.shown(reply), 2);
+        w.remove(reply, 0);
+        w.remove(reply, 1);
+        assert!(!w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_alternate_in_the_place_of_the_removed_reply_marks() {
+    with(|mut w| {
+        let reply = w.reply();
+        w.summarize(0, "Tells of the first.", 4);
+        let part = Part {
+            kind: PartKind::Text,
+            content: "Second reply.".into(),
+        };
+        conv::add_swipe(w.c, w.user, reply, &[part])?;
+        w.pick(reply, 0);
+        w.summarize(1, "Tells of the first again.", 4);
+        assert!(!w.summary_stale());
+        w.fail(reply);
+        w.remove(reply, 0);
+        w.remove(reply, 1);
+        assert!(w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_text_written_while_an_empty_alternate_was_shown_is_marked_when_the_reply_is_back() {
+    for (how, leave) in BACK {
+        with(move |mut w| {
+            let reply = w.reply();
+            let before = w.remember(3, 4);
+            w.fail(reply);
+            let during = w.remember(3, 4);
+            w.summarize(0, "Written without the reply.", 4);
+            leave(&w, reply);
+            assert!(w.stale(during) && w.summary_stale(), "{how}");
+            assert!(!w.stale(before), "{how}");
+            Ok(())
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_reply_edited_behind_an_empty_alternate_marks_also_what_was_written_since() {
+    with(|mut w| {
+        let reply = cover(&mut w);
+        w.fail(reply);
+        let e = Edit {
+            swipe: Some(0),
+            text: Some("changed".into()),
+            ..Edit::default()
+        };
+        conv::edit(w.c, w.user, reply, w.rev(reply), &e)?;
+        for (marked, all) in w.marks() {
+            assert_eq!(marked, all);
+        }
+        w.summarize(2, "Written after the edit.", 4);
+        assert!(!w.summary_stale());
+        w.pick(reply, 0);
+        assert!(w.summary_stale());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn going_back_from_an_alternate_that_got_text_later_marks() {
+    let fills: [(&str, Leave); 2] = [
+        ("edited", |w, id| {
+            let e = Edit {
+                text: Some("Written by hand.".into()),
+                ..Edit::default()
+            };
+            conv::edit(w.c, w.user, id, w.rev(id), &e).unwrap();
+        }),
+        ("continued", |w, id| {
+            let job = w.job(GenKind::Continue, id);
+            run(w, job, "More");
+            end(w, job, End::Done, "More text.");
+        }),
+    ];
+    for (what, fill) in fills {
+        with(move |mut w| {
+            let reply = cover(&mut w);
+            w.fail(reply);
+            fill(&w, reply);
+            w.summarize(2, "Tells of the new text.", 4);
+            let fact = w.learn(w.book, MemoryKind::Fact, 4);
+            w.pick(reply, 0);
+            assert!(w.summary_stale() && w.stale(fact), "{what}");
+            Ok(())
+        })
+        .await;
+    }
+}
+
+/// The alternate goes with the job, which shows the reply again.
+#[tokio::test]
+async fn a_text_written_while_a_regenerate_had_none_is_marked_when_it_is_stopped() {
+    for (what, course) in WITHOUT_TEXT.into_iter().take(4) {
+        with(move |mut w| {
+            let reply = w.reply();
+            let before = w.remember(3, 4);
+            let job = w.job(GenKind::Swipe, reply);
+            w.summarize(0, "Written without the reply.", 4);
+            course(&w, job);
+            assert_eq!(w.shown(reply), 0, "{what}");
+            assert!(w.summary_stale(), "{what}");
+            assert!(!w.stale(before), "{what}");
+            Ok(())
+        })
+        .await;
+    }
+}
