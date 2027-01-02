@@ -25,7 +25,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .menu_button, button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content; min-height: 32px; padding: 4px 12px; border: 1px solid var(--rt-border); border-radius: 8px; background: var(--rt-panel); cursor: pointer; }
 .menu_button:hover, button:hover, .list-group-item:hover { border-color: var(--rt-accent); }
 :focus-visible { outline: 2px solid var(--rt-accent); outline-offset: 1px; }
-.text_pole { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--rt-border); border-radius: 8px; background: var(--rt-field); }
+.text_pole { width: 100%; min-height: 32px; padding: 4px 8px; border: 1px solid var(--rt-field-border); border-radius: 8px; background: var(--rt-field); }
 textarea.text_pole { resize: vertical; }
 .widthUnset { width: auto; }
 .checkbox_label { display: flex; gap: 8px; align-items: center; }
@@ -64,7 +64,7 @@ textarea.text_pole { resize: vertical; }
 
 /* messages */
 .mes { border: 1px solid var(--rt-border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
-.mes[is_system='true'] { opacity: 0.6; }
+.mes[is_system='true'] { color: var(--rt-muted); }
 .mes_head { display: flex; justify-content: space-between; gap: 8px; }
 .extraMesButtons { display: flex; gap: 8px; }
 .mes_button { cursor: pointer; min-width: 28px; text-align: center; }

@@ -314,7 +314,7 @@
   .levels button.on { border-color: var(--accent-2); background: var(--bg-2); }
   ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
   .scripts li { background: var(--bg-2); border-radius: var(--radius-md); padding: 8px 10px; display: grid; gap: 6px; min-width: 0; }
-  .scripts li.off { opacity: 0.65; }
+  .scripts li.off b, .scripts li.off code { color: var(--muted); }
   .top, .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .acts { justify-content: flex-end; }
   .acts.left { justify-content: flex-start; }
