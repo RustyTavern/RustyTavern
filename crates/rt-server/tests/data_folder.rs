@@ -191,6 +191,31 @@ fn a_library_on_a_missing_drive_is_an_error_and_not_an_empty_library() {
     assert!(!out.status.success());
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(said.contains(a.join("data").to_str().unwrap()), "{said}");
+    assert!(said.contains("--data-dir"), "{said}");
+    assert!(is_empty(&pc.home()));
+}
+
+/// As when a command for a service runs in a folder its user cannot open.
+#[test]
+#[cfg(unix)]
+fn a_start_folder_that_cannot_be_checked_asks_for_a_data_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let pc = Computer::new();
+    let data = pc.folder("a").join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&data).is_ok() {
+        eprintln!("skipped: this user may read every folder");
+        return;
+    }
+
+    let out = add_user(pc.command(&pc.folder("a")), "mira");
+
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains(data.to_str().unwrap()), "{said}");
+    assert!(said.contains("--data-dir"), "{said}");
     assert!(is_empty(&pc.home()));
 }
 
@@ -254,4 +279,21 @@ fn the_log_names_the_data_folder() {
 
     let log = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(log.contains(pc.per_user().to_str().unwrap()), "{log}");
+}
+
+/// An unmounted drive leaves an empty folder behind.
+#[test]
+#[cfg(unix)]
+fn the_log_says_when_a_data_folder_in_the_start_folder_is_not_used() {
+    let pc = Computer::new();
+    let data = pc.folder("a/data");
+
+    let out = add_user(pc.command(&pc.folder("a")), "mira");
+
+    succeeds(&out);
+    let log = String::from_utf8_lossy(&out.stdout).into_owned();
+    let warned = log
+        .lines()
+        .find(|l| l.contains("WARN") && l.contains(data.to_str().unwrap()));
+    assert!(warned.is_some_and(|l| l.contains("--data-dir")), "{log}");
 }
