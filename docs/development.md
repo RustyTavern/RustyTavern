@@ -57,7 +57,7 @@ Tests never call a real model or a real card site. Generation tests use the stan
 
 ## Run the server on scratch data
 
-The binary is named `rustytavern`. A machine with no display needs `--headless`, and a scratch `--data-dir` keeps runs apart:
+The binary is named `rustytavern`. A machine with no display needs `--headless`, and a scratch `--data-dir` keeps runs apart. Without it a development build can open, and migrate, the library you really use ([where that is](desktop.md#where-your-data-is)):
 
 ```
 cargo run -p rt-server -- --data-dir /tmp/rt-data --headless --port 8800

@@ -31,6 +31,8 @@ use crate::window::Engine;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(6);
 /// Far more than a health answer; the address may be anything.
 const MAX_ANSWER: usize = 16 * 1024;
+/// Where the choice is kept, in the data folder.
+pub const FILE: &str = "desktop/connect.json";
 const TOKEN_HEADER: &str = "x-rt-connect-token";
 
 /// What this computer remembers.
@@ -48,7 +50,7 @@ pub struct Saved {
 
 impl Saved {
     fn path(data_dir: &Path) -> PathBuf {
-        data_dir.join("desktop").join("connect.json")
+        data_dir.join(FILE)
     }
 
     /// A missing file means nothing was chosen. One that cannot be read
