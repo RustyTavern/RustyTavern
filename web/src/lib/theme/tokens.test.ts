@@ -40,6 +40,17 @@ describe.each([
   });
 });
 
+describe('the brand colors', () => {
+  it('use the rust accent with gold speech in both themes', () => {
+    expect([dark.accent, dark['accent-2'], dark.quote]).toEqual(['#d97a3a', '#a85a26', '#ecd58c']);
+    expect([light.accent, light['accent-2'], light.quote]).toEqual(['#a34d17', '#a85a26', '#5f5200']);
+  });
+
+  it('keeps links in messages underlined, since the accent no longer stands apart by hue alone', () => {
+    expect(css).not.toMatch(/(^|\n)(\.md )?a\s*{[^}]*text-decoration:\s*none/);
+  });
+});
+
 function svelteFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const path = join(dir, e.name);
