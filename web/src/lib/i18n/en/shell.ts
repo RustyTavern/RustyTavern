@@ -60,6 +60,8 @@ export const shell = {
   },
   chats: {
     search: 'Search chats',
+    new: 'New chat or group',
+    newChat: 'New chat',
     newGroup: 'New group chat',
     newReply: 'New reply',
     trash: 'Move {title} to trash',
@@ -148,6 +150,10 @@ export const shell = {
     save: 'Save',
     discard: 'Discard changes',
     stay: 'Keep editing',
+  },
+  newChat: {
+    title: 'New chat',
+    hint: 'Pick a character to start a chat with.',
   },
   group: {
     title: 'New group chat',

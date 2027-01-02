@@ -8,8 +8,10 @@
   import { trashChat } from '../lib/chat/trashChat';
   import { unread } from '../lib/chat/unread.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { closable } from '../lib/ui/back.svelte';
   import ChatBulkBar from './ChatBulkBar.svelte';
   import ChatShelves from './ChatShelves.svelte';
+  import NewChat from './NewChat.svelte';
   import NewGroup from './NewGroup.svelte';
   import Avatar from './ui/Avatar.svelte';
   import Icon from './ui/Icon.svelte';
@@ -44,6 +46,15 @@
 
   let q = $state('');
   let newGroup = $state(false);
+  let newChat = $state(false);
+  let plus = $state(false);
+  let plusButton = $state<HTMLButtonElement>();
+  // The menu item is gone once it is chosen; the dialog gives focus back to the + button.
+  function choose(open: () => void) {
+    plus = false;
+    plusButton?.focus();
+    open();
+  }
   let shelves = $state(false);
   let collectionId = $state<number | null>(null);
   // It can be deleted, here or elsewhere, while it is shown.
@@ -101,7 +112,15 @@
 
 <div class="head">
   <input type="search" placeholder={t('shell.chats.search')} bind:value={q} aria-label={t('shell.chats.search')} />
-  <button class="icon" title={t('shell.chats.newGroup')} aria-label={t('shell.chats.newGroup')} onclick={() => (newGroup = true)}>+</button>
+  <div class="plus">
+    <button class="icon" bind:this={plusButton} title={t('shell.chats.new')} aria-label={t('shell.chats.new')} aria-haspopup="menu" aria-expanded={plus} onclick={() => (plus = !plus)}>+</button>
+    {#if plus}
+      <div class="menu" role="menu" {@attach closable(() => (plus = false))}>
+        <button role="menuitem" onclick={() => choose(() => (newChat = true))}>{t('shell.chats.newChat')}</button>
+        <button role="menuitem" onclick={() => choose(() => (newGroup = true))}>{t('shell.chats.newGroup')}</button>
+      </div>
+    {/if}
+  </div>
 </div>
 <div class="head views">
   <Select value={by} label={t('shell.chats.groupBy')} options={GROUPS.map((g) => ({ value: g.value, label: t(g.label) }))} onchange={(v) => (by = v as GroupBy)} />
@@ -118,6 +137,9 @@
 </div>
 {#if selecting}
   <ChatBulkBar chats={pickedChats} {collection} all={allPicked} onall={pickAll} ondone={stopSelecting} />
+{/if}
+{#if newChat}
+  <NewChat onclose={() => (newChat = false)} oncreated={(id) => ((newChat = false), onopen(id))} />
 {/if}
 {#if newGroup}
   <NewGroup onclose={() => (newGroup = false)} oncreated={(id) => ((newGroup = false), onopen(id))} />
@@ -162,6 +184,12 @@
       {#if !app.chatsLoaded}{t('shell.chats.loading')}{:else if q}{t('shell.chats.noMatch', { query: q })}{:else if collection}{t('shell.chats.emptyCollection', { name: collection.name })}{:else if app.stEnabled}{none[0]}<code
           >rustytavern import-st</code
         >{none[1]}{:else}{t('shell.chats.noneCore')}{/if}
+      {#if app.chatsLoaded && !q && !collection}
+        <div class="actions">
+          <button class="primary" onclick={() => (newChat = true)}>{t('shell.chats.newChat')}</button>
+          <button onclick={() => (newGroup = true)}>{t('shell.chats.newGroup')}</button>
+        </div>
+      {/if}
     </div>
   {/if}
 </div>
@@ -169,6 +197,11 @@
 <style>
   .head { padding: 8px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
   .head input { flex: 1; min-width: 0; }
+  .plus { position: relative; }
+  .menu { position: absolute; right: 0; top: 100%; z-index: 10; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 4px; display: grid; min-width: 150px; }
+  .menu button { text-align: left; color: inherit; font-size: var(--text-md); background: none; border: none; padding: 8px; border-radius: var(--radius-xs); white-space: nowrap; }
+  .menu button:hover { background: var(--bg-2); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
   .views { padding: 4px 8px; align-items: center; }
   .views :global(.select) { flex: 1; min-width: 0; font-size: var(--text-md); }
   .list { flex: 1; min-height: 0; }

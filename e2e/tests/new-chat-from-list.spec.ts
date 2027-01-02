@@ -56,8 +56,8 @@ scenario('New chat picks a character, starts the chat and opens it', { tag: '@ph
   });
   await Then('the chat exists with that character and is open', async () => {
     await expect.poll(async () => (await env.api.get<any>('/api/chats/index')).chats.length).toBe(1);
-    const chat = (await env.api.get<any>('/api/chats/index')).chats[0];
-    expect(chat.members).toEqual([name]);
+    const index = await env.api.get<any>('/api/chats/index');
+    expect(index.chats[0].member_ids.map((id: number) => index.names[id])).toEqual([name]);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: /message/i })).toBeVisible();
   });
